@@ -11,9 +11,9 @@ export const PRESET_THEMES: Theme[] = [
   {
     id: 'dark',
     name: 'Dark',
-    bg: '#000000',
-    sidebarBg: '#050505',
-    cardBg: '#121212',
+    bg: '#09090b',
+    sidebarBg: '#050507',
+    cardBg: '#141418',
     textPrimary: '#f4f4f5',
     textSecondary: '#a1a1aa',
     accent: '#ffffff'
@@ -22,110 +22,110 @@ export const PRESET_THEMES: Theme[] = [
     id: 'amber',
     name: 'Amber',
     bg: '#120d06',
-    sidebarBg: '#0a0703',
-    cardBg: '#1f170b',
-    textPrimary: '#fffbeb',
-    textSecondary: '#d97706',
+    sidebarBg: '#0b0804',
+    cardBg: '#1c150b',
+    textPrimary: '#fef3c7',
+    textSecondary: '#b48a4a',
     accent: '#f59e0b'
   },
   {
     id: 'crimson',
     name: 'Red',
-    bg: '#120606',
-    sidebarBg: '#080202',
-    cardBg: '#210c0d',
-    textPrimary: '#fef2f2',
-    textSecondary: '#f87171',
-    accent: '#ef4444'
+    bg: '#130809',
+    sidebarBg: '#0b0405',
+    cardBg: '#1f0e11',
+    textPrimary: '#fff1f2',
+    textSecondary: '#b87a82',
+    accent: '#f43f5e'
   },
   {
     id: 'midnight',
     name: 'Midnight',
-    bg: '#0b0f19',
-    sidebarBg: '#070a12',
-    cardBg: '#111827',
-    textPrimary: '#f8fafc',
-    textSecondary: '#94a3b8',
+    bg: '#090e1a',
+    sidebarBg: '#060912',
+    cardBg: '#11192c',
+    textPrimary: '#f1f5f9',
+    textSecondary: '#8da2be',
     accent: '#38bdf8'
   },
   {
     id: 'nord',
     name: 'Nord',
     bg: '#181c24',
-    sidebarBg: '#12151c',
-    cardBg: '#212732',
+    sidebarBg: '#12161d',
+    cardBg: '#222834',
     textPrimary: '#eceff4',
-    textSecondary: '#9aa5b9',
+    textSecondary: '#97a3b8',
     accent: '#88c0d0'
   },
   {
     id: 'gruvbox',
     name: 'Gruvbox',
-    bg: '#141617',
-    sidebarBg: '#0e1011',
-    cardBg: '#1d2021',
+    bg: '#161513',
+    sidebarBg: '#100f0d',
+    cardBg: '#211f1c',
     textPrimary: '#fbf1c7',
-    textSecondary: '#a89984',
+    textSecondary: '#b5a68e',
     accent: '#fe8019'
   },
   {
     id: 'forest',
     name: 'Forest',
-    bg: '#0a100d',
-    sidebarBg: '#060a08',
-    cardBg: '#131f19',
-    textPrimary: '#f0fdf4',
-    textSecondary: '#86efac',
+    bg: '#09110d',
+    sidebarBg: '#050b08',
+    cardBg: '#111f18',
+    textPrimary: '#ecfdf5',
+    textSecondary: '#7da691',
     accent: '#10b981'
   },
   {
     id: 'cyberpunk',
     name: 'Cyber',
-    bg: '#090d16',
-    sidebarBg: '#04060a',
-    cardBg: '#111a2e',
-    textPrimary: '#f43f5e',
-    textSecondary: '#38bdf8',
+    bg: '#080b14',
+    sidebarBg: '#04060c',
+    cardBg: '#101626',
+    textPrimary: '#f8fafc',
+    textSecondary: '#7dd3fc',
     accent: '#f43f5e'
   },
   {
     id: 'dracula',
     name: 'Dracula',
-    bg: '#12131c',
-    sidebarBg: '#0b0c12',
-    cardBg: '#181926',
+    bg: '#13141f',
+    sidebarBg: '#0d0e16',
+    cardBg: '#1c1e2e',
     textPrimary: '#f8f8f2',
-    textSecondary: '#9093b0',
+    textSecondary: '#989bc0',
     accent: '#bd93f9'
   },
   {
     id: 'synthwave',
     name: 'Synthwave',
-    bg: '#090812',
-    sidebarBg: '#05040a',
-    cardBg: '#120f24',
+    bg: '#0b0816',
+    sidebarBg: '#06040e',
+    cardBg: '#151029',
     textPrimary: '#f5f3ff',
-    textSecondary: '#9a8cb4',
-    accent: '#ff007f'
+    textSecondary: '#9e8fc2',
+    accent: '#ff2a85'
   },
   {
     id: 'monochrome',
     name: 'Concrete',
     bg: '#18181b',
-    sidebarBg: '#09090b',
-    cardBg: '#27272a',
+    sidebarBg: '#111114',
+    cardBg: '#242429',
     textPrimary: '#fafafa',
     textSecondary: '#a1a1aa',
-    accent: '#e4e4e7'
+    accent: '#d4d4d8'
   },
   {
     id: 'paper',
     name: 'Light',
     bg: '#f4f4f0',
-    sidebarBg: '#eaeaea',
+    sidebarBg: '#eae9e4',
     cardBg: '#ffffff',
-    textPrimary: '#1c1917',
-    textSecondary: '#78716c',
+    textPrimary: '#18181b',
+    textSecondary: '#71717a',
     accent: '#2563eb'
   }
 ]
@@ -182,13 +182,16 @@ export const PRESET_ANIMATIONS: AnimationPreset[] = [
     id: 'playful',
     name: 'Spring',
     tagline: 'Bouncy overshoot',
-    uiTransition: 'all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1)',
+    uiTransition: 'all 0.28s cubic-bezier(0.34, 1.38, 0.64, 1)',
     scrollBehavior: 'smooth',
     globalCss: `
-    [data-anim="playful"] ${BTN_ANIM_SEL}:hover { transform: translateY(-2px) scale(1.02); }
-    [data-anim="playful"] ${BTN_ANIM_SEL}:active { transform: scale(0.96) translateY(1px); }
+    [data-anim="playful"] ${BTN_ANIM_SEL}:hover { transform: translateY(-1.5px) scale(1.02); }
+    [data-anim="playful"] ${BTN_ANIM_SEL}:active { transform: scale(0.95) translateY(1px); }
     [data-anim="playful"] .track-row:hover { transform: scale(1.004); }
-    [data-anim="playful"] .track-card:hover, [data-anim="playful"] .pl-card:hover { transform: translateY(-3px) scale(1.01); }
+    [data-anim="playful"] .track-card:hover,
+    [data-anim="playful"] .album-card:hover,
+    [data-anim="playful"] .pl-card:hover,
+    [data-anim="playful"] .discover-card:hover { transform: translateY(-4px) scale(1.012); }
   `
   },
   {

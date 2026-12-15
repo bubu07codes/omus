@@ -133,7 +133,23 @@ export function parseWordTags(
  *  - enhanced (A2) LRC word tags `<mm:ss.xx>word`,
  *  - a plain-text fallback (lines spread 4s apart).
  */
-export function parseLrc(raw: string, offsetMs = 0): LyricLine[] {
+export function hasSyncedTimestamps(raw: string): boolean {
+  if (!raw || !raw.trim()) return false
+  const lineTagRe = new RegExp(LINE_TAG_SOURCE)
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (!trimmed || ID_TAG_RE.test(trimmed)) continue
+    if (lineTagRe.test(trimmed) || WORD_TAG_RE.test(trimmed)) return true
+  }
+  return false
+}
+
+export function parseLrc(
+  raw: string,
+  offsetMs = 0,
+  plainScrollSpeed = 1,
+  trackDuration = 0
+): LyricLine[] {
   if (!raw || !raw.trim()) return []
 
   const lines = raw.split(/\r?\n/)
@@ -204,14 +220,21 @@ export function parseLrc(raw: string, offsetMs = 0): LyricLine[] {
     return parsed
   }
 
-  // Fallback for plain text lyrics: spread across artificial indices
-  return lines
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .map((text, idx) => ({
-      time: idx * 4,
-      text
-    }))
+  // Fallback for plain text lyrics: spread smoothly across song duration (or 4s/line)
+  // scaled by the user's plain-text auto-scroll speed multiplier.
+  const plainLines = lines.map((l) => l.trim()).filter(Boolean)
+  if (plainLines.length === 0) return []
+  const speed = Math.max(0.4, Math.min(2.5, plainScrollSpeed || 1))
+  const baseStep =
+    trackDuration > 0
+      ? Math.max(1.8, Math.min(8, trackDuration / Math.max(1, plainLines.length)))
+      : 4
+  const step = baseStep / speed
+  return plainLines.map((text, idx) => ({
+    time: idx * step,
+    text,
+    endTime: (idx + 1) * step
+  }))
 }
 
 /**
@@ -332,16 +355,140 @@ export function getActiveWordState(
   return { index: active, progress }
 }
 
-export function useLyrics() {
+export interface LrclibCandidate {
+  id?: number
+  trackName?: string
+  artistName?: string
+  albumName?: string
+  duration?: number
+  syncedLyrics?: string
+  plainLyrics?: string
+}
+
+const TITLE_NOISE_RE =
+  /\s*[([](?:official|lyric|lyrics|audio|video|music\s*video|visualizer|hd|4k|8k|hq|mv|remaster(?:ed)?|explicit|clean|live|acoustic|slowed|reverb|bass\s*boosted|feat\.?|ft\.?|prod\.?|with\s+lyrics|full\s+song|full\s+album|out\s+now)[^\])]*[\])]/gi
+
+const ARTIST_NOISE_RE = /(?:\s*-\s*Topic|\s+VEVO|\s+Official)$/i
+
+/**
+ * Cleans YouTube/messy titles like `"Artist - Song (Official Video) [4K]"`
+ * into `{ title, artist, fallbackTitle }` for display and lyrics matching.
+ */
+export function cleanTrackMetadata(
+  rawTitle: string,
+  rawArtist: string
+): { title: string; artist: string; fallbackTitle: string } {
+  const cleanedTitle = rawTitle.replace(TITLE_NOISE_RE, '').replace(/\s+/g, ' ').trim()
+  const cleanedArtist = rawArtist.replace(ARTIST_NOISE_RE, '').replace(/\s+/g, ' ').trim()
+
+  const sepMatch = /^(.+?)\s+(?:-|\u2013|\u2014|\|)\s+(.+)$/.exec(cleanedTitle)
+  if (sepMatch) {
+    const left = sepMatch[1].replace(ARTIST_NOISE_RE, '').trim()
+    const right = sepMatch[2].replace(TITLE_NOISE_RE, '').replace(/\s+/g, ' ').trim()
+    if (left && right) {
+      return {
+        title: right,
+        artist: left,
+        fallbackTitle: cleanedTitle
+      }
+    }
+  }
+
+  return {
+    title: cleanedTitle || rawTitle.trim(),
+    artist: cleanedArtist,
+    fallbackTitle: cleanedTitle || rawTitle.trim()
+  }
+}
+
+function tokenizeForMatch(text: string): string[] {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+}
+
+function tokenSimilarity(a: string, b: string): number {
+  const tokA = tokenizeForMatch(a)
+  const tokB = tokenizeForMatch(b)
+  if (tokA.length === 0 || tokB.length === 0) return 0
+
+  const setA = new Set(tokA)
+  const setB = new Set(tokB)
+  let shared = 0
+  for (const t of setA) {
+    if (setB.has(t)) shared++
+  }
+  if (shared === 0) return 0
+
+  const union = new Set([...setA, ...setB]).size
+  const jaccard = shared / union
+  const normA = tokA.join(' ')
+  const normB = tokB.join(' ')
+  const containsBonus = normA.includes(normB) || normB.includes(normA) ? 0.15 : 0
+  return Math.min(1, jaccard + containsBonus)
+}
+
+/**
+ * Ranks LRCLIB candidates by title similarity, artist similarity, duration
+ * proximity, and synced-lyrics availability. Returns null if nothing fits.
+ */
+export function pickBestLrclibMatch(
+  candidates: LrclibCandidate[],
+  targetTitle: string,
+  targetArtist: string,
+  targetDuration = 0
+): LrclibCandidate | null {
+  let best: LrclibCandidate | null = null
+  let bestScore = 0
+
+  for (const cand of candidates) {
+    if (!cand.syncedLyrics && !cand.plainLyrics) continue
+    const rawCandTitle = cand.trackName || ''
+    const strippedCandTitle = rawCandTitle.replace(/\s*[([][^\])]*[\])]/g, '').trim()
+    const titleSim = Math.max(
+      tokenSimilarity(rawCandTitle, targetTitle),
+      strippedCandTitle ? tokenSimilarity(strippedCandTitle, targetTitle) * 0.95 : 0
+    )
+    if (titleSim < 0.35) continue
+
+    const artistSim = targetArtist ? tokenSimilarity(cand.artistName || '', targetArtist) : 0
+    let score = titleSim * 0.65 + artistSim * 0.3
+
+    if (targetDuration > 0 && typeof cand.duration === 'number' && cand.duration > 0) {
+      const diff = Math.abs(cand.duration - targetDuration)
+      if (diff <= 5) score += 0.2
+      else if (diff <= 15) score += 0.1
+      else if (diff > 45) score -= 0.25
+    }
+
+    if (cand.syncedLyrics) score += 0.35
+
+    if (score > bestScore) {
+      bestScore = score
+      best = cand
+    }
+  }
+
+  return best
+}
+
+export function useLyrics(trackDuration = 0) {
   const [rawLyrics, setRawLyrics] = useState<string>('')
   const [offsetMs, setOffsetMs] = useState<number>(0)
+  const [plainScrollSpeed, setPlainScrollSpeed] = useState<number>(1)
   const [isFetchingLyrics, setIsFetchingLyrics] = useState<boolean>(false)
   const [lyricStatus, setLyricStatus] = useState<string>('Ready')
 
+  const isSyncedLyrics = useMemo(() => hasSyncedTimestamps(rawLyrics), [rawLyrics])
+
   // Parse LRC into sorted LyricLine array (word tags included)
   const parsedLyrics = useMemo<LyricLine[]>(
-    () => parseLrc(rawLyrics, offsetMs),
-    [rawLyrics, offsetMs]
+    () => parseLrc(rawLyrics, offsetMs, plainScrollSpeed, trackDuration),
+    [rawLyrics, offsetMs, plainScrollSpeed, trackDuration]
   )
 
   // True when the loaded lyrics actually carry word-level timings.
@@ -374,60 +521,92 @@ export function useLyrics() {
   )
 
   const fetchLyricsFromOnline = useCallback(async (track: Track): Promise<string | null> => {
-    const cleanTitle = track.title.trim()
-    const cleanArtist = track.artist.trim()
-    if (!cleanTitle && !cleanArtist) {
+    const rawTitle = track.title.trim()
+    const rawArtist = track.artist.trim()
+    if (!rawTitle && !rawArtist) {
       setLyricStatus('Title or Artist required')
       return null
     }
+
+    const cleaned = cleanTrackMetadata(rawTitle, rawArtist)
+    const targetTitle = cleaned.title || rawTitle
+    const targetArtist = cleaned.artist || rawArtist
 
     setIsFetchingLyrics(true)
     setLyricStatus('Searching LRCLIB...')
 
     try {
-      // 1. Try exact match
-      const url = new URL('https://lrclib.net/api/get')
-      url.searchParams.append('track_name', cleanTitle)
-      url.searchParams.append('artist_name', cleanArtist)
-      if (track.album) url.searchParams.append('album_name', track.album.trim())
-      if (track.duration > 0)
-        url.searchParams.append('duration', Math.round(track.duration).toString())
+      const headers = { 'Lrclib-Client': 'omus v1.8.0 (https://github.com/bubu07codes/omus)' }
 
-      const res = await fetch(url.toString(), {
-        headers: { 'Lrclib-Client': 'omus v1.0.0 (https://github.com/omus-music)' }
-      })
+      // 1. Try exact match with cleaned metadata
+      if (targetTitle && targetArtist) {
+        const url = new URL('https://lrclib.net/api/get')
+        url.searchParams.append('track_name', targetTitle)
+        url.searchParams.append('artist_name', targetArtist)
+        if (track.album) url.searchParams.append('album_name', track.album.trim())
+        if (track.duration > 0)
+          url.searchParams.append('duration', Math.round(track.duration).toString())
 
-      if (res.ok) {
-        const data = await res.json()
-        const fetched = data.syncedLyrics || data.plainLyrics || ''
-        if (fetched) {
-          setRawLyrics(fetched)
-          setLyricStatus('Lyrics Synced')
-          setIsFetchingLyrics(false)
-          return fetched
-        }
-      }
-
-      // 2. Fallback search query
-      const searchQuery = `${cleanArtist} ${cleanTitle}`.trim()
-      const searchUrl = `https://lrclib.net/api/search?q=${encodeURIComponent(searchQuery)}`
-      const searchRes = await fetch(searchUrl, {
-        headers: { 'Lrclib-Client': 'omus v1.0.0' }
-      })
-
-      if (searchRes.ok) {
-        const results = await searchRes.json()
-        if (Array.isArray(results) && results.length > 0) {
-          const bestMatch =
-            results.find((r) => r.syncedLyrics) || results.find((r) => r.plainLyrics) || results[0]
-          const fetched = bestMatch.syncedLyrics || bestMatch.plainLyrics || ''
+        const res = await fetch(url.toString(), { headers })
+        if (res.ok) {
+          const data = (await res.json()) as LrclibCandidate
+          const fetched = data.syncedLyrics || data.plainLyrics || ''
           if (fetched) {
             setRawLyrics(fetched)
-            setLyricStatus('Lyrics Found')
+            setLyricStatus(data.syncedLyrics ? 'Lyrics Synced' : 'Lyrics Found')
             setIsFetchingLyrics(false)
             return fetched
           }
         }
+      }
+
+      // 2. Multi-pass similarity search (structured, artist+title, and title-only fallback)
+      const searchUrls: string[] = []
+      if (targetTitle && targetArtist) {
+        const u = new URL('https://lrclib.net/api/search')
+        u.searchParams.set('track_name', targetTitle)
+        u.searchParams.set('artist_name', targetArtist)
+        searchUrls.push(u.toString())
+      }
+      if (targetTitle && targetArtist) {
+        searchUrls.push(
+          `https://lrclib.net/api/search?q=${encodeURIComponent(`${targetArtist} ${targetTitle}`)}`
+        )
+      }
+      if (targetTitle) {
+        searchUrls.push(`https://lrclib.net/api/search?q=${encodeURIComponent(targetTitle)}`)
+      }
+
+      const candidates: LrclibCandidate[] = []
+      for (const searchUrl of searchUrls) {
+        const searchRes = await fetch(searchUrl, { headers })
+        if (searchRes.ok) {
+          const results = (await searchRes.json()) as LrclibCandidate[]
+          if (Array.isArray(results)) candidates.push(...results)
+        }
+        // Stop early if we already found a strong synced match
+        const early = pickBestLrclibMatch(candidates, targetTitle, targetArtist, track.duration)
+        if (early?.syncedLyrics) {
+          setRawLyrics(early.syncedLyrics)
+          setLyricStatus('Lyrics Synced')
+          setIsFetchingLyrics(false)
+          return early.syncedLyrics
+        }
+      }
+
+      const bestMatch =
+        pickBestLrclibMatch(candidates, targetTitle, targetArtist, track.duration) ||
+        pickBestLrclibMatch(candidates, targetTitle, '', track.duration) ||
+        (cleaned.fallbackTitle !== targetTitle
+          ? pickBestLrclibMatch(candidates, cleaned.fallbackTitle, '', track.duration)
+          : null)
+
+      const fetched = bestMatch?.syncedLyrics || bestMatch?.plainLyrics || ''
+      if (fetched) {
+        setRawLyrics(fetched)
+        setLyricStatus(bestMatch?.syncedLyrics ? 'Lyrics Synced' : 'Lyrics Found')
+        setIsFetchingLyrics(false)
+        return fetched
       }
 
       setLyricStatus('No lyrics found')
@@ -451,9 +630,12 @@ export function useLyrics() {
     rawLyrics,
     setRawLyrics,
     parsedLyrics,
+    isSyncedLyrics,
     hasWordTimings,
     offsetMs,
     setOffsetMs,
+    plainScrollSpeed,
+    setPlainScrollSpeed,
     adjustOffset,
     resetOffset,
     getActiveLyricIndex,

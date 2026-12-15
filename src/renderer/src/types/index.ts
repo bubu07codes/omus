@@ -124,3 +124,26 @@ export interface SortConfig {
   key: SortField
   dir: SortDirection
 }
+
+export type DiscoverSearchKind = 'songs' | 'playlists'
+
+export interface DiscoverItem {
+  id: string
+  source: 'youtube' | 'audius' | 'archive'
+  kind?: 'track' | 'playlist'
+  title: string
+  artist: string
+  album: string
+  duration: number
+  trackCount?: number
+  genre?: string
+  artworkUrl: string
+  downloadUrl?: string
+  canPreview?: boolean
+}
+
+export interface DiscoverProgress {
+  id: string
+  stage: 'resolving' | 'downloading' | 'importing'
+  percent: number
+}

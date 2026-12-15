@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { X, Search, Check, RefreshCw } from 'lucide-react'
 import { Track } from '../../types'
 
@@ -29,8 +29,32 @@ export function ManualLyricsModal({
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<SearchResult[]>([])
   const [isSearching, setIsSearching] = useState(false)
+  const [hasSearched, setHasSearched] = useState(false)
+  const [searchError, setSearchError] = useState('')
   const [customLrc, setCustomLrc] = useState('')
   const [activeTab, setActiveTab] = useState<'search' | 'paste'>('search')
+  const [prevTrackId, setPrevTrackId] = useState<string | null>(null)
+
+  if (track && track.id !== prevTrackId) {
+    setPrevTrackId(track.id)
+    setQuery('')
+    setResults([])
+    setHasSearched(false)
+    setSearchError('')
+    setCustomLrc('')
+  }
+
+  useEffect(() => {
+    if (!isOpen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isOpen, onClose])
 
   if (!isOpen || !track) return null
 
@@ -39,17 +63,21 @@ export function ManualLyricsModal({
     if (!q) return
 
     setIsSearching(true)
+    setHasSearched(true)
+    setSearchError('')
     try {
       const url = `https://lrclib.net/api/search?q=${encodeURIComponent(q)}`
       const res = await fetch(url, { headers: { 'Lrclib-Client': 'omus v1.0.0' } })
       if (res.ok) {
         const data = await res.json()
-        if (Array.isArray(data)) {
-          setResults(data)
-        }
+        setResults(Array.isArray(data) ? data : [])
+      } else {
+        setResults([])
+        setSearchError("Couldn't reach the lyrics server. Check your connection and try again.")
       }
     } catch {
-      // Ignore search error
+      setResults([])
+      setSearchError("Couldn't reach the lyrics server. Check your connection and try again.")
     } finally {
       setIsSearching(false)
     }
@@ -68,7 +96,7 @@ export function ManualLyricsModal({
       <div className="modal" style={{ maxWidth: 640 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <h3 style={{ margin: 0, fontSize: 16, fontWeight: 900 }}>
-            Lyrics Studio — {track.title}
+            Find or Edit Lyrics — {track.title}
           </h3>
           <button className="btn-plain" onClick={onClose}>
             <X size={16} />
@@ -78,10 +106,10 @@ export function ManualLyricsModal({
         <div style={{ padding: '16px 24px', borderBottom: '1px solid rgba(128,128,128,0.1)' }}>
           <div className="seg">
             <button data-active={activeTab === 'search'} onClick={() => setActiveTab('search')}>
-              <Search size={13} /> Search LRCLIB
+              <Search size={13} /> Search Online
             </button>
             <button data-active={activeTab === 'paste'} onClick={() => setActiveTab('paste')}>
-              Paste Custom LRC
+              Paste Lyrics
             </button>
           </div>
         </div>
@@ -133,7 +161,7 @@ export function ManualLyricsModal({
                             color: r.syncedLyrics ? '#22c55e' : 'var(--text-secondary)'
                           }}
                         >
-                          {r.syncedLyrics ? 'Synced LRC' : 'Plain Text'}
+                          {r.syncedLyrics ? 'Synced' : 'Plain text'}
                         </span>
                         <button className="btn btn-ghost btn-sm">Apply</button>
                       </div>
@@ -142,14 +170,20 @@ export function ManualLyricsModal({
                 </div>
               ) : (
                 <div className="pl-empty" style={{ border: 'none', padding: 20 }}>
-                  {isSearching ? 'Searching...' : 'Type artist or title above and click Search.'}
+                  {isSearching
+                    ? 'Searching...'
+                    : searchError
+                      ? searchError
+                      : hasSearched
+                        ? 'No lyrics found. Try editing the search above.'
+                        : 'Type artist or title above and click Search.'}
                 </div>
               )}
             </>
           ) : (
             <div>
               <label className="lbl-caps" style={{ marginBottom: 6 }}>
-                Paste raw LRC or text lyrics
+                Paste timed (.lrc) or plain text lyrics
               </label>
               <div
                 style={{

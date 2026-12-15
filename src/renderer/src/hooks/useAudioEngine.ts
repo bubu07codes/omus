@@ -272,6 +272,10 @@ export function useAudioEngine(
 
       if (!alreadyLoadedThis) {
         audioEl.src = streamUrl
+        if (startTime > 0) {
+          audioEl.currentTime = startTime
+        }
+      } else if (startTime > 0) {
         audioEl.currentTime = startTime
       }
       audioEl.playbackRate = playbackRate
@@ -280,7 +284,38 @@ export function useAudioEngine(
         await audioEl.play()
         setIsPlaying(true)
       } catch {
-        // Autoplay may need user gesture
+        // Retry once after canplay if the stream wasn't ready yet on first click
+        try {
+          await new Promise<void>((resolve, reject) => {
+            if (audioEl.readyState >= 2) {
+              resolve()
+              return
+            }
+            const timer = setTimeout(() => {
+              cleanup()
+              reject(new Error('Audio load timeout'))
+            }, 3000)
+            const onCanPlay = (): void => {
+              cleanup()
+              resolve()
+            }
+            const onErr = (): void => {
+              cleanup()
+              reject(new Error('Audio error'))
+            }
+            const cleanup = (): void => {
+              clearTimeout(timer)
+              audioEl.removeEventListener('canplay', onCanPlay)
+              audioEl.removeEventListener('error', onErr)
+            }
+            audioEl.addEventListener('canplay', onCanPlay)
+            audioEl.addEventListener('error', onErr)
+          })
+          await audioEl.play()
+          setIsPlaying(true)
+        } catch {
+          // Autoplay or decode failure handled by audio error listener
+        }
       } finally {
         setIsLoading(false)
       }

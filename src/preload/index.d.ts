@@ -1,4 +1,10 @@
-import type { Track, PendingTrack, Playlist } from '../renderer/src/types'
+import type {
+  Track,
+  PendingTrack,
+  Playlist,
+  DiscoverItem,
+  DiscoverProgress
+} from '../renderer/src/types'
 
 export interface CustomAPI {
   getMediaUrl: (filepath: string) => string
@@ -10,6 +16,35 @@ export interface CustomAPI {
   selectCover: () => Promise<string | null>
   saveTracks: (tracks: PendingTrack[]) => Promise<Track[]>
   deleteTrack: (trackId: string) => Promise<boolean>
+  pruneMissingTracks: () => Promise<{ removedIds: string[]; checked: number }>
+  pickFolder: () => Promise<string | null>
+  syncWatchedFolders: (folders: string[]) => Promise<{ added: Track[]; scannedFolders: number }>
+  discoverTrending: () => Promise<DiscoverItem[]>
+  discoverSearch: (
+    query: string,
+    source?: 'youtube' | 'audius' | 'archive',
+    kind?: 'songs' | 'playlists'
+  ) => Promise<DiscoverItem[]>
+  discoverPlaylistItems: (playlistId: string) => Promise<DiscoverItem[]>
+  discoverPreviewUrl: (item: DiscoverItem) => Promise<string | null>
+  discoverDownload: (item: DiscoverItem) => Promise<Track | null>
+  discoverCancel: (id: string) => Promise<boolean>
+  discoverYtDlpStatus: () => Promise<{ installed: boolean }>
+  discoverInstallYtDlp: () => Promise<{ installed: boolean; error?: string }>
+  searchOnlineArtwork: (
+    query: string,
+    limit?: number
+  ) => Promise<
+    Array<{
+      id: string
+      title: string
+      artist: string
+      album: string
+      artworkUrl: string
+    }>
+  >
+  fetchArtworkDataUrl: (imageUrl: string) => Promise<string>
+  onDiscoverProgress: (callback: (progress: DiscoverProgress) => void) => () => void
   updateTrackLyrics: (trackId: string, lyrics: string) => Promise<boolean>
   updateTrackLyricOffset: (trackId: string, offsetMs: number) => Promise<boolean>
   updateTrackMetadata: (data: {
@@ -76,6 +111,8 @@ export interface CustomAPI {
   // draggable cover widget docked to a corner of the screen.
   enterMiniMode: () => Promise<void>
   exitMiniMode: () => Promise<void>
+  setMiniSize: (width: number, height: number) => Promise<void>
+  setMiniOpacity: (opacity: number) => Promise<void>
   onMiniModeChange: (callback: (mini: boolean) => void) => () => void
   setZoomFactor?: (factor: number) => void
   getZoomFactor?: () => number

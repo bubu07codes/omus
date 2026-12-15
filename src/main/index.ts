@@ -15,6 +15,25 @@ import { checkForUpdates } from './updater'
 import { initDatabaseSchema } from './db'
 import { initLogger, logError, logInfo } from './logger'
 import { encodeOcfg, decodeOcfg } from './ocfg'
+import {
+  type DiscoverItem,
+  cleanTrackMetadata,
+  fetchAudiusTrending,
+  searchAudius,
+  searchArchive,
+  searchYouTube,
+  searchYouTubePlaylists,
+  fetchYouTubePlaylistTracks,
+  downloadYouTubeAudio,
+  getYtDlpPath,
+  installYtDlp,
+  resolveDownloadUrl,
+  resolvePreviewUrl,
+  downloadAudioFile,
+  downloadCoverToDir,
+  fetchLrclibLyrics,
+  sanitizeFilename
+} from './discover'
 
 app.name = 'omus'
 
@@ -48,6 +67,7 @@ protocol.registerSchemesAsPrivileged([
 const USER_DATA_PATH = process.env.OMUS_USER_DATA_PATH || app.getPath('userData')
 const MUSIC_STORE_PATH = path.join(USER_DATA_PATH, 'OmusLibrary')
 const COVERS_DIR = path.join(MUSIC_STORE_PATH, 'covers')
+const BIN_DIR = path.join(USER_DATA_PATH, 'bin')
 const DB_PATH = path.join(USER_DATA_PATH, 'omus.db')
 const SETTINGS_PATH = path.join(USER_DATA_PATH, 'settings.json')
 
@@ -82,7 +102,10 @@ app.on('second-instance', () => {
   }
 })
 
-const MINI_SIZE = 240
+const NORMAL_MIN_W = 860
+const NORMAL_MIN_H = 600
+const MINI_DEFAULT_W = 360
+const MINI_DEFAULT_H = 106
 let miniModeActive = false
 let normalBounds: Electron.Rectangle | null = null
 let wasMaximizedBeforeMini = false
@@ -130,8 +153,8 @@ function createWindow(): void {
   const isWindows = process.platform === 'win32'
 
   mainWindow = new BrowserWindow({
-    width: 1320,
-    height: 860,
+    width: 1670,
+    height: 1000,
     minWidth: 860,
     minHeight: 600,
     backgroundColor: '#080808',
@@ -240,6 +263,7 @@ const AUDIO_EXTS = new Set([
   '.wav',
   '.m4a',
   '.ogg',
+  '.opus',
   '.aac',
   '.wma',
   '.alac',
@@ -678,6 +702,372 @@ ipcMain.handle('library:delete-track', async (_, trackId: string) => {
   }
 })
 
+ipcMain.handle('library:prune-missing', async () => {
+  try {
+    const rows = db.prepare('SELECT id, filepath, cover_path FROM tracks').all() as Array<{
+      id: string
+      filepath: string
+      cover_path?: string | null
+    }>
+    const missing: typeof rows = []
+    for (const row of rows) {
+      try {
+        await fs.access(row.filepath)
+      } catch {
+        missing.push(row)
+      }
+    }
+    if (missing.length > 0) {
+      const delPl = db.prepare('DELETE FROM playlist_tracks WHERE track_id = ?')
+      const delTr = db.prepare('DELETE FROM tracks WHERE id = ?')
+      const pruneTx = db.transaction((items: typeof rows) => {
+        for (const item of items) {
+          delPl.run(item.id)
+          delTr.run(item.id)
+        }
+      })
+      pruneTx(missing)
+      for (const item of missing) {
+        if (item.cover_path) {
+          try {
+            await fs.unlink(path.join(COVERS_DIR, item.cover_path))
+          } catch {
+            // Orphaned cover files are harmless.
+          }
+        }
+      }
+    }
+    return { removedIds: missing.map((m) => m.id), checked: rows.length }
+  } catch {
+    return { removedIds: [], checked: 0 }
+  }
+})
+
+ipcMain.handle('library:pick-folder', async (event) => {
+  try {
+    const { canceled, filePaths } = await showOpenDialog(event, {
+      title: 'Select Watched Music Folder',
+      properties: ['openDirectory']
+    })
+    if (canceled || filePaths.length === 0) return null
+    return filePaths[0]
+  } catch {
+    return null
+  }
+})
+
+ipcMain.handle('library:sync-folders', async (_, folders: string[]) => {
+  if (!Array.isArray(folders) || folders.length === 0) {
+    return { added: [], scannedFolders: 0 }
+  }
+  try {
+    const existingRows = db.prepare('SELECT id FROM tracks').all() as Array<{ id: string }>
+    const existingIds = new Set(existingRows.map((r) => r.id))
+    const seen = new Set<string>()
+    const added: SavedTrack[] = []
+    let scannedFolders = 0
+
+    for (const folder of folders) {
+      if (typeof folder !== 'string' || !folder) continue
+      const st = await fs.stat(folder).catch(() => null)
+      if (!st || !st.isDirectory()) continue
+      scannedFolders++
+      const allFiles = await walkDir(folder)
+      for (const sourcePath of allFiles) {
+        if (!MEDIA_EXTS.has(path.extname(sourcePath).toLowerCase())) continue
+        if (existingIds.has(sourcePath) || seen.has(sourcePath)) continue
+        seen.add(sourcePath)
+        const parsed = await parseAudioFile(sourcePath, { skipCovers: true })
+        if (!parsed) continue
+        const coverPath = await persistCover(parsed.sourcePath, parsed.sourcePath)
+        const rec = await saveSingleTrack(parsed, coverPath)
+        if (rec) added.push(toTrackView(rec) as unknown as SavedTrack)
+      }
+    }
+
+    return { added, scannedFolders }
+  } catch (err) {
+    logError('Failed to sync watched folders', err)
+    return { added: [], scannedFolders: 0 }
+  }
+})
+
+ipcMain.handle('discover:ytdlp-status', async () => {
+  const bin = await getYtDlpPath(BIN_DIR)
+  return { installed: Boolean(bin) }
+})
+
+ipcMain.handle('discover:install-ytdlp', async () => {
+  try {
+    await installYtDlp(BIN_DIR)
+    return { installed: true }
+  } catch (err) {
+    logError('Failed to install yt-dlp', err)
+    return { installed: false, error: err instanceof Error ? err.message : String(err) }
+  }
+})
+
+ipcMain.handle('discover:trending', async () => {
+  try {
+    return await fetchAudiusTrending(24)
+  } catch (err) {
+    logError('Discover trending failed', err)
+    return []
+  }
+})
+
+ipcMain.handle(
+  'discover:search',
+  async (
+    _,
+    {
+      query,
+      source,
+      kind
+    }: { query: string; source?: 'youtube' | 'audius' | 'archive'; kind?: 'songs' | 'playlists' }
+  ) => {
+    try {
+      if (source === 'youtube') {
+        const ytDlp = await getYtDlpPath(BIN_DIR)
+        if (!ytDlp) return []
+        if (kind === 'playlists') {
+          return await searchYouTubePlaylists(query, ytDlp, 16)
+        }
+        return await searchYouTube(query, ytDlp, 18)
+      }
+      if (source === 'archive') {
+        return await searchArchive(query, 20)
+      }
+      return await searchAudius(query, 28)
+    } catch (err) {
+      logError('Discover search failed', err)
+      return []
+    }
+  }
+)
+
+ipcMain.handle('artwork:search', async (_, query: string, limit = 12) => {
+  const clean = typeof query === 'string' ? query.trim() : ''
+  if (!clean) return []
+  try {
+    const url = `https://itunes.apple.com/search?term=${encodeURIComponent(clean)}&entity=song&limit=${Math.min(25, Math.max(1, Number(limit) || 12))}`
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'omus/1.8.0 (Desktop Music Player)' }
+    })
+    if (!res.ok) return []
+    const data = (await res.json()) as {
+      results?: Array<{
+        trackId?: number
+        collectionId?: number
+        trackName?: string
+        artistName?: string
+        collectionName?: string
+        artworkUrl100?: string
+      }>
+    }
+    if (!Array.isArray(data?.results)) return []
+    const seen = new Set<string>()
+    const out: Array<{
+      id: string
+      title: string
+      artist: string
+      album: string
+      artworkUrl: string
+    }> = []
+    for (const item of data.results) {
+      const rawArt = item.artworkUrl100 || ''
+      if (!rawArt) continue
+      const hiRes = rawArt.replace(/\/\d+x\d+bb\./i, '/600x600bb.')
+      if (seen.has(hiRes)) continue
+      seen.add(hiRes)
+      out.push({
+        id: String(item.trackId || item.collectionId || hiRes),
+        title: item.trackName || '',
+        artist: item.artistName || '',
+        album: item.collectionName || '',
+        artworkUrl: hiRes
+      })
+    }
+    return out
+  } catch (err) {
+    logError('Artwork search failed', err)
+    return []
+  }
+})
+
+ipcMain.handle('artwork:fetch-data-url', async (_, imageUrl: string) => {
+  if (!imageUrl || typeof imageUrl !== 'string') return ''
+  try {
+    const res = await fetch(imageUrl, {
+      headers: { 'User-Agent': 'omus/1.8.0 (Desktop Music Player)' }
+    })
+    if (!res.ok) return imageUrl
+    const mime = res.headers.get('content-type') || 'image/jpeg'
+    const buf = Buffer.from(await res.arrayBuffer())
+    return `data:${mime};base64,${buf.toString('base64')}`
+  } catch (err) {
+    logError('Artwork fetch failed', err)
+    return imageUrl
+  }
+})
+
+ipcMain.handle('discover:preview-url', async (_, item: DiscoverItem) => {
+  try {
+    const ytDlp = item.source === 'youtube' ? await getYtDlpPath(BIN_DIR) : null
+    return await resolvePreviewUrl(item, ytDlp)
+  } catch (err) {
+    logError('Discover preview-url failed', err)
+    return null
+  }
+})
+
+ipcMain.handle('discover:playlist-items', async (_, playlistId: string) => {
+  try {
+    const ytDlp = await getYtDlpPath(BIN_DIR)
+    if (!ytDlp) return []
+    return await fetchYouTubePlaylistTracks(playlistId, ytDlp, 60)
+  } catch (err) {
+    logError('Discover playlist-items failed', err)
+    return []
+  }
+})
+
+const activeDownloadCancels = new Map<string, () => void>()
+
+ipcMain.handle('discover:cancel', (_, id: string) => {
+  const cancel = activeDownloadCancels.get(id)
+  if (!cancel) return false
+  cancel()
+  activeDownloadCancels.delete(id)
+  return true
+})
+
+ipcMain.handle('discover:download', async (event, item: DiscoverItem) => {
+  const sendProgress = (
+    stage: 'resolving' | 'downloading' | 'importing',
+    percent: number
+  ): void => {
+    if (!event.sender.isDestroyed()) {
+      event.sender.send('discover:progress', { id: item.id, stage, percent })
+    }
+  }
+
+  const controller = new AbortController()
+  activeDownloadCancels.set(item.id, () => controller.abort())
+
+  try {
+    sendProgress('resolving', 0)
+    await fs.mkdir(MUSIC_STORE_PATH, { recursive: true })
+    await fs.mkdir(COVERS_DIR, { recursive: true })
+
+    const cleaned = cleanTrackMetadata(item.title, item.artist)
+    const cleanTitle = cleaned.title || item.title
+    const cleanArtist = cleaned.artist || item.artist
+    const stem = sanitizeFilename(`${cleanArtist} - ${cleanTitle}`)
+    let destPath = ''
+
+    if (item.source === 'youtube') {
+      const ytDlp = await getYtDlpPath(BIN_DIR)
+      if (!ytDlp) {
+        throw new Error('yt-dlp is not installed')
+      }
+      const uniqueSuffix = createHash('sha1')
+        .update(`${item.source}:${item.id}`)
+        .digest('hex')
+        .slice(0, 6)
+      const ytStem = (await fs.stat(path.join(MUSIC_STORE_PATH, `${stem}.m4a`)).catch(() => null))
+        ? `${stem} (${uniqueSuffix})`
+        : stem
+      destPath = await downloadYouTubeAudio(
+        item,
+        ytDlp,
+        MUSIC_STORE_PATH,
+        ytStem,
+        (pct) => {
+          sendProgress('downloading', pct)
+        },
+        (killChild) => {
+          activeDownloadCancels.set(item.id, () => {
+            controller.abort()
+            killChild()
+          })
+        }
+      )
+    } else {
+      const resolved = await resolveDownloadUrl(item)
+      if (!resolved) {
+        throw new Error('No playable audio stream found for this item')
+      }
+
+      destPath = path.join(MUSIC_STORE_PATH, `${stem}${resolved.ext}`)
+      const existingOnDisk = await fs.stat(destPath).catch(() => null)
+      if (existingOnDisk) {
+        const suffix = createHash('sha1')
+          .update(`${item.source}:${item.id}`)
+          .digest('hex')
+          .slice(0, 6)
+        destPath = path.join(MUSIC_STORE_PATH, `${stem} (${suffix})${resolved.ext}`)
+      }
+
+      await downloadAudioFile(
+        resolved.url,
+        destPath,
+        (pct) => {
+          sendProgress('downloading', pct)
+        },
+        controller.signal
+      )
+    }
+
+    if (controller.signal.aborted) {
+      if (destPath) await fs.unlink(destPath).catch(() => {})
+      return null
+    }
+
+    sendProgress('importing', 100)
+    const parsed = await parseAudioFile(destPath, { skipCovers: true })
+    const duration = parsed?.duration || item.duration || 0
+    const title = cleanTitle || parsed?.title || stem
+    const artist = cleanArtist || parsed?.artist || ''
+    const album = item.album || parsed?.album || ''
+
+    const [coverPathFromUrl, lyrics] = await Promise.all([
+      downloadCoverToDir(item.artworkUrl, destPath, COVERS_DIR),
+      fetchLrclibLyrics(artist, title, duration)
+    ])
+    const coverPath = coverPathFromUrl ?? (await persistCover(destPath, destPath))
+
+    const rec = await saveSingleTrack(
+      {
+        sourcePath: destPath,
+        filename: path.basename(destPath),
+        title,
+        artist,
+        album,
+        duration,
+        cover: '',
+        lyrics
+      },
+      coverPath
+    )
+    if (!rec) return null
+    return toTrackView(rec) as unknown as SavedTrack
+  } catch (err) {
+    if (!controller.signal.aborted) {
+      logError('Discover download failed', err)
+    }
+    return null
+  } finally {
+    activeDownloadCancels.delete(item.id)
+    if (!event.sender.isDestroyed()) {
+      const win = BrowserWindow.fromWebContents(event.sender)
+      if (win && !win.isDestroyed() && win.isFocused()) {
+        event.sender.focus()
+      }
+    }
+  }
+})
+
 ipcMain.handle(
   'library:update-track-lyrics',
   async (_, { trackId, lyrics }: { trackId: string; lyrics: string }) => {
@@ -1082,14 +1472,15 @@ function enterMiniMode(win: BrowserWindow): void {
   normalBounds = win.getBounds()
 
   const workArea = screen.getDisplayMatching(normalBounds).workArea
-  const x = workArea.x + workArea.width - MINI_SIZE - 16
-  const y = workArea.y + workArea.height - MINI_SIZE - 16
+  const x = workArea.x + workArea.width - MINI_DEFAULT_W - 12
+  const y = workArea.y + workArea.height - MINI_DEFAULT_H - 12
 
+  win.setMinimumSize(260, 76)
   win.setAlwaysOnTop(true, 'floating')
   win.setResizable(false)
   win.setMaximizable(false)
   win.setFullScreenable(false)
-  win.setBounds({ x, y, width: MINI_SIZE, height: MINI_SIZE }, false)
+  win.setBounds({ x, y, width: MINI_DEFAULT_W, height: MINI_DEFAULT_H }, false)
   win.webContents.send('window:mini-mode', true)
   miniModeActive = true
 }
@@ -1098,6 +1489,8 @@ function exitMiniMode(win: BrowserWindow): void {
   if (!miniModeActive || win.isDestroyed()) return
   miniModeActive = false
 
+  win.setOpacity(1)
+  win.setMinimumSize(NORMAL_MIN_W, NORMAL_MIN_H)
   win.setAlwaysOnTop(false)
   win.setResizable(true)
   win.setMaximizable(true)
@@ -1117,6 +1510,27 @@ ipcMain.handle('window:enter-mini', (event) => {
 ipcMain.handle('window:exit-mini', (event) => {
   const win = BrowserWindow.fromWebContents(event.sender)
   if (win) exitMiniMode(win)
+})
+
+ipcMain.handle('window:set-mini-size', (event, width: number, height: number) => {
+  const win = BrowserWindow.fromWebContents(event.sender)
+  if (!miniModeActive || !win || win.isDestroyed()) return
+  const w = Math.max(260, Math.min(480, Math.round(width)))
+  const h = Math.max(76, Math.min(320, Math.round(height)))
+  const bounds = win.getBounds()
+  const workArea = screen.getDisplayMatching(bounds).workArea
+  const rawX = bounds.x + bounds.width - w
+  const rawY = bounds.y + bounds.height - h
+  const x = Math.max(workArea.x, Math.min(workArea.x + workArea.width - w, rawX))
+  const y = Math.max(workArea.y, Math.min(workArea.y + workArea.height - h, rawY))
+  win.setBounds({ x, y, width: w, height: h }, false)
+})
+
+ipcMain.handle('window:set-mini-opacity', (event, opacity: number) => {
+  const win = BrowserWindow.fromWebContents(event.sender)
+  if (!miniModeActive || !win || win.isDestroyed()) return
+  const clamped = Math.max(0.25, Math.min(1, Number(opacity) || 1))
+  win.setOpacity(clamped)
 })
 
 // ----------------------------------------------------
@@ -1181,11 +1595,10 @@ app.whenReady().then(async () => {
   protocol.handle('omus-media', async (request) => {
     try {
       const url = new URL(request.url)
-      const rawPath = url.searchParams.get('path')
-      if (!rawPath) {
+      const filePath = url.searchParams.get('path')
+      if (!filePath) {
         return new Response('Not found', { status: 404 })
       }
-      const filePath = decodeURIComponent(rawPath)
 
       const stat = await fs.stat(filePath)
       if (!stat.isFile()) {

@@ -29,12 +29,14 @@
 ## ✨ Key Features
 
 - **🎧 Plays Anything:** Full support for all your favorite **audio and video files** `MP3`, `FLAC`, `WAV`, `M4A`, `OGG`, `AAC`, `WMA`, `ALAC`, `AIFF`, `MP4`, `WEBM`, `MKV`, etc. with a built-in video player.
-- **🎤 Synced Lyrics:** Automatic lyrics lookup via LRCLIB, timing offsets, and instant click-to-seek playback.
+- **🌐 Built-in Discover:** Search songs, albums, and playlists online, preview tracks, and download & import them automatically with artwork and synced lyrics.
+- **🎤 Synced Lyrics & Timing Editor:** Automatic lyrics lookup via LRCLIB, click-to-seek playback, and a built-in **Timed Lyrics Editor** to sync plain-text lyrics yourself with `Space` or click.
+- **🗂️ Tabs & Snappable Side Panel:** Multi-tab browsing (with optional tab restore on launch) plus a snappable dock for **Up Next**, **Lyrics**, and **Now Playing**.
 - **🎚️ Pro Audio Controls:** Audio equalizer with presets, preamp/balance controls, crossfade transitions, and real-time visualizers.
 - **🔍 Instant Navigation:** Global search anywhere (`Ctrl + K`) to search across tracks, artists, albums, and playlists instantly.
 - **🎮 Discord Rich Presence:** Live integration displaying your currently playing track on your Discord profile.
-- **🏷️ Library Management:** M3U playlist import/export, metadata tag editor, custom playlist cover art, and drag-and-drop file import.
-- **🎨 Make it fully yours:** Custom app themes, font selections, UI scale adjustment, and fluid ambient background types.
+- **🏷️ Library & Album Management:** Dedicated Albums view, batch library refresh (covers, metadata, lyrics), M3U playlist import/export, tag editor, and drag-and-drop import.
+- **🎨 Make it fully yours:** Custom app themes, animations, customizable sidebar, mini player, and fluid ambient backgrounds.
 
 ---
 
