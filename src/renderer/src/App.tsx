@@ -2577,7 +2577,10 @@ export default function App() {
 
   const handleGlobalOpenAlbum = useCallback(
     (key: string) => {
-      setHomeDetail({ kind: 'album', key })
+      setLibraryLayout('group')
+      setSelectedLibraryAlbumKey(key)
+      setLikedOnly(false)
+      navigateView('library')
       navigateView('home')
     },
     [navigateView]
@@ -3185,13 +3188,38 @@ export default function App() {
   }, [likedTrackIds, homeTrackById])
 
   // ---- Home album / artist aggregates (for the bento tiles + detail views) ----
+  const albumGroupKeyOf = useCallback((t: Track): string => {
+    const alb = (t.album || '').trim()
+    if (alb && alb.toLowerCase() !== 'unknown album') {
+      return `album:${alb.toLowerCase()}`
+    }
+    return `unknown:${(t.artist || 'Unknown Artist').trim().toLowerCase()}│Unknown Album`
+  }, [])
+
+  const pickPrimaryArtist = (tracks: Track[]): string => {
+    const counts = new Map<string, number>()
+    for (const tr of tracks) {
+      const a = (tr.artist || 'Unknown Artist').trim()
+      counts.set(a, (counts.get(a) ?? 0) + 1)
+    }
+    let best = tracks[0]?.artist || 'Unknown Artist'
+    let bestCount = 0
+    for (const [a, c] of counts) {
+      if (c > bestCount) {
+        best = a
+        bestCount = c
+      }
+    }
+    return best
+  }
+
   const homeAlbums = useMemo(() => {
     const map = new Map<
       string,
       { key: string; artist: string; album: string; tracks: Track[]; addedAt: number }
     >()
     for (const t of library) {
-      const key = `${t.artist || 'Unknown Artist'}│${t.album || 'Unknown Album'}`
+      const key = albumGroupKeyOf(t)
       let entry = map.get(key)
       if (!entry) {
         entry = {
@@ -3206,8 +3234,11 @@ export default function App() {
       entry.tracks.push(t)
       entry.addedAt = Math.max(entry.addedAt, t.added_at || 0)
     }
+    for (const entry of map.values()) {
+      entry.artist = pickPrimaryArtist(entry.tracks)
+    }
     return Array.from(map.values()).sort((a, b) => b.addedAt - a.addedAt)
-  }, [library])
+  }, [library, albumGroupKeyOf])
 
   const homeArtists = useMemo(() => {
     const map = new Map<string, { name: string; tracks: Track[]; covers: string[] }>()
@@ -3296,10 +3327,9 @@ export default function App() {
     void loadAndPlayIndex(0, shuffled)
   }, [filteredLibrary, loadAndPlayIndex])
 
-  // ---- Grouped library (by Artist + Album) ----
+  // ---- Grouped library (by Album, or Artist + Unknown Album) ----
 
-  const groupKeyOf = (t: Track): string =>
-    `${t.artist || 'Unknown Artist'}│${t.album || 'Unknown Album'}`
+  const groupKeyOf = albumGroupKeyOf
 
   const libraryGroups = useMemo(() => {
     const filtered = filteredLibrary
@@ -3316,8 +3346,11 @@ export default function App() {
       }
       map.get(k)!.tracks.push(t)
     }
+    for (const entry of map.values()) {
+      entry.artist = pickPrimaryArtist(entry.tracks)
+    }
     return Array.from(map.values())
-  }, [filteredLibrary])
+  }, [filteredLibrary, groupKeyOf])
 
   const handleGroupDrop = useCallback(
     (targetKey: string) => {
@@ -4202,7 +4235,12 @@ export default function App() {
                             <div
                               key={al.key}
                               className="tile-album"
-                              onClick={() => setHomeDetail({ kind: 'album', key: al.key })}
+                              onClick={() => {
+                                setLibraryLayout('group')
+                                setSelectedLibraryAlbumKey(al.key)
+                                setLikedOnly(false)
+                                navigateView('library')
+                              }}
                               title={`${al.album} — ${al.artist}`}
                             >
                               <span className="tile-album-art">
