@@ -22,38 +22,30 @@ export function ContextMenu({
     <>
       <div style={{ position: 'fixed', inset: 0, zIndex: 1050 }} onClick={onClose} />
       <div
+        className="context-menu"
         style={{
-          position: 'fixed',
-          left: Math.min(x, window.innerWidth - 200),
-          top: Math.min(y, window.innerHeight - options.length * 38 - 16),
-          zIndex: 1060,
-          background: 'color-mix(in srgb, var(--card-bg) 87%, transparent)',
-          border: '1px solid color-mix(in srgb, var(--text-primary) 14%, transparent)',
-          borderRadius: 12,
-          padding: 6,
-          minWidth: 190,
-          boxShadow: '0 16px 40px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.06)',
-          backdropFilter: 'blur(20px)',
-          WebkitBackdropFilter: 'blur(20px)',
-          animation: 'fadeInSlide 0.15s cubic-bezier(0.16, 1, 0.3, 1)'
+          left: Math.min(x, window.innerWidth - 220),
+          top: Math.min(y, window.innerHeight - options.length * 42 - 20)
         }}
       >
         {options.map((opt, i) => (
-          <button
-            key={i}
-            className={`menu-opt${opt.danger ? ' danger' : ''}`}
-            onClick={() => {
-              opt.onClick()
-              onClose()
-            }}
-          >
-            {opt.icon && (
-              <span className="opt-icon" style={{ width: 18 }}>
-                {opt.icon}
-              </span>
-            )}
-            {opt.label}
-          </button>
+          <React.Fragment key={i}>
+            {opt.danger && i > 0 && !options[i - 1]?.danger && <div className="menu-divider" />}
+            <button
+              className={`menu-opt${opt.danger ? ' danger' : ''}`}
+              onClick={() => {
+                opt.onClick()
+                onClose()
+              }}
+            >
+              {opt.icon && (
+                <span className="opt-icon" style={{ width: 18 }}>
+                  {opt.icon}
+                </span>
+              )}
+              {opt.label}
+            </button>
+          </React.Fragment>
         ))}
       </div>
     </>

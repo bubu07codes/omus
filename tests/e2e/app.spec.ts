@@ -129,10 +129,16 @@ test.describe('omus app smoke tests', () => {
 
   /** Invoke a renderer-side `window.api.*` method and return its result. */
   function invoke<T>(method: string, ...args: unknown[]): Promise<T> {
-    return window.evaluate(({ method, args }) => (globalThis as any).api[method](...args), {
-      method,
-      args
-    })
+    return window.evaluate(
+      ({ method, args }) =>
+        (globalThis as unknown as { api: Record<string, (...a: unknown[]) => unknown> }).api[
+          method
+        ](...args),
+      {
+        method,
+        args
+      }
+    ) as Promise<T>
   }
 
   test('window opens and the full UI renders', async () => {
@@ -143,7 +149,7 @@ test.describe('omus app smoke tests', () => {
       ready: document.readyState,
       hasRoot: Boolean(document.querySelector('#root')),
       hasShell: Boolean(document.querySelector('.app-shell')),
-      hasApi: typeof (globalThis as any).api === 'object'
+      hasApi: typeof (globalThis as unknown as { api?: unknown }).api === 'object'
     }))
     expect(state.ready).toBe('complete')
     expect(state.hasRoot).toBe(true)
@@ -223,7 +229,9 @@ test.describe('omus app smoke tests', () => {
     expect(await invoke<unknown>('getSettings')).toEqual({ theme: 'dark', volume: 0.7 })
 
     const flushed = await window.evaluate(() => {
-      ;(globalThis as any).api.flushSettings({ theme: 'dark', flushed: true })
+      ;(
+        globalThis as unknown as { api: { flushSettings: (s: unknown) => void } }
+      ).api.flushSettings({ theme: 'dark', flushed: true })
       return true
     })
     expect(flushed).toBe(true)

@@ -13,7 +13,8 @@ function getLyricAnim(
   lyricAlignment: 'left' | 'center' | 'right',
   lyricInactiveBlur: number,
   lyricDimLevel: number,
-  lyricActiveScale: number
+  lyricActiveScale: number,
+  isSidebar = false
 ): { className: string; style: CSSProperties } {
   const origin =
     lyricAlignment === 'left'
@@ -38,15 +39,22 @@ function getLyricAnim(
   const smooth = 'transform 0.55s cubic-bezier(0.22,1,0.36,1), opacity 0.55s ease, color 0.55s ease'
 
   switch (lyricAnimation) {
-    case 'slide':
+    case 'slide': {
+      const pastX = isSidebar ? 8 : 18
+      const nextX = isSidebar ? -6 : -14
       return {
         className: '',
         style: {
           ...base,
-          transform: isActive ? 'translateX(0)' : isPast ? 'translateX(18px)' : 'translateX(-14px)',
+          transform: isActive
+            ? 'translateX(0)'
+            : isPast
+              ? `translateX(${pastX}px)`
+              : `translateX(${nextX}px)`,
           transition: smooth
         }
       }
+    }
     case 'glow':
       return {
         className: '',
@@ -107,10 +115,7 @@ function renderBracketedText(text: string, small: boolean): ReactNode {
   )
 }
 
-interface LyricLineProps {
-  line: LyricLineData
-  isActive: boolean
-  isPast: boolean
+export interface LyricAppearanceSettings {
   lyricAnimation: LyricAnimationType
   lyricAlignment: 'left' | 'center' | 'right'
   lyricFontSize: number
@@ -120,9 +125,14 @@ interface LyricLineProps {
   lyricActiveScale: number
   lyricUppercase: boolean
   lyricBracketsSmall: boolean
-  variant: 'normal' | 'fullscreen'
-  /** Word-by-word (karaoke) mode — `off` renders the line as one plain block. */
   wordSyncMode: LyricWordSyncMode
+}
+
+interface LyricLineProps extends LyricAppearanceSettings {
+  line: LyricLineData
+  isActive: boolean
+  isPast: boolean
+  variant: 'normal' | 'fullscreen' | 'sidebar'
   /** Word state of the ACTIVE line (null for every other line — keeps memo stable). */
   wordState: LyricWordState | null
   onSeek: (time: number) => void
@@ -155,6 +165,8 @@ export const LyricLine = memo(function LyricLine({
   wordState,
   onSeek
 }: LyricLineProps) {
+  const isFullscreen = variant === 'fullscreen'
+  const isSidebar = variant === 'sidebar'
   const anim = getLyricAnim(
     isActive,
     isPast,
@@ -162,10 +174,15 @@ export const LyricLine = memo(function LyricLine({
     lyricAlignment,
     lyricInactiveBlur,
     lyricDimLevel,
-    lyricActiveScale
+    lyricActiveScale,
+    isSidebar
   )
   const animClass = `lyric-line lyric-anim-${lyricAnimation}${anim.className ? ` ${anim.className}` : ''}`
-  const isFullscreen = variant === 'fullscreen'
+  const effectiveFontSize = isSidebar
+    ? Math.round(Math.max(13, Math.min(24, lyricFontSize * 0.42)))
+    : isFullscreen
+      ? lyricFontSize * 1.1
+      : lyricFontSize
 
   // Word tokens: real word timings when the LRC has them, or evenly spread
   // words in "Estimate" mode — otherwise null and the line renders plain.
@@ -231,12 +248,14 @@ export const LyricLine = memo(function LyricLine({
       style={{
         // Constant font-size in fullscreen: resizing the active line reflows the
         // whole panel on every line change and makes it visibly "jump".
-        fontSize: isFullscreen ? lyricFontSize * 1.1 : lyricFontSize,
-        fontWeight: isFullscreen ? 900 : undefined,
-        padding: `${lyricFontSize * lyricLineGap * (isFullscreen ? 0.9 : 1)}px 0`,
-        cursor: isFullscreen ? 'pointer' : undefined,
+        fontSize: effectiveFontSize,
+        fontWeight: isFullscreen ? 900 : isSidebar ? (isActive ? 800 : 700) : undefined,
+        padding: isSidebar
+          ? `${Math.max(3, Math.round(effectiveFontSize * lyricLineGap * 0.55))}px 6px`
+          : `${lyricFontSize * lyricLineGap * (isFullscreen ? 0.9 : 1)}px 0`,
+        cursor: isFullscreen || isSidebar ? 'pointer' : undefined,
         textTransform: lyricUppercase ? 'uppercase' : 'none',
-        ...(isFullscreen ? { overflowWrap: 'anywhere', wordBreak: 'break-word' } : {}),
+        ...(isFullscreen || isSidebar ? { overflowWrap: 'anywhere', wordBreak: 'break-word' } : {}),
         ...anim.style
       }}
       onClick={() => onSeek(line.time)}

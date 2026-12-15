@@ -1,6 +1,20 @@
-import { useState } from 'react'
-import { X, FolderOpen, ImagePlus, Check, ChevronDown, ChevronUp } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import {
+  X,
+  FolderOpen,
+  ImagePlus,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Search,
+  RefreshCw
+} from 'lucide-react'
 import { Track } from '../../types'
+import {
+  fetchImageAsDataUrl,
+  searchOnlineArtwork,
+  type OnlineArtworkResult
+} from '../../utils/coverSearch'
 
 interface TagEditorModalProps {
   track: Track | null
@@ -25,6 +39,11 @@ export function TagEditorModal({
   const [isSaving, setIsSaving] = useState(false)
   const [prevTrackId, setPrevTrackId] = useState<string | null>(null)
   const [isLyricsExpanded, setIsLyricsExpanded] = useState(false)
+  const [showCoverSearch, setShowCoverSearch] = useState(false)
+  const [coverQuery, setCoverQuery] = useState('')
+  const [coverResults, setCoverResults] = useState<OnlineArtworkResult[]>([])
+  const [isSearchingCover, setIsSearchingCover] = useState(false)
+  const [coverSearchDone, setCoverSearchDone] = useState(false)
 
   if (track && track.id !== prevTrackId) {
     setPrevTrackId(track.id)
@@ -34,7 +53,23 @@ export function TagEditorModal({
     setCover(track.cover || '')
     setLyrics(track.lyrics || '')
     setIsLyricsExpanded(false)
+    setShowCoverSearch(false)
+    setCoverQuery(`${track.artist || ''} ${track.title || ''}`.trim())
+    setCoverResults([])
+    setCoverSearchDone(false)
   }
+
+  useEffect(() => {
+    if (!isOpen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isOpen, onClose])
 
   if (!isOpen || !track) return null
 
@@ -102,7 +137,31 @@ export function TagEditorModal({
                 )}
               </div>
               <button className="btn btn-ghost btn-sm" onClick={handleSelectCover}>
-                <ImagePlus size={13} /> Change Art
+                <ImagePlus size={13} /> Change Cover
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  const next = !showCoverSearch
+                  setShowCoverSearch(next)
+                  if (next && coverResults.length === 0) {
+                    const q = coverQuery.trim() || `${artist} ${title}`.trim()
+                    if (q) {
+                      setCoverQuery(q)
+                      setIsSearchingCover(true)
+                      setCoverSearchDone(false)
+                      void searchOnlineArtwork(q)
+                        .then((res) => setCoverResults(res))
+                        .finally(() => {
+                          setIsSearchingCover(false)
+                          setCoverSearchDone(true)
+                        })
+                    }
+                  }
+                }}
+              >
+                <Search size={13} /> Search Cover
               </button>
               {cover && (
                 <button
@@ -122,6 +181,9 @@ export function TagEditorModal({
                 style={{ marginBottom: 12 }}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !isSaving) void handleSave()
+                }}
               />
 
               <label className="lbl-caps">Artist</label>
@@ -130,12 +192,152 @@ export function TagEditorModal({
                 style={{ marginBottom: 12 }}
                 value={artist}
                 onChange={(e) => setArtist(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !isSaving) void handleSave()
+                }}
               />
 
               <label className="lbl-caps">Album</label>
-              <input className="field" value={album} onChange={(e) => setAlbum(e.target.value)} />
+              <input
+                className="field"
+                value={album}
+                onChange={(e) => setAlbum(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !isSaving) void handleSave()
+                }}
+              />
             </div>
           </div>
+
+          {showCoverSearch && (
+            <div
+              style={{
+                marginBottom: 16,
+                padding: 14,
+                borderRadius: 12,
+                background: 'rgba(128,128,128,0.08)',
+                border: '1px solid rgba(128,128,128,0.16)'
+              }}
+            >
+              <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+                <div className="search-pill" style={{ flex: 1, maxWidth: 'none' }}>
+                  <Search size={13} />
+                  <input
+                    type="text"
+                    placeholder="Search song, artist, or album cover..."
+                    value={coverQuery}
+                    onChange={(e) => setCoverQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        const q = coverQuery.trim()
+                        if (!q) return
+                        setIsSearchingCover(true)
+                        setCoverSearchDone(false)
+                        void searchOnlineArtwork(q)
+                          .then((res) => setCoverResults(res))
+                          .finally(() => {
+                            setIsSearchingCover(false)
+                            setCoverSearchDone(true)
+                          })
+                      }
+                    }}
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={isSearchingCover}
+                  onClick={() => {
+                    const q = coverQuery.trim()
+                    if (!q) return
+                    setIsSearchingCover(true)
+                    setCoverSearchDone(false)
+                    void searchOnlineArtwork(q)
+                      .then((res) => setCoverResults(res))
+                      .finally(() => {
+                        setIsSearchingCover(false)
+                        setCoverSearchDone(true)
+                      })
+                  }}
+                >
+                  {isSearchingCover ? <RefreshCw size={13} className="animate-spin" /> : 'Search'}
+                </button>
+              </div>
+              {coverResults.length > 0 ? (
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                    gap: 10,
+                    maxHeight: 220,
+                    overflowY: 'auto'
+                  }}
+                >
+                  {coverResults.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      title={`${item.album || item.title} — ${item.artist}`}
+                      onClick={async () => {
+                        const dataUrl = await fetchImageAsDataUrl(item.artworkUrl)
+                        setCover(dataUrl)
+                        if (!artist.trim() && item.artist) setArtist(item.artist)
+                        if (!album.trim() && item.album) setAlbum(item.album)
+                        setShowCoverSearch(false)
+                      }}
+                      style={{
+                        border: '1px solid rgba(128,128,128,0.2)',
+                        borderRadius: 10,
+                        overflow: 'hidden',
+                        background: 'var(--card-bg)',
+                        cursor: 'pointer',
+                        padding: 0,
+                        textAlign: 'left'
+                      }}
+                    >
+                      <img
+                        src={item.artworkUrl}
+                        alt=""
+                        style={{
+                          width: '100%',
+                          aspectRatio: '1 / 1',
+                          objectFit: 'cover',
+                          display: 'block'
+                        }}
+                      />
+                      <div
+                        style={{
+                          padding: '5px 7px',
+                          fontSize: 10.5,
+                          fontWeight: 700,
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis'
+                        }}
+                      >
+                        {item.album || item.title}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div
+                  style={{
+                    fontSize: 12,
+                    color: 'var(--text-secondary)',
+                    textAlign: 'center',
+                    padding: 10
+                  }}
+                >
+                  {isSearchingCover
+                    ? 'Searching album covers...'
+                    : coverSearchDone
+                      ? 'No album covers found. Try a different search.'
+                      : 'Click Search to find album covers online.'}
+                </div>
+              )}
+            </div>
+          )}
 
           <div style={{ marginBottom: 12 }}>
             <button

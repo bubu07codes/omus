@@ -1,7 +1,8 @@
 import { memo } from 'react'
-import type { ChangeEvent, MouseEvent } from 'react'
+import type { MouseEvent } from 'react'
+import { GlassSelect } from './Shared/GlassSelect'
 import { Track, Playlist } from '../types'
-import { Edit3, Trash2, Music, ChevronUp, ChevronDown, X } from 'lucide-react'
+import { Edit3, Trash2, Music, ChevronUp, ChevronDown, GripVertical, X } from 'lucide-react'
 
 // Mirrors the app's formatTime helper for row-level display (stable module fn so
 // rows can be memoized without re-creating closures every render).
@@ -26,7 +27,7 @@ interface LibraryTableRowProps extends RowCallbacks {
   isPlaying: boolean
   playlists: Playlist[]
   onTagEdit: (track: Track) => void
-  onAddTrack: (trackId: string, e: ChangeEvent<HTMLSelectElement>) => void
+  onAddTrack: (trackId: string, playlistId: string) => void
 }
 
 // Library "List" (table) row — memoized so the 4×/sec audio-driven App
@@ -70,21 +71,13 @@ export const LibraryTableRow = memo(function LibraryTableRow({
       <td className="t-sub">{track.album || '—'}</td>
       <td className="t-time">{formatTime(track.duration)}</td>
       <td onClick={(e) => e.stopPropagation()}>
-        <select
-          className="field"
-          style={{ padding: '4px 8px', fontSize: 11, height: 28 }}
-          defaultValue=""
-          onChange={(e) => onAddTrack(track.id, e)}
-        >
-          <option value="" disabled>
-            Add to playlist...
-          </option>
-          {playlists.map((pl) => (
-            <option key={pl.id} value={pl.id}>
-              {pl.name}
-            </option>
-          ))}
-        </select>
+        <GlassSelect
+          compact
+          placeholder="Add to playlist..."
+          emptyText="No playlists yet"
+          options={playlists.map((pl) => ({ value: pl.id, label: pl.name }))}
+          onChange={(plId) => onAddTrack(track.id, plId)}
+        />
       </td>
       <td>
         <button
@@ -265,32 +258,65 @@ interface QueueCardProps {
   index: number
   isCurrent: boolean
   isLast: boolean
+  isDragging?: boolean
+  isOver?: boolean
   onLoad: (index: number) => void
   onContextMenu: (e: MouseEvent, track: Track, index: number) => void
   onMove: (index: number, direction: 'up' | 'down') => void
   onRemove: (index: number) => void
+  onDragStart?: (index: number) => void
+  onDragOver?: (index: number) => void
+  onDrop?: (index: number) => void
+  onDragEnd?: () => void
 }
 
-// Queue card in the "Queue" view — memoized.
+// Queue card in the "Queue" view — memoized with smooth drag-and-drop reordering.
 export const QueueCard = memo(function QueueCard({
   track,
   index,
   isCurrent,
   isLast,
+  isDragging = false,
+  isOver = false,
   onLoad,
   onContextMenu,
   onMove,
-  onRemove
+  onRemove,
+  onDragStart,
+  onDragOver,
+  onDrop,
+  onDragEnd
 }: QueueCardProps) {
   return (
     <div
+      draggable
       className="queue-card"
       data-active={isCurrent}
+      data-dragging={isDragging}
+      data-over={isOver}
+      onDragStart={(e) => {
+        e.dataTransfer.effectAllowed = 'move'
+        e.dataTransfer.setData('text/plain', String(index))
+        onDragStart?.(index)
+      }}
+      onDragOver={(e) => {
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'move'
+        onDragOver?.(index)
+      }}
+      onDrop={(e) => {
+        e.preventDefault()
+        onDrop?.(index)
+      }}
+      onDragEnd={() => onDragEnd?.()}
       onClick={() => onLoad(index)}
       onContextMenu={(e) => onContextMenu(e, track, index)}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, flex: 1 }}>
-        <span style={{ fontSize: 11, color: 'var(--text-secondary)', width: 22 }}>{index + 1}</span>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
+        <span className="queue-grip" title="Drag to reorder" aria-hidden="true">
+          <GripVertical size={14} />
+        </span>
+        <span style={{ fontSize: 11, color: 'var(--text-secondary)', width: 20 }}>{index + 1}</span>
         <div className="art-thumb">{track.cover && <img src={track.cover} alt="" />}</div>
         <div style={{ minWidth: 0, flex: 1 }}>
           <div

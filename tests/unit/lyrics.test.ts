@@ -4,7 +4,9 @@ import {
   parseWordTags,
   splitLyricWords,
   getLineWordTokens,
-  getActiveWordState
+  getActiveWordState,
+  cleanTrackMetadata,
+  pickBestLrclibMatch
 } from '../../src/renderer/src/hooks/useLyrics'
 
 // Enhanced (A2) LRC: every word carries its own <mm:ss.xx> tag.
@@ -191,5 +193,56 @@ describe('getActiveWordState', () => {
     expect(state.index).toBe(0)
     expect(state.progress).toBeCloseTo(0.5)
     expect(getActiveWordState(lines, 2, 15, true)?.progress).toBeCloseTo(0.833, 3)
+  })
+})
+
+describe('cleanTrackMetadata & pickBestLrclibMatch', () => {
+  it('extracts artist and clean title from "Artist - Song (noise)" with random channel', () => {
+    const res = cleanTrackMetadata(
+      'Daft Punk - Get Lucky (Official Audio) [4K Remastered]',
+      'RandomChannel Official'
+    )
+    expect(res.artist).toBe('Daft Punk')
+    expect(res.title).toBe('Get Lucky')
+  })
+
+  it('strips - Topic / VEVO noise from plain artist names', () => {
+    const res = cleanTrackMetadata('Starboy (Explicit)', 'The Weeknd - Topic')
+    expect(res.artist).toBe('The Weeknd')
+    expect(res.title).toBe('Starboy')
+  })
+
+  it('ranks synced similarity matches above unrelated or plain entries', () => {
+    const best = pickBestLrclibMatch(
+      [
+        {
+          trackName: 'Completely Different',
+          artistName: 'Daft Punk',
+          plainLyrics: 'nope',
+          duration: 248
+        },
+        { trackName: 'Get Lucky', artistName: 'Daft Punk', plainLyrics: 'plain', duration: 248 },
+        {
+          trackName: 'Get Lucky (Radio Edit)',
+          artistName: 'Daft Punk',
+          syncedLyrics: '[00:01.00]like the legend',
+          duration: 248
+        }
+      ],
+      'Get Lucky',
+      'Daft Punk',
+      248
+    )
+    expect(best?.syncedLyrics).toBe('[00:01.00]like the legend')
+  })
+
+  it('rejects candidates with low title similarity', () => {
+    const best = pickBestLrclibMatch(
+      [{ trackName: 'Bohemian Rhapsody', artistName: 'Queen', syncedLyrics: '[00:01.00]mama' }],
+      'Blinding Lights',
+      'The Weeknd',
+      200
+    )
+    expect(best).toBeNull()
   })
 })

@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { X, RotateCcw, Sliders } from 'lucide-react'
 import { EQBand } from '../../types'
 import { EQ_PRESETS } from '../../hooks/useAudioEngine'
@@ -24,6 +25,18 @@ export function EqualizerModal({
   onPreampChange,
   onPresetSelect
 }: EqualizerModalProps) {
+  useEffect(() => {
+    if (!isOpen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isOpen, onClose])
+
   if (!isOpen) return null
 
   return (
@@ -36,7 +49,7 @@ export function EqualizerModal({
         <div className="modal-head" style={{ borderBottom: '1px solid rgba(128,128,128,0.15)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <Sliders size={18} color="var(--accent)" />
-            <h3 style={{ margin: 0, fontSize: 16, fontWeight: 900 }}>10-Band Graphic Equalizer</h3>
+            <h3 style={{ margin: 0, fontSize: 16, fontWeight: 900 }}>Equalizer</h3>
           </div>
           <button className="btn-plain" onClick={onClose}>
             <X size={16} />

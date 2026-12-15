@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils, webFrame } from 'electron'
-import type { PendingTrack } from '../renderer/src/types'
+import type { PendingTrack, DiscoverItem, DiscoverProgress } from '../renderer/src/types'
 import os from 'os'
 
 contextBridge.exposeInMainWorld('api', {
@@ -18,6 +18,33 @@ contextBridge.exposeInMainWorld('api', {
   selectCover: () => ipcRenderer.invoke('library:select-cover'),
   saveTracks: (tracks: PendingTrack[]) => ipcRenderer.invoke('library:save-tracks', tracks),
   deleteTrack: (trackId: string) => ipcRenderer.invoke('library:delete-track', trackId),
+  pruneMissingTracks: () => ipcRenderer.invoke('library:prune-missing'),
+  pickFolder: () => ipcRenderer.invoke('library:pick-folder'),
+  syncWatchedFolders: (folders: string[]) => ipcRenderer.invoke('library:sync-folders', folders),
+  discoverTrending: () => ipcRenderer.invoke('discover:trending'),
+  discoverSearch: (
+    query: string,
+    source: 'youtube' | 'audius' | 'archive' = 'audius',
+    kind: 'songs' | 'playlists' = 'songs'
+  ) => ipcRenderer.invoke('discover:search', { query, source, kind }),
+  discoverPlaylistItems: (playlistId: string) =>
+    ipcRenderer.invoke('discover:playlist-items', playlistId),
+  discoverPreviewUrl: (item: DiscoverItem) => ipcRenderer.invoke('discover:preview-url', item),
+  discoverDownload: (item: DiscoverItem) => ipcRenderer.invoke('discover:download', item),
+  discoverCancel: (id: string) => ipcRenderer.invoke('discover:cancel', id),
+  discoverYtDlpStatus: () => ipcRenderer.invoke('discover:ytdlp-status'),
+  discoverInstallYtDlp: () => ipcRenderer.invoke('discover:install-ytdlp'),
+  searchOnlineArtwork: (query: string, limit = 12) =>
+    ipcRenderer.invoke('artwork:search', query, limit),
+  fetchArtworkDataUrl: (imageUrl: string) => ipcRenderer.invoke('artwork:fetch-data-url', imageUrl),
+  onDiscoverProgress: (callback: (progress: DiscoverProgress) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: DiscoverProgress) =>
+      callback(progress)
+    ipcRenderer.on('discover:progress', listener)
+    return () => {
+      ipcRenderer.removeListener('discover:progress', listener)
+    }
+  },
   updateTrackLyrics: (trackId: string, lyrics: string) =>
     ipcRenderer.invoke('library:update-track-lyrics', { trackId, lyrics }),
   updateTrackLyricOffset: (trackId: string, offsetMs: number) =>
@@ -102,6 +129,9 @@ contextBridge.exposeInMainWorld('api', {
   // draggable cover widget docked to a corner of the screen.
   enterMiniMode: () => ipcRenderer.invoke('window:enter-mini'),
   exitMiniMode: () => ipcRenderer.invoke('window:exit-mini'),
+  setMiniSize: (width: number, height: number) =>
+    ipcRenderer.invoke('window:set-mini-size', width, height),
+  setMiniOpacity: (opacity: number) => ipcRenderer.invoke('window:set-mini-opacity', opacity),
   onMiniModeChange: (callback: (mini: boolean) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, mini: boolean) => callback(mini)
     ipcRenderer.on('window:mini-mode', listener)

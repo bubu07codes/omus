@@ -10,14 +10,10 @@ interface AboutModalProps {
 const GITHUB_URL = 'https://github.com/bubu07codes/omus'
 
 export function AboutModal({ isOpen, onClose, openExternal }: AboutModalProps) {
-  if (!isOpen) return null
-
-  const go = (url: string) => {
-    if (openExternal) openExternal(url)
-    else window.open(url, '_blank')
-  }
-
   const [appVersion, setAppVersion] = useState('')
+  const [logoClicks, setLogoClicks] = useState(0)
+  const [isSpinning, setIsSpinning] = useState(false)
+
   useEffect(() => {
     window.api
       ?.getAppVersion?.()
@@ -25,8 +21,12 @@ export function AboutModal({ isOpen, onClose, openExternal }: AboutModalProps) {
       .catch(() => {})
   }, [])
 
-  const [logoClicks, setLogoClicks] = useState(0)
-  const [isSpinning, setIsSpinning] = useState(false)
+  if (!isOpen) return null
+
+  const go = (url: string) => {
+    if (openExternal) openExternal(url)
+    else window.open(url, '_blank')
+  }
 
   const handleLogoClick = () => {
     if (isSpinning) return

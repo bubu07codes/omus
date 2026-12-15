@@ -38,7 +38,9 @@ export default defineConfig(
       // useMemo/useCallback. It is an informative scaffold warning, not a bug —
       // the code is type-safe and the memoization is valid — so we keep it off
       // to avoid blocking CI on noise.
-      'react-hooks/preserve-manual-memoization': 'off'
+      'react-hooks/preserve-manual-memoization': 'off',
+      // TypeScript enforces prop types statically at compile time.
+      'react/prop-types': 'off'
     }
   },
   eslintConfigPrettier

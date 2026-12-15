@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { X, Moon, Clock } from 'lucide-react'
 import { SleepTimerState } from '../../types'
 
@@ -19,6 +19,18 @@ export function SleepTimerModal({
 }: SleepTimerModalProps) {
   const [customMinutes, setCustomMinutes] = useState<string>('30')
   const [fadeVolume, setFadeVolume] = useState<boolean>(true)
+
+  useEffect(() => {
+    if (!isOpen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isOpen, onClose])
 
   if (!isOpen) return null
 
@@ -54,7 +66,9 @@ export function SleepTimerModal({
             >
               <Clock size={32} color="var(--accent)" style={{ margin: '0 auto 10px' }} />
               <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 6 }}>
-                Playback will stop in
+                {sleepTimer.mode === 'end_of_track'
+                  ? 'Playback will stop at'
+                  : 'Playback will stop in'}
               </div>
               <div style={{ fontSize: 32, fontWeight: 900, fontVariantNumeric: 'tabular-nums' }}>
                 {sleepTimer.mode === 'end_of_track'
@@ -118,6 +132,15 @@ export function SleepTimerModal({
                   className="field"
                   value={customMinutes}
                   onChange={(e) => setCustomMinutes(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      const mins = parseInt(customMinutes, 10)
+                      if (mins > 0) {
+                        onStartTimer(mins, 'duration', fadeVolume)
+                        onClose()
+                      }
+                    }
+                  }}
                   placeholder="Minutes..."
                 />
                 <button

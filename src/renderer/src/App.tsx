@@ -42,6 +42,8 @@ import {
   Minimize2,
   MonitorPlay,
   RefreshCw,
+  ChevronRight,
+  ArrowLeft,
   Pencil,
   EllipsisVertical,
   Download,
@@ -50,11 +52,12 @@ import {
   Sliders,
   Moon,
   Upload,
-  GripVertical,
   Video,
   Flame,
   TrendingUp,
   ListMusic,
+  ListOrdered,
+  ListPlus,
   Settings2,
   Library,
   Palette,
@@ -76,7 +79,9 @@ import {
   SortConfig,
   LibrarySortField,
   LyricAnimationType,
-  LyricWordSyncMode
+  LyricWordSyncMode,
+  DiscoverItem,
+  DiscoverProgress
 } from './types'
 import { useAudioEngine, EQ_PRESETS } from './hooks/useAudioEngine'
 import { useLyrics, getLineWordTokens } from './hooks/useLyrics'
@@ -87,6 +92,8 @@ import { ToastContainer } from './components/Toast/ToastContainer'
 import { TagEditorModal } from './components/Modals/TagEditorModal'
 import { SleepTimerModal } from './components/Modals/SleepTimerModal'
 import { ManualLyricsModal } from './components/Modals/ManualLyricsModal'
+import { LyricsSyncModal } from './components/Modals/LyricsSyncModal'
+import { LibraryRefreshModal } from './components/Modals/LibraryRefreshModal'
 import { AboutModal } from './components/Modals/AboutModal'
 
 import {
@@ -102,14 +109,26 @@ import { GLOBAL_CSS } from './constants/globalCss'
 import { isVideoFile } from './constants/media'
 import { PlaylistCoverArt } from './components/Shared/PlaylistCoverArt'
 import { TrackContextMenu, TrackMenuHandlers } from './components/Shared/TrackContextMenu'
-import { LibraryTableRow, LibraryCardRow, LibraryGroupRow, QueueCard } from './components/TrackRows'
-import { LyricLine } from './components/LyricLine'
+import { ContextMenu } from './components/Shared/ContextMenu'
+import { GlassSelect } from './components/Shared/GlassSelect'
+import { LibraryTableRow, LibraryCardRow } from './components/TrackRows'
+import { QueueList } from './components/Shared/QueueList'
+import { LyricLine, type LyricAppearanceSettings } from './components/LyricLine'
 import { TitleBar } from './components/TitleBar'
 import { MiniPlayer } from './components/MiniPlayer'
 import { GlobalSearch } from './components/GlobalSearch'
 import { LoadingScreen } from './components/LoadingScreen'
 import { Onboarding } from './components/Onboarding/Onboarding'
-import { NiceSlider, volumeToSliderPos, sliderPosToVolume } from './components/NiceSlider'
+import { NiceSlider } from './components/NiceSlider'
+import { DiscoverView } from './components/Discover/DiscoverView'
+import {
+  WorkspaceTabs,
+  type AppView,
+  type DockPanelType,
+  type WorkspaceTab
+} from './components/Workspace/WorkspaceTabs'
+import { DockPanel } from './components/Workspace/DockPanel'
+import { volumeToSliderPos, sliderPosToVolume } from './utils/volume'
 
 // The custom frameless title bar is only shown on Windows (where the native
 // frame is removed); TITLEBAR_H is the reserved strip height in pixels.
@@ -179,6 +198,11 @@ interface SavedSettings {
   globalSearchEnabled?: boolean
   uiScale?: number
   onboardingDone?: boolean
+  watchedFolders?: string[]
+  dockOpen?: boolean
+  dockPanel?: DockPanelType
+  dockWidth?: number
+  plainLyricScrollSpeed?: number
 }
 // Auto-update progress pushed from the main process (see src/main/updater.ts).
 interface UpdateStatusEvent {
@@ -425,10 +449,26 @@ export default function App() {
 
   // ---- Views & Navigation ----
   const [view, setView] = useState<
-    'home' | 'library' | 'playlists' | 'queue' | 'lyrics' | 'settings'
-  >('home')
+    'home' | 'library' | 'playlists' | 'discover' | 'queue' | 'lyrics' | 'settings'
+  >(() => {
+    if (localStorage.getItem('omus-restore-tabs') !== 'false') {
+      try {
+        const raw = localStorage.getItem('omus-saved-tabs')
+        if (raw) {
+          const parsed = JSON.parse(raw)
+          if (Array.isArray(parsed?.tabs) && typeof parsed?.activeTabId === 'string') {
+            const active = parsed.tabs.find((t: WorkspaceTab) => t.id === parsed.activeTabId)
+            if (active?.view) return active.view
+          }
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    return 'home'
+  })
   const [previousView, setPreviousView] = useState<
-    'home' | 'library' | 'playlists' | 'queue' | 'settings'
+    'home' | 'library' | 'playlists' | 'discover' | 'queue' | 'settings'
   >('home')
   const [searchQuery, setSearchQuery] = useState('')
   const [libraryLayout, setLibraryLayout] = useState<'grid' | 'table' | 'group'>('table')
@@ -440,13 +480,129 @@ export default function App() {
   })
   const [likedOnly, setLikedOnly] = useState(false)
   const [showRemaining, setShowRemaining] = useState(false)
-  // Albums view: which album groups are collapsed (key → collapsed)
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
+  // Albums view: selected album key for Album Detail view (null = Albums Grid)
+  const [selectedLibraryAlbumKey, setSelectedLibraryAlbumKey] = useState<string | null>(null)
 
-  // ---- Sidebar (left rail) state: collapsible + resizable ----
+  // ---- Sidebar (left rail) state: collapsible + resizable + customizable ----
   const [railCollapsed, setRailCollapsed] = useState(false)
-  const [railWidth, setRailWidth] = useState(84)
+  const [railWidth, setRailWidth] = useState(70)
   const [railResizing, setRailResizing] = useState(false)
+  const DEFAULT_SIDEBAR_ORDER = ['home', 'library', 'playlists', 'lyrics', 'liked']
+  const [sidebarOrder, setSidebarOrder] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('omus-sidebar-order')
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        if (Array.isArray(parsed)) {
+          const valid = parsed.filter((id): id is string => DEFAULT_SIDEBAR_ORDER.includes(id))
+          const missing = DEFAULT_SIDEBAR_ORDER.filter((id) => !valid.includes(id))
+          return [...valid, ...missing]
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+    return [...DEFAULT_SIDEBAR_ORDER]
+  })
+  const [sidebarHidden, setSidebarHidden] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('omus-sidebar-hidden')
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        if (Array.isArray(parsed))
+          return parsed.filter((id): id is string => typeof id === 'string')
+      }
+    } catch {
+      /* ignore */
+    }
+    return []
+  })
+  const [showSidebarPlaylists, setShowSidebarPlaylists] = useState<boolean>(() => {
+    return localStorage.getItem('omus-show-sidebar-playlists') !== 'false'
+  })
+  const [compactTrackRows, setCompactTrackRows] = useState<boolean>(() => {
+    return localStorage.getItem('omus-compact-rows') === 'true'
+  })
+
+  // ---- Workspace tabs + Right snappable dock ----
+  const [restoreTabs, setRestoreTabs] = useState<boolean>(() => {
+    return localStorage.getItem('omus-restore-tabs') !== 'false'
+  })
+  const [tabs, setTabs] = useState<WorkspaceTab[]>(() => {
+    if (localStorage.getItem('omus-restore-tabs') !== 'false') {
+      try {
+        const raw = localStorage.getItem('omus-saved-tabs')
+        if (raw) {
+          const parsed = JSON.parse(raw)
+          if (Array.isArray(parsed?.tabs) && parsed.tabs.length > 0) return parsed.tabs
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    return [{ id: 'tab_home', view: 'home', label: 'Home' }]
+  })
+  const [activeTabId, setActiveTabId] = useState<string>(() => {
+    if (localStorage.getItem('omus-restore-tabs') !== 'false') {
+      try {
+        const raw = localStorage.getItem('omus-saved-tabs')
+        if (raw) {
+          const parsed = JSON.parse(raw)
+          if (typeof parsed?.activeTabId === 'string' && parsed.activeTabId)
+            return parsed.activeTabId
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    return 'tab_home'
+  })
+  const [dockOpen, setDockOpen] = useState(true)
+  const [dockPanel, setDockPanel] = useState<DockPanelType>('queue')
+  const [dockWidth, setDockWidth] = useState(320)
+  const [dockResizing, setDockResizing] = useState(false)
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('omus-sidebar-order', JSON.stringify(sidebarOrder))
+    } catch {
+      /* ignore */
+    }
+  }, [sidebarOrder])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('omus-sidebar-hidden', JSON.stringify(sidebarHidden))
+    } catch {
+      /* ignore */
+    }
+  }, [sidebarHidden])
+
+  useEffect(() => {
+    localStorage.setItem('omus-show-sidebar-playlists', String(showSidebarPlaylists))
+  }, [showSidebarPlaylists])
+
+  useEffect(() => {
+    localStorage.setItem('omus-compact-rows', String(compactTrackRows))
+    document.documentElement.setAttribute('data-compact-rows', String(compactTrackRows))
+  }, [compactTrackRows])
+
+  useEffect(() => {
+    localStorage.setItem('omus-restore-tabs', String(restoreTabs))
+    if (restoreTabs) {
+      try {
+        localStorage.setItem('omus-saved-tabs', JSON.stringify({ tabs, activeTabId }))
+      } catch {
+        /* ignore */
+      }
+    }
+  }, [restoreTabs, tabs, activeTabId])
+
+  // ---- Global Download Queue (visible from any view) ----
+  const [activeDownloads, setActiveDownloads] = useState<
+    Record<string, { item: DiscoverItem; progress: DiscoverProgress }>
+  >({})
+  const [dlQueueCollapsed, setDlQueueCollapsed] = useState(false)
 
   // ---- Playback Controls ----
   const [shuffleOn, setShuffleOn] = useState(false)
@@ -461,6 +617,9 @@ export default function App() {
   const [resumePlayback, setResumePlayback] = useState(true)
   const [autoFetchLyrics, setAutoFetchLyrics] = useState(true)
   const [customTrackOrder, setCustomTrackOrder] = useState<string[] | null>(null)
+  const [isPruningLibrary, setIsPruningLibrary] = useState(false)
+  const [watchedFolders, setWatchedFolders] = useState<string[]>([])
+  const [isSyncingFolders, setIsSyncingFolders] = useState(false)
 
   // ---- Play history (lightweight, persisted via settings) ----
   // playCounts: how many times each track has been played → drives "Most played"
@@ -473,23 +632,23 @@ export default function App() {
   const [homeDetail, setHomeDetail] = useState<
     { kind: 'album'; key: string } | { kind: 'artist'; name: string } | null
   >(null)
-  const [songTransitionEnabled, setSongTransitionEnabled] = useState(false)
-  const [songTransitionDuration, setSongTransitionDuration] = useState(2)
+  const [songTransitionEnabled, setSongTransitionEnabled] = useState(true)
+  const [songTransitionDuration, setSongTransitionDuration] = useState(1.5)
   const hydratedRef = useRef(false)
   // True until the library/playlists/settings are hydrated on first mount.
   const [isInitializing, setIsInitializing] = useState(true)
 
   // ---- Fluid Animated Background ----
   const [fluidBgEnabled, setFluidBgEnabled] = useState(true)
-  const [fluidBgBlur, setFluidBgBlur] = useState(22)
-  const [fluidBgOpacity, setFluidBgOpacity] = useState(0.35)
+  const [fluidBgBlur, setFluidBgBlur] = useState(35)
+  const [fluidBgOpacity, setFluidBgOpacity] = useState(0.45)
   const [fluidBgSpeed, setFluidBgSpeed] = useState<'calm' | 'smooth' | 'dynamic'>('smooth')
-  const [fluidBgSaturation, setFluidBgSaturation] = useState(140)
-  const [fluidBgMode, setFluidBgMode] = useState<'aurora' | 'waves' | 'prism' | 'nebula'>('aurora')
+  const [fluidBgSaturation, setFluidBgSaturation] = useState(155)
+  const [fluidBgMode, setFluidBgMode] = useState<'aurora' | 'waves' | 'prism' | 'nebula'>('waves')
 
   // ---- Fullscreen preferences ----
   const [fullscreenMode, setFullscreenMode] = useState<'normal' | 'cover'>('normal')
-  const [fullscreenAmbience, setFullscreenAmbience] = useState(false)
+  const [fullscreenAmbience, setFullscreenAmbience] = useState(true)
 
   // ---- Modals / Overlays ----
   const [showCoverModal, setShowCoverModal] = useState(false)
@@ -510,6 +669,14 @@ export default function App() {
   const [isSleepTimerOpen, setIsSleepTimerOpen] = useState(false)
   const [tagEditorTrack, setTagEditorTrack] = useState<Track | null>(null)
   const [isManualLyricsOpen, setIsManualLyricsOpen] = useState(false)
+  const [isLyricsSyncOpen, setIsLyricsSyncOpen] = useState(false)
+  const [isLibraryRefreshOpen, setIsLibraryRefreshOpen] = useState(false)
+  const [confirmDialog, setConfirmDialog] = useState<{
+    title: string
+    message: string
+    confirmLabel?: string
+    onConfirm: () => void | Promise<void>
+  } | null>(null)
   const [lyricsOptionsOpen, setLyricsOptionsOpen] = useState(false)
   const [isAboutOpen, setIsAboutOpen] = useState(false)
   const [activeSettingsCat, setActiveSettingsCat] = useState('lyrics')
@@ -585,12 +752,27 @@ export default function App() {
     fromPlaylist?: boolean
     onPlay: () => void
   } | null>(null)
+  const [albumContextMenu, setAlbumContextMenu] = useState<{
+    x: number
+    y: number
+    key: string
+    album: string
+    artist: string
+    tracks: Track[]
+  } | null>(null)
+  const [albumEditTarget, setAlbumEditTarget] = useState<{
+    album: string
+    artist: string
+    tracks: Track[]
+  } | null>(null)
+  const [albumEditName, setAlbumEditName] = useState('')
+  const [albumEditArtist, setAlbumEditArtist] = useState('')
+  const [albumEditCover, setAlbumEditCover] = useState('')
+  const [albumEditSaving, setAlbumEditSaving] = useState(false)
 
   // ---- Library grouping drag state ----
   const [dragGroupKey, setDragGroupKey] = useState<string | null>(null)
   const [overGroupKey, setOverGroupKey] = useState<string | null>(null)
-  const [dragTrackId, setDragTrackId] = useState<string | null>(null)
-  const [overTrackId, setOverTrackId] = useState<string | null>(null)
 
   // ---- Playback speed ----
   const [playbackRateDisplay, setPlaybackRateDisplay] = useState(1.0)
@@ -602,7 +784,7 @@ export default function App() {
   const [currentTheme, setCurrentTheme] = useState<Theme>(PRESET_THEMES[0])
   const [customCssInput, setCustomCssInput] = useState('')
   const [currentFont, setCurrentFont] = useState<string>('Original')
-  const [animId, setAnimId] = useState<string>('modern')
+  const [animId, setAnimId] = useState<string>('playful')
 
   // Toggle for the global search bar shown in the window title bar.
   const [globalSearchEnabled, setGlobalSearchEnabled] = useState(true)
@@ -626,22 +808,22 @@ export default function App() {
   const uiTransition = currentAnim.uiTransition
 
   // ---- Lyrics display settings ----
-  const [lyricFontSize, setLyricFontSize] = useState<number>(28)
+  const [lyricFontSize, setLyricFontSize] = useState<number>(42)
   const [lyricAlignment, setLyricAlignment] = useState<'left' | 'center' | 'right'>('left')
-  const [lyricLineGap, setLyricLineGap] = useState<number>(0.35)
-  const [lyricInactiveBlur, setLyricInactiveBlur] = useState<number>(4)
-  const [lyricDimLevel, setLyricDimLevel] = useState<number>(0.3)
-  const [lyricActiveScale, setLyricActiveScale] = useState<number>(1.04)
+  const [lyricLineGap, setLyricLineGap] = useState<number>(0.42)
+  const [lyricInactiveBlur, setLyricInactiveBlur] = useState<number>(3)
+  const [lyricDimLevel, setLyricDimLevel] = useState<number>(0.32)
+  const [lyricActiveScale, setLyricActiveScale] = useState<number>(1.07)
   const [lyricUppercase, setLyricUppercase] = useState<boolean>(false)
-  const [lyricBracketsSmall, setLyricBracketsSmall] = useState<boolean>(false)
+  const [lyricBracketsSmall, setLyricBracketsSmall] = useState<boolean>(true)
   // Animation style for the active lyric line.
   const [lyricAnimation, setLyricAnimation] = useState<
     'scale' | 'slide' | 'glow' | 'fade' | 'wave'
-  >('scale')
+  >('slide')
   // Word-by-word (karaoke) lyrics: 'auto' highlights words whenever the lyrics
   // carry word timings (enhanced/A2 LRC), 'interpolate' also spreads plain
   // line-synced lyrics word by word, 'off' keeps classic line-by-line sync.
-  const [lyricWordSync, setLyricWordSync] = useState<LyricWordSyncMode>('auto')
+  const [lyricWordSync, setLyricWordSync] = useState<LyricWordSyncMode>('off')
 
   // ---- Discord Rich Presence ----
   const [discordEnabled, setDiscordEnabled] = useState<boolean>(false)
@@ -655,18 +837,13 @@ export default function App() {
     { id: 'wave', name: 'Wave' }
   ]
 
-  // Word-by-word sync styles (Settings → Lyrics + the lyrics options popup).
+  // Word-by-word sync styles (lyrics options popup).
   const LYRIC_WORD_SYNC_OPTIONS: { id: LyricWordSyncMode; name: string; hint: string }[] = [
     { id: 'off', name: 'Off', hint: 'Line-by-line sync only.' },
     {
       id: 'auto',
       name: 'Word tags',
       hint: 'Highlight words when the lyrics carry word timings (enhanced / A2 LRC).'
-    },
-    {
-      id: 'interpolate',
-      name: 'Estimate',
-      hint: 'Syllable-aware karaoke timing for ordinary line-synced lyrics.'
     }
   ]
 
@@ -716,9 +893,124 @@ export default function App() {
   // lower-priority transition instead of blocking paint inside the click handler.
   const [, startTransition] = useTransition()
   const deferredSearchQuery = useDeferredValue(searchQuery)
-  const navigateView = useCallback((v: Parameters<typeof setView>[0]) => {
-    startTransition(() => setView(v))
+  const viewLabelFor = useCallback((v: AppView): string => {
+    switch (v) {
+      case 'home':
+        return 'Home'
+      case 'library':
+        return 'Library'
+      case 'playlists':
+        return 'Playlists'
+      case 'discover':
+        return 'Discover'
+      case 'queue':
+        return 'Up Next'
+      case 'lyrics':
+        return 'Lyrics'
+      case 'settings':
+        return 'Settings'
+    }
   }, [])
+
+  const navigateView = useCallback(
+    (v: AppView) => {
+      startTransition(() => {
+        setView(v)
+        setTabs((prev) =>
+          prev.map((t) =>
+            t.id === activeTabId
+              ? {
+                  ...t,
+                  view: v,
+                  label: viewLabelFor(v),
+                  playlistId: v === 'playlists' ? t.playlistId : null,
+                  homeDetail: v === 'home' ? t.homeDetail : null
+                }
+              : t
+          )
+        )
+      })
+    },
+    [activeTabId, viewLabelFor]
+  )
+
+  const handleSelectTab = useCallback(
+    (tabId: string) => {
+      const target = tabs.find((t) => t.id === tabId)
+      if (!target) return
+      setActiveTabId(tabId)
+      startTransition(() => {
+        setView(target.view)
+        setHomeDetail(target.homeDetail ?? null)
+        if (target.view === 'playlists' && target.playlistId) {
+          setSelectedPlaylistId(target.playlistId)
+          void window.api.getPlaylistTracks(target.playlistId).then(setPlaylistTracks)
+        } else if (target.view === 'playlists') {
+          setSelectedPlaylistId(null)
+          setPlaylistTracks([])
+        }
+      })
+    },
+    [tabs]
+  )
+
+  const handleCloseTab = useCallback(
+    (tabId: string) => {
+      if (tabs.length <= 1) return
+      const idx = tabs.findIndex((t) => t.id === tabId)
+      const nextTabs = tabs.filter((t) => t.id !== tabId)
+      setTabs(nextTabs)
+      if (tabId === activeTabId) {
+        const fallback = nextTabs[Math.max(0, idx - 1)] || nextTabs[0]
+        if (fallback) {
+          setActiveTabId(fallback.id)
+          startTransition(() => {
+            setView(fallback.view)
+            setHomeDetail(fallback.homeDetail ?? null)
+            if (fallback.view === 'playlists' && fallback.playlistId) {
+              setSelectedPlaylistId(fallback.playlistId)
+              void window.api.getPlaylistTracks(fallback.playlistId).then(setPlaylistTracks)
+            }
+          })
+        }
+      }
+    },
+    [tabs, activeTabId]
+  )
+
+  const handleNewTab = useCallback(
+    (initialView: AppView = 'home') => {
+      const id = `tab_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+      const newTab: WorkspaceTab = { id, view: initialView, label: viewLabelFor(initialView) }
+      setTabs((prev) => [...prev, newTab])
+      setActiveTabId(id)
+      startTransition(() => {
+        setView(initialView)
+        setHomeDetail(null)
+        if (initialView === 'playlists') {
+          setSelectedPlaylistId(null)
+          setPlaylistTracks([])
+        }
+      })
+    },
+    [viewLabelFor]
+  )
+
+  const handleToggleDock = useCallback(
+    (panel?: DockPanelType) => {
+      if (!panel) {
+        setDockOpen((v) => !v)
+        return
+      }
+      if (dockOpen && dockPanel === panel) {
+        setDockOpen(false)
+      } else {
+        setDockPanel(panel)
+        setDockOpen(true)
+      }
+    },
+    [dockOpen, dockPanel]
+  )
 
   // ---- Audio engine callbacks ----
   const advanceToNextRef = useRef<() => void>(() => {})
@@ -769,13 +1061,16 @@ export default function App() {
   }, [songTransitionEnabled, songTransitionDuration, setSongTransition])
 
   // ---- Lyrics engine ----
-  const lyricsEngine = useLyrics()
+  const lyricsEngine = useLyrics(duration)
   const {
     setRawLyrics,
     parsedLyrics,
+    isSyncedLyrics,
     hasWordTimings,
     offsetMs,
     setOffsetMs,
+    plainScrollSpeed,
+    setPlainScrollSpeed,
     getActiveLyricIndex,
     getWordState,
     fetchLyricsFromOnline,
@@ -1019,6 +1314,21 @@ export default function App() {
     })
   }, [currentTrack, fetchLyricsFromOnline, persistLyrics])
 
+  const handleRemoveCurrentLyrics = useCallback(async () => {
+    if (!currentTrack) return
+    setRawLyrics('')
+    setLyricsOptionsOpen(false)
+    if (window.api?.updateTrackLyrics) {
+      await window.api.updateTrackLyrics(currentTrack.id, '')
+    }
+    setLibrary((prev) => prev.map((t) => (t.id === currentTrack.id ? { ...t, lyrics: '' } : t)))
+    setQueue((prev) => prev.map((t) => (t.id === currentTrack.id ? { ...t, lyrics: '' } : t)))
+    setPlaylistTracks((prev) =>
+      prev.map((t) => (t.id === currentTrack.id ? { ...t, lyrics: '' } : t))
+    )
+    addToast('Lyrics removed', currentTrack.title, 'info')
+  }, [currentTrack, setRawLyrics, addToast])
+
   // ----- Per-track lyric offset persistence -----
   // The calibration offset is stored per track in the DB (tracks.lyrics_offset),
   // patched into the in-memory track lists, and restored when that track loads.
@@ -1259,9 +1569,47 @@ export default function App() {
               )
             if (typeof saved.railCollapsed === 'boolean') setRailCollapsed(saved.railCollapsed)
             if (typeof saved.railWidth === 'number') setRailWidth(saved.railWidth)
+            if (typeof saved.dockOpen === 'boolean') setDockOpen(saved.dockOpen)
+            if (
+              saved.dockPanel === 'queue' ||
+              saved.dockPanel === 'lyrics' ||
+              saved.dockPanel === 'nowplaying' ||
+              saved.dockPanel === 'liked'
+            ) {
+              setDockPanel(saved.dockPanel)
+            }
+            if (typeof saved.dockWidth === 'number') {
+              setDockWidth(Math.min(480, Math.max(260, saved.dockWidth)))
+            }
+            if (typeof saved.plainLyricScrollSpeed === 'number') {
+              setPlainScrollSpeed(Math.max(0.4, Math.min(2.5, saved.plainLyricScrollSpeed)))
+            }
             if (typeof saved.globalSearchEnabled === 'boolean')
               setGlobalSearchEnabled(saved.globalSearchEnabled)
             if (saved.onboardingDone === true) setOnboardingDone(true)
+            if (Array.isArray(saved.watchedFolders)) {
+              const folders = saved.watchedFolders.filter((f): f is string => typeof f === 'string')
+              setWatchedFolders(folders)
+              if (folders.length > 0 && window.api?.syncWatchedFolders) {
+                void window.api
+                  .syncWatchedFolders(folders)
+                  .then(({ added }) => {
+                    if (added.length > 0) {
+                      setLibrary((prev) => {
+                        const existing = new Set(prev.map((t) => t.id))
+                        const fresh = added.filter((t) => !existing.has(t.id))
+                        return fresh.length > 0 ? [...fresh, ...prev] : prev
+                      })
+                      addToast(
+                        `Synced ${added.length} new ${added.length === 1 ? 'track' : 'tracks'}`,
+                        undefined,
+                        'success'
+                      )
+                    }
+                  })
+                  .catch(() => {})
+              }
+            }
 
             if (saved.resumePlayback !== false && saved.lastTrackId && storedTracks.length > 0) {
               const idx = storedTracks.findIndex((t: Track) => t.id === saved.lastTrackId)
@@ -1308,7 +1656,7 @@ export default function App() {
     if (view === 'lyrics') {
       navigateView(previousView || 'library')
     } else {
-      setPreviousView(view as 'home' | 'library' | 'playlists' | 'queue' | 'settings')
+      setPreviousView(view as 'home' | 'library' | 'playlists' | 'discover' | 'queue' | 'settings')
       navigateView('lyrics')
     }
   }
@@ -1319,6 +1667,21 @@ export default function App() {
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
       // While the first-run onboarding is open, keep global shortcuts silent.
       if (showOnboarding) return
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 't') {
+        e.preventDefault()
+        handleNewTab('home')
+        return
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'w') {
+        if (tabs.length > 1) {
+          e.preventDefault()
+          handleCloseTab(activeTabId)
+        }
+        return
+      }
+      // Never let Ctrl/Cmd/Alt combos (like Ctrl+K for Global Search) trigger single-key shortcuts.
+      if (e.ctrlKey || e.metaKey || e.altKey) return
 
       // In mini mode only the transport-relevant shortcuts stay active; view
       // navigation / fullscreen / settings keys would otherwise act on the
@@ -1393,6 +1756,8 @@ export default function App() {
         if (isEqOpen) setIsEqOpen(false)
         if (isSleepTimerOpen) setIsSleepTimerOpen(false)
         if (contextMenu) setContextMenu(null)
+        if (albumContextMenu) setAlbumContextMenu(null)
+        if (albumEditTarget) setAlbumEditTarget(null)
         if (lyricsOptionsOpen) setLyricsOptionsOpen(false)
       }
     }
@@ -1412,7 +1777,11 @@ export default function App() {
     lyricsOptionsOpen,
     showOnboarding,
     currentTrack,
-    isMini
+    isMini,
+    tabs.length,
+    activeTabId,
+    handleNewTab,
+    handleCloseTab
   ])
 
   // ---- Persist Settings ----
@@ -1470,7 +1839,12 @@ export default function App() {
       uiScale,
       // Only ever persist `true` (tour finished) — omitted while false so we never
       // stamp the flag onto existing users' settings and re-trigger the tour.
-      onboardingDone: onboardingDone || undefined
+      onboardingDone: onboardingDone || undefined,
+      watchedFolders,
+      dockOpen,
+      dockPanel,
+      dockWidth,
+      plainLyricScrollSpeed: plainScrollSpeed
     }),
     [
       currentTheme,
@@ -1521,7 +1895,12 @@ export default function App() {
       railWidth,
       globalSearchEnabled,
       uiScale,
-      onboardingDone
+      onboardingDone,
+      watchedFolders,
+      dockOpen,
+      dockPanel,
+      dockWidth,
+      plainScrollSpeed
     ]
   )
 
@@ -1602,7 +1981,12 @@ export default function App() {
     playCounts,
     recentlyPlayed,
     uiScale,
-    onboardingDone
+    onboardingDone,
+    watchedFolders,
+    dockOpen,
+    dockPanel,
+    dockWidth,
+    plainScrollSpeed
   ])
 
   useEffect(() => {
@@ -1943,23 +2327,175 @@ export default function App() {
     window.api.getPlaylistCovers().then((m) => setPlaylistCovers(m || {}))
   }, [])
 
+  // ---- Global Download Queue ----
+  useEffect(() => {
+    if (!window.api?.onDiscoverProgress) return
+    return window.api.onDiscoverProgress((prog) => {
+      setActiveDownloads((prev) => {
+        const entry = prev[prog.id]
+        if (!entry) return prev
+        return { ...prev, [prog.id]: { ...entry, progress: prog } }
+      })
+    })
+  }, [])
+
+  const startDownload = useCallback(
+    async (item: DiscoverItem, silent = false): Promise<boolean> => {
+      if (!window.api?.discoverDownload || activeDownloads[item.id]) return false
+      setActiveDownloads((prev) => ({
+        ...prev,
+        [item.id]: { item, progress: { id: item.id, stage: 'resolving', percent: 0 } }
+      }))
+      try {
+        const saved = await window.api.discoverDownload(item)
+        if (saved) {
+          setLibrary((prev) => (prev.some((t) => t.id === saved.id) ? prev : [saved, ...prev]))
+          if (!silent) {
+            addToast(
+              'Downloaded & imported',
+              `${saved.title}${saved.lyrics ? ' · Lyrics synced' : ''}`,
+              'success'
+            )
+          }
+          return true
+        }
+        if (!silent) {
+          addToast('Download failed', `No downloadable audio found for "${item.title}"`, 'error')
+        }
+        return false
+      } catch {
+        if (!silent) {
+          addToast('Download failed', `Could not download "${item.title}"`, 'error')
+        }
+        return false
+      } finally {
+        setActiveDownloads((prev) => {
+          const copy = { ...prev }
+          delete copy[item.id]
+          return copy
+        })
+      }
+    },
+    [activeDownloads, addToast]
+  )
+
+  const cancelDownload = useCallback(
+    (id: string) => {
+      void window.api?.discoverCancel?.(id)
+      setActiveDownloads((prev) => {
+        const copy = { ...prev }
+        delete copy[id]
+        return copy
+      })
+      addToast('Download cancelled', undefined, 'info')
+    },
+    [addToast]
+  )
+
   // ---- Track deletion ----
   const handleDeleteTrack = useCallback(
     async (trackId: string, e?: React.MouseEvent) => {
       e?.stopPropagation()
-      if (confirmBeforeDelete && !window.confirm('Delete this track? This cannot be undone.'))
-        return
-      const success = await window.api.deleteTrack(trackId)
-      if (success) {
-        setLibrary((prev) => prev.filter((t) => t.id !== trackId))
-        setQueue((prev) => prev.filter((t) => t.id !== trackId))
-        setPlaylistTracks((prev) => prev.filter((t) => t.id !== trackId))
-        refreshPlaylistCovers()
-        addToast('Track deleted', undefined, 'info')
+      const runDelete = async () => {
+        const success = await window.api.deleteTrack(trackId)
+        if (success) {
+          setLibrary((prev) => prev.filter((t) => t.id !== trackId))
+          setQueue((prev) => prev.filter((t) => t.id !== trackId))
+          setPlaylistTracks((prev) => prev.filter((t) => t.id !== trackId))
+          refreshPlaylistCovers()
+          addToast('Track deleted', undefined, 'info')
+        }
       }
+      if (confirmBeforeDelete) {
+        setConfirmDialog({
+          title: 'Delete Track',
+          message: 'Delete this track? This cannot be undone.',
+          confirmLabel: 'Delete',
+          onConfirm: runDelete
+        })
+        return
+      }
+      await runDelete()
     },
     [confirmBeforeDelete, refreshPlaylistCovers, addToast]
   )
+
+  const handlePruneMissingTracks = useCallback(async () => {
+    if (isPruningLibrary || !window.api?.pruneMissingTracks) return
+    setIsPruningLibrary(true)
+    try {
+      const { removedIds, checked } = await window.api.pruneMissingTracks()
+      if (removedIds.length > 0) {
+        const missingSet = new Set(removedIds)
+        setLibrary((prev) => prev.filter((t) => !missingSet.has(t.id)))
+        setQueue((prev) => prev.filter((t) => !missingSet.has(t.id)))
+        setPlaylistTracks((prev) => prev.filter((t) => !missingSet.has(t.id)))
+        refreshPlaylistCovers()
+        addToast(
+          `Removed ${removedIds.length} missing ${removedIds.length === 1 ? 'track' : 'tracks'}`,
+          undefined,
+          'info'
+        )
+      } else {
+        addToast(
+          'Library is clean',
+          `All ${checked} ${checked === 1 ? 'track' : 'tracks'} found on disk`,
+          'success'
+        )
+      }
+    } finally {
+      setIsPruningLibrary(false)
+    }
+  }, [isPruningLibrary, refreshPlaylistCovers, addToast])
+
+  const handleSyncWatchedFolders = useCallback(
+    async (foldersToSync?: string[]) => {
+      const targets = foldersToSync ?? watchedFolders
+      if (isSyncingFolders || targets.length === 0 || !window.api?.syncWatchedFolders) return
+      setIsSyncingFolders(true)
+      try {
+        const { added, scannedFolders } = await window.api.syncWatchedFolders(targets)
+        if (added.length > 0) {
+          setLibrary((prev) => {
+            const existing = new Set(prev.map((t) => t.id))
+            const fresh = added.filter((t) => !existing.has(t.id))
+            return fresh.length > 0 ? [...fresh, ...prev] : prev
+          })
+          addToast(
+            `Imported ${added.length} new ${added.length === 1 ? 'track' : 'tracks'}`,
+            `Scanned ${scannedFolders} ${scannedFolders === 1 ? 'folder' : 'folders'}`,
+            'success'
+          )
+        } else {
+          addToast(
+            'Folders up to date',
+            `Scanned ${scannedFolders} ${scannedFolders === 1 ? 'folder' : 'folders'}`,
+            'info'
+          )
+        }
+      } finally {
+        setIsSyncingFolders(false)
+      }
+    },
+    [watchedFolders, isSyncingFolders, addToast]
+  )
+
+  const handleAddWatchedFolder = useCallback(async () => {
+    if (!window.api?.pickFolder) return
+    const folder = await window.api.pickFolder()
+    if (!folder) return
+    if (watchedFolders.includes(folder)) {
+      addToast('Folder already watched', folder, 'info')
+      return
+    }
+    const next = [...watchedFolders, folder]
+    setWatchedFolders(next)
+    void handleSyncWatchedFolders(next)
+  }, [watchedFolders, addToast, handleSyncWatchedFolders])
+
+  const handleRemoveWatchedFolder = useCallback((folder: string) => {
+    setWatchedFolders((prev) => prev.filter((f) => f !== folder))
+  }, [])
 
   // ---- Tag Editor ----
   const handleSaveTagEdit = async (updated: Track) => {
@@ -1995,28 +2531,35 @@ export default function App() {
   const handleDeletePlaylist = async (playlistId: string, e?: React.MouseEvent | null) => {
     if (e) e.stopPropagation()
     setOptionsOpen(false)
-    if (
-      confirmBeforeDelete &&
-      !window.confirm('Delete this playlist? Your tracks stay in your library.')
-    )
-      return
-    const success = await window.api.deletePlaylist(playlistId)
-    if (success) {
-      setPlaylists((prev) => prev.filter((p) => p.id !== playlistId))
-      if (selectedPlaylistId === playlistId) {
-        setSelectedPlaylistId(null)
-        setPlaylistTracks([])
-        setDetailSearch('')
+    const runDelete = async () => {
+      const success = await window.api.deletePlaylist(playlistId)
+      if (success) {
+        setPlaylists((prev) => prev.filter((p) => p.id !== playlistId))
+        if (selectedPlaylistId === playlistId) {
+          setSelectedPlaylistId(null)
+          setPlaylistTracks([])
+          setDetailSearch('')
+        }
       }
     }
+    if (confirmBeforeDelete) {
+      setConfirmDialog({
+        title: 'Delete Playlist',
+        message: 'Delete this playlist? Your tracks stay in your library.',
+        confirmLabel: 'Delete',
+        onConfirm: runDelete
+      })
+      return
+    }
+    await runDelete()
   }
 
-  const handleSelectPlaylist = async (playlistId: string) => {
+  const handleSelectPlaylist = useCallback(async (playlistId: string) => {
     setSelectedPlaylistId(playlistId)
     setDetailSearch('')
     const tracks = await window.api.getPlaylistTracks(playlistId)
     setPlaylistTracks(tracks)
-  }
+  }, [])
 
   const handleBackToPlaylists = () => {
     setSelectedPlaylistId(null)
@@ -2083,6 +2626,25 @@ export default function App() {
     document.addEventListener('pointerup', onUp)
   }
 
+  // ---- Right dock resize (drag the dock's left edge) ----
+  const handleDockResizeStart = (e: React.PointerEvent): void => {
+    e.preventDefault()
+    setDockResizing(true)
+    const startX = e.clientX
+    const startW = dockWidth
+    const onMove = (ev: PointerEvent): void => {
+      const w = Math.min(480, Math.max(260, startW - (ev.clientX - startX)))
+      setDockWidth(w)
+    }
+    const onUp = (): void => {
+      setDockResizing(false)
+      document.removeEventListener('pointermove', onMove)
+      document.removeEventListener('pointerup', onUp)
+    }
+    document.addEventListener('pointermove', onMove)
+    document.addEventListener('pointerup', onUp)
+  }
+
   const handleOpenAddTracks = () => {
     setAddSelection(new Set())
     setAddSearch('')
@@ -2117,8 +2679,7 @@ export default function App() {
   }
 
   const handleAddTrackToPlaylist = useCallback(
-    async (trackId: string, e: React.ChangeEvent<HTMLSelectElement>) => {
-      const val = e.target.value
+    async (trackId: string, val: string) => {
       if (!val) return
       await window.api.addTrackToPlaylist(val, trackId)
       if (selectedPlaylistId === val) {
@@ -2126,7 +2687,6 @@ export default function App() {
         setPlaylistTracks(tracks)
       }
       refreshPlaylistCovers()
-      e.target.value = ''
       addToast('Added to playlist', undefined, 'success')
     },
     [selectedPlaylistId, refreshPlaylistCovers, addToast]
@@ -2202,7 +2762,7 @@ export default function App() {
     if (!selectedPlaylistId) return
     setOptionsOpen(false)
     const ok = await window.api.exportPlaylist(selectedPlaylistId)
-    if (!ok) window.alert('Export cancelled or no tracks to export.')
+    if (!ok) addToast('Export cancelled or no tracks to export.', undefined, 'info')
     else addToast('Playlist exported', undefined, 'success')
   }
 
@@ -2239,6 +2799,34 @@ export default function App() {
       setQueue(newQueue)
       if (currentIndex === index) setCurrentIndex(targetIndex)
       else if (currentIndex === targetIndex) setCurrentIndex(index)
+    },
+    [queue, currentIndex]
+  )
+
+  const handleReorderQueue = useCallback(
+    (fromIndex: number, toIndex: number) => {
+      if (
+        fromIndex === toIndex ||
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= queue.length ||
+        toIndex >= queue.length
+      ) {
+        return
+      }
+      const newQueue = [...queue]
+      const [movedItem] = newQueue.splice(fromIndex, 1)
+      newQueue.splice(toIndex, 0, movedItem)
+      setQueue(newQueue)
+      if (currentIndex === fromIndex) {
+        setCurrentIndex(toIndex)
+      } else if (currentIndex !== null) {
+        if (fromIndex < currentIndex && toIndex >= currentIndex) {
+          setCurrentIndex(currentIndex - 1)
+        } else if (fromIndex > currentIndex && toIndex <= currentIndex) {
+          setCurrentIndex(currentIndex + 1)
+        }
+      }
     },
     [queue, currentIndex]
   )
@@ -2359,12 +2947,6 @@ export default function App() {
     [openTrackMenu, loadAndPlayIndex]
   )
 
-  // Used by the memoized grouped-library rows to end a drag cleanly.
-  const handleDragRowEnd = useCallback(() => {
-    setDragTrackId(null)
-    setOverTrackId(null)
-  }, [])
-
   // Handlers shared by every track context menu instance.
   const trackMenuHandlers: TrackMenuHandlers = {
     onPlayNext: (track) => {
@@ -2417,27 +2999,28 @@ export default function App() {
     setAutoFetchLyrics(true)
     setCustomTrackOrder(null)
     setFluidBgEnabled(true)
-    setFluidBgBlur(22)
-    setFluidBgOpacity(0.35)
+    setFluidBgBlur(24)
+    setFluidBgOpacity(0.42)
     setFluidBgSpeed('smooth')
-    setFluidBgSaturation(140)
-    setFluidBgMode('aurora')
+    setFluidBgSaturation(155)
+    setFluidBgMode('waves')
     setFullscreenMode('normal')
-    setFullscreenAmbience(false)
-    setLyricFontSize(28)
+    setFullscreenAmbience(true)
+    setLyricFontSize(42)
     setLyricAlignment('left')
-    setLyricLineGap(0.35)
-    setLyricInactiveBlur(4)
-    setLyricDimLevel(0.3)
-    setLyricActiveScale(1.04)
+    setLyricLineGap(0.42)
+    setLyricInactiveBlur(3)
+    setLyricDimLevel(0.32)
+    setLyricActiveScale(1.07)
     setLyricUppercase(false)
-    setLyricBracketsSmall(false)
-    setLyricAnimation('scale')
-    setLyricWordSync('auto')
+    setLyricBracketsSmall(true)
+    setLyricAnimation('slide')
+    setLyricWordSync('off')
+    setPlainScrollSpeed(1)
     setDiscordEnabled(false)
     setVisualizerMode('off')
-    setSongTransitionEnabled(false)
-    setSongTransitionDuration(2)
+    setSongTransitionEnabled(true)
+    setSongTransitionDuration(1.5)
     applyEQPreset('flat')
     setBalance(0)
     setPlayCounts({})
@@ -2714,13 +3297,6 @@ export default function App() {
   }, [filteredLibrary, loadAndPlayIndex])
 
   // ---- Grouped library (by Artist + Album) ----
-  const orderedTracks = useMemo(() => {
-    if (customTrackOrder && customTrackOrder.length) {
-      const byId = new Map(library.map((t) => [t.id, t]))
-      return customTrackOrder.map((id) => byId.get(id)).filter((t): t is Track => !!t)
-    }
-    return library
-  }, [library, customTrackOrder])
 
   const groupKeyOf = (t: Track): string =>
     `${t.artist || 'Unknown Artist'}│${t.album || 'Unknown Album'}`
@@ -2762,36 +3338,10 @@ export default function App() {
     [dragGroupKey, libraryGroups]
   )
 
-  const handleTrackDrop = useCallback(
-    (targetId: string) => {
-      const srcId = dragTrackId
-      setDragTrackId(null)
-      setOverTrackId(null)
-      if (!srcId || srcId === targetId) return
-      // Only allow reordering within the same album group.
-      const srcGroup = libraryGroups.find((g) => g.tracks.some((t) => t.id === srcId))
-      const sameGroup = !!srcGroup?.tracks.some((t) => t.id === targetId)
-      if (!sameGroup) return
-      const ids = customTrackOrder ? [...customTrackOrder] : orderedTracks.map((t) => t.id)
-      const from = ids.indexOf(srcId)
-      const to = ids.indexOf(targetId)
-      if (from === -1 || to === -1 || from === to) return
-      const [moved] = ids.splice(from, 1)
-      ids.splice(to, 0, moved)
-      setCustomTrackOrder(ids)
-    },
-    [dragTrackId, libraryGroups, customTrackOrder, orderedTracks]
-  )
-
   const playGroup = (group: (typeof libraryGroups)[number]) => {
-    const idx = orderedTracks.findIndex((t) => t.id === group.tracks[0]?.id)
-    if (idx >= 0) loadAndPlayIndex(idx, orderedTracks)
+    if (!group.tracks.length) return
+    void loadAndPlayIndex(0, group.tracks)
   }
-
-  // Albums view: collapse/expand a single album group.
-  const toggleGroupCollapse = useCallback((key: string) => {
-    setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }))
-  }, [])
 
   const selectedPlaylist = playlists.find((p) => p.id === selectedPlaylistId) || null
   const selectedGradient = parseGradient(selectedPlaylist?.cover_gradient)
@@ -2863,7 +3413,7 @@ export default function App() {
     (homeRecentlyPlayed.length > 0 ? 1 : 0) +
     (homeMostPlayed.length > 0 ? 1 : 0) +
     (playlists.length > 0 ? 1 : 0)
-  const homeOddTiles = (5 + homeCondTileCount) % 2 === 1
+  const homeOddTiles = (3 + homeCondTileCount) % 2 === 1
   const homePlTileWide = homeOddTiles && playlists.length > 0
   const homeArtistsTileWide = homeOddTiles && playlists.length === 0
 
@@ -2887,6 +3437,8 @@ export default function App() {
           duration={duration}
           isMuted={isMuted}
           volume={sliderVal}
+          parsedLyrics={parsedLyrics}
+          activeLyricIndex={activeLyricIndex}
           onTogglePlay={() => void togglePlay()}
           onPrev={handlePrev}
           onNext={handleNext}
@@ -2976,23 +3528,110 @@ export default function App() {
           {railCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
         </button>
         <div className="rail-nav">
-          {NAV_ITEMS.map(({ id, label, IconComp }) => (
-            <button
-              key={id}
-              className="rail-btn"
-              data-active={view === id}
-              onClick={() => navigateView(id)}
-            >
-              <IconComp size={19} />
-              <span className="lbl">{label}</span>
-            </button>
-          ))}
+          {sidebarOrder
+            .filter((id) => !sidebarHidden.includes(id))
+            .map((id) => {
+              if (id === 'liked') {
+                return (
+                  <button
+                    key="liked"
+                    className="rail-btn"
+                    data-active={view === 'library' && likedOnly}
+                    onClick={() => {
+                      setLikedOnly(true)
+                      navigateView('library')
+                    }}
+                    title={`Liked Songs (${likedTrackIds.length})`}
+                  >
+                    <Heart
+                      size={19}
+                      fill={view === 'library' && likedOnly ? 'currentColor' : 'none'}
+                    />
+                    <span className="lbl">Liked</span>
+                  </button>
+                )
+              }
+              const item = NAV_ITEMS.find((n) => n.id === id)
+              if (!item) return null
+              const { label, IconComp } = item
+              return (
+                <button
+                  key={id}
+                  className="rail-btn"
+                  data-active={id === 'library' ? view === 'library' && !likedOnly : view === id}
+                  onClick={() => {
+                    if (id === 'library') setLikedOnly(false)
+                    navigateView(item.id)
+                  }}
+                >
+                  <IconComp size={19} />
+                  <span className="lbl">{label}</span>
+                </button>
+              )
+            })}
         </div>
+        {showSidebarPlaylists && railWidth >= 140 && !railCollapsed && playlists.length > 0 && (
+          <div className="rail-playlists">
+            <div className="rail-pl-head">
+              <span>Playlists</span>
+              <button
+                type="button"
+                className="icon-btn xs"
+                title="All playlists"
+                onClick={() => navigateView('playlists')}
+              >
+                <Plus size={12} />
+              </button>
+            </div>
+            <div className="rail-pl-list">
+              {playlists.slice(0, 14).map((pl) => {
+                const grad = playlistGradient(pl.id)
+                const isPlActive = view === 'playlists' && selectedPlaylistId === pl.id
+                return (
+                  <button
+                    key={pl.id}
+                    type="button"
+                    className="rail-pl-item"
+                    data-active={isPlActive}
+                    onClick={() => {
+                      void handleSelectPlaylist(pl.id)
+                      setView('playlists')
+                      setTabs((prev) =>
+                        prev.map((t) =>
+                          t.id === activeTabId
+                            ? { ...t, view: 'playlists', label: pl.name, playlistId: pl.id }
+                            : t
+                        )
+                      )
+                    }}
+                    title={pl.name}
+                  >
+                    <span
+                      className="rail-pl-swatch"
+                      style={{
+                        background: `linear-gradient(135deg, ${grad[0]}, ${grad[1]})`
+                      }}
+                    >
+                      <PlaylistCoverArt
+                        covers={playlistCovers[pl.id] || []}
+                        coverType={pl.cover_type}
+                        coverImage={pl.cover_image}
+                        coverGradient={parseGradient(pl.cover_gradient)}
+                        fallbackGradient={grad}
+                      />
+                    </span>
+                    <span className="rail-pl-name">{pl.name}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
         <div className="rail-actions">
           <button
             className="rail-fab primary"
             onClick={openImportTracks}
-            title="Add tracks (files or folders)"
+            title="Add music (download online or import files)"
           >
             <Plus size={16} />
           </button>
@@ -3004,2926 +3643,3478 @@ export default function App() {
         />
       </nav>
 
-      {/* MAIN CONTENT */}
-      <main
-        className="content"
-        onDragOver={handleDragOver}
-        onDragLeave={handleDragLeave}
-        onDrop={handleDrop}
-      >
-        {/* HOME VIEW */}
-        {view === 'home' && (
-          <div key="home" className="view-fade home-view">
-            {library.length === 0 ? (
-              <div
-                className="pl-empty"
-                style={{
-                  minHeight: '65vh',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  padding: '48px 24px',
-                  borderRadius: 24,
-                  background:
-                    'radial-gradient(circle at center, color-mix(in srgb, var(--accent, #3b82f6) 8%, transparent), color-mix(in srgb, var(--card-bg) 60%, transparent))',
-                  border: '1px solid rgba(255, 255, 255, 0.08)',
-                  boxShadow: '0 20px 40px rgba(0, 0, 0, 0.25)',
-                  backdropFilter: 'blur(16px)'
-                }}
-              >
-                <div style={{ textAlign: 'center', maxWidth: 420, width: '100%' }}>
-                  <div
-                    style={{
-                      width: 64,
-                      height: 64,
-                      borderRadius: '50%',
-                      background: 'color-mix(in srgb, var(--accent, #3b82f6) 15%, transparent)',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      marginBottom: 20,
-                      color: 'var(--accent, #3b82f6)',
-                      border:
-                        '1px solid color-mix(in srgb, var(--accent, #3b82f6) 30%, transparent)'
-                    }}
-                  >
-                    <Sparkles size={28} />
-                  </div>
+      {/* WORKSPACE COLUMN: Tab bar + Split (Main content + Snappable Right Dock) */}
+      <div className="workspace-col">
+        <WorkspaceTabs
+          tabs={tabs}
+          activeTabId={activeTabId}
+          dockOpen={dockOpen}
+          dockPanel={dockPanel}
+          onSelectTab={handleSelectTab}
+          onCloseTab={handleCloseTab}
+          onNewTab={() => handleNewTab('home')}
+          onToggleDock={handleToggleDock}
+        />
 
-                  <h2
-                    style={{
-                      fontWeight: 800,
-                      fontSize: 26,
-                      marginBottom: 10,
-                      letterSpacing: '-0.02em',
-                      color: 'var(--text-primary)'
-                    }}
-                  >
-                    Welcome to omus
-                  </h2>
-
-                  <p
-                    style={{
-                      fontSize: 14,
-                      marginBottom: 28,
-                      color: 'var(--text-secondary)',
-                      lineHeight: 1.6
-                    }}
-                  >
-                    Stream offline music, simply.
-                    <br />
-                    Import your local tracks to activate your home library, synced lyrics, and
-                    visualizers.
-                  </p>
-
-                  <div style={{ display: 'flex', justifyContent: 'center' }}>
-                    <button
-                      className="btn btn-primary btn-pill btn-accent-glow"
-                      onClick={openImportTracks}
-                      style={{
-                        padding: '12px 28px',
-                        fontSize: 14,
-                        fontWeight: 600,
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 8,
-                        cursor: 'pointer'
-                      }}
-                    >
-                      <Plus size={18} /> Add Tracks
-                    </button>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'center', marginTop: 14 }}>
-                    <button
-                      className="btn btn-ghost btn-sm btn-pill"
-                      onClick={() => setShowOnboarding(true)}
-                      style={{ fontSize: 12.5 }}
-                    >
-                      Not sure where to start?
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ) : homeDetail?.kind === 'album' && homeAlbumDetail ? (
-              <div className="home-detail">
-                <button
-                  className="btn-plain home-back"
-                  onClick={() => setHomeDetail(null)}
-                  style={{ marginBottom: 18, display: 'flex', alignItems: 'center', gap: 6 }}
-                >
-                  Back to Home
-                </button>
-                <div className="home-detail-hero">
-                  <div className="home-detail-art">
-                    {(() => {
-                      const cover = homeAlbumDetail.tracks.find((t) => t.cover)?.cover
-                      return cover ? <img src={cover} alt="" /> : <Music size={44} opacity={0.4} />
-                    })()}
-                  </div>
-                  <div className="home-detail-info">
-                    <div className="home-detail-type">ALBUM</div>
-                    <h1 className="home-detail-title">{homeAlbumDetail.album}</h1>
-                    <p className="home-detail-sub">
-                      {homeAlbumDetail.artist} · {homeAlbumDetail.tracks.length}{' '}
-                      {homeAlbumDetail.tracks.length === 1 ? 'track' : 'tracks'} ·{' '}
-                      {formatTime(
-                        homeAlbumDetail.tracks.reduce((s, t) => s + (t.duration || 0), 0)
-                      )}
-                    </p>
-                    <div className="home-detail-actions">
-                      <button
-                        className="sp-play-btn"
-                        title="Play album"
-                        onClick={() => loadAndPlayIndex(0, homeAlbumDetail.tracks)}
-                      >
-                        <Play size={20} fill="currentColor" style={{ marginLeft: 2 }} />
-                      </button>
-                      <span className="home-detail-hint">Play album</span>
-                    </div>
-                  </div>
-                </div>
-                <div className="home-detail-list">
-                  {homeAlbumDetail.tracks.map((t, i) => (
-                    <div
-                      key={t.id}
-                      className="tile-row"
-                      onClick={() => loadAndPlayIndex(i, homeAlbumDetail.tracks)}
-                      onContextMenu={(e) =>
-                        openTrackMenu(e, t, () => loadAndPlayIndex(i, homeAlbumDetail.tracks))
-                      }
-                      title={`${t.title} — ${t.artist || 'Unknown Artist'}`}
-                    >
-                      <span className="tile-row-idx">{i + 1}</span>
-                      <span className="tile-row-art">
-                        {t.cover ? <img src={t.cover} alt="" /> : <Music size={16} opacity={0.4} />}
-                      </span>
-                      <span className="tile-row-main">
-                        <span className="tile-row-title">{t.title}</span>
-                        <span className="tile-row-sub">{t.artist || 'Unknown Artist'}</span>
-                      </span>
-                      <span className="tile-row-time">{formatTime(t.duration)}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : homeDetail?.kind === 'artist' && homeArtistDetail ? (
-              <div className="home-detail">
-                <button
-                  className="btn-plain home-back"
-                  onClick={() => setHomeDetail(null)}
-                  style={{ marginBottom: 18, display: 'flex', alignItems: 'center', gap: 6 }}
-                >
-                  Back to Home
-                </button>
-                <div className="home-detail-hero">
-                  <div className="home-detail-art">
-                    {homeArtistDetail.covers.length > 0 ? (
-                      <img src={homeArtistDetail.covers[0]} alt="" />
-                    ) : (
-                      <Music size={44} opacity={0.4} />
-                    )}
-                  </div>
-                  <div className="home-detail-info">
-                    <div className="home-detail-type">ARTIST</div>
-                    <h1 className="home-detail-title">{homeArtistDetail.name}</h1>
-                    <p className="home-detail-sub">
-                      {homeArtistDetail.tracks.length}{' '}
-                      {homeArtistDetail.tracks.length === 1 ? 'track' : 'tracks'} ·{' '}
-                      {new Set(homeArtistDetail.tracks.map((t) => t.album || 'Unknown Album')).size}{' '}
-                      {new Set(homeArtistDetail.tracks.map((t) => t.album || 'Unknown Album'))
-                        .size === 1
-                        ? 'album'
-                        : 'albums'}{' '}
-                      ·{' '}
-                      {formatTime(
-                        homeArtistDetail.tracks.reduce((s, t) => s + (t.duration || 0), 0)
-                      )}
-                    </p>
-                    <div className="home-detail-actions">
-                      <button
-                        className="sp-play-btn"
-                        title="Play all"
-                        onClick={() => loadAndPlayIndex(0, homeArtistDetail.tracks)}
-                      >
-                        <Play size={20} fill="currentColor" style={{ marginLeft: 2 }} />
-                      </button>
-                      <span className="home-detail-hint">Play all</span>
-                    </div>
-                  </div>
-                </div>
-                {(() => {
-                  const byAlbum = new Map<string, { album: string; tracks: Track[] }>()
-                  for (const t of homeArtistDetail.tracks) {
-                    const key = t.album || 'Unknown Album'
-                    if (!byAlbum.has(key)) byAlbum.set(key, { album: key, tracks: [] })
-                    byAlbum.get(key)!.tracks.push(t)
-                  }
-                  return Array.from(byAlbum.values()).map((alb) => (
-                    <section key={alb.album} className="home-detail-album">
-                      <div className="tile-head home-detail-album-head">
-                        <span className="home-detail-album-name">{alb.album}</span>
-                        <span className="home-detail-album-count">
-                          {alb.tracks.length} {alb.tracks.length === 1 ? 'track' : 'tracks'}
-                        </span>
-                      </div>
-                      <div className="home-detail-list">
-                        {alb.tracks.map((t, i) => (
-                          <div
-                            key={t.id}
-                            className="tile-row"
-                            onClick={() => loadAndPlayIndex(i, alb.tracks)}
-                            onContextMenu={(e) =>
-                              openTrackMenu(e, t, () => loadAndPlayIndex(i, alb.tracks))
-                            }
-                            title={`${t.title} — ${t.artist || 'Unknown Artist'}`}
-                          >
-                            <span className="tile-row-idx">{i + 1}</span>
-                            <span className="tile-row-art">
-                              {t.cover ? (
-                                <img src={t.cover} alt="" />
-                              ) : (
-                                <Music size={16} opacity={0.4} />
-                              )}
-                            </span>
-                            <span className="tile-row-main">
-                              <span className="tile-row-title">{t.title}</span>
-                              <span className="tile-row-sub">{t.artist || 'Unknown Artist'}</span>
-                            </span>
-                            <span className="tile-row-time">{formatTime(t.duration)}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </section>
-                  ))
-                })()}
-              </div>
-            ) : (
-              <>
-                <div className="home-header">
-                  <div className="home-header-left">
-                    <p className="eyebrow" style={{ marginBottom: 4 }}>
-                      HOME
-                    </p>
-                    <h1 className="home-greeting">{homeGreeting}</h1>
-                    <p className="home-subtitle">
-                      <span>Your library, ready when you are.</span>
-                    </p>
-                  </div>
-                  <div className="home-header-actions">
-                    <button
-                      className="btn btn-ghost btn-sm btn-pill"
-                      onClick={handleShuffleAll}
-                      title="Shuffle entire music library"
-                    >
-                      <Shuffle size={13} /> Shuffle All
-                    </button>
-                    {homeLikedTracks.length > 0 && (
-                      <button
-                        className="btn btn-ghost btn-sm btn-pill"
-                        onClick={handlePlayLikedAll}
-                        title="Play all liked tracks"
-                      >
-                        <Heart size={13} fill="var(--accent)" /> Liked Songs
-                      </button>
-                    )}
-                    <button
-                      className="btn btn-primary btn-sm btn-pill btn-accent-glow"
-                      onClick={openImportTracks}
-                      title="Add tracks or folders"
-                    >
-                      <Plus size={13} /> Add Tracks
-                    </button>
-                  </div>
-                </div>
-
-                <div className="home-grid">
-                  {/* HERO SPOTLIGHT */}
-                  {homeHeroTrack && (
-                    <div
-                      className="home-tile tile-hero"
-                      onContextMenu={(e) =>
-                        openTrackMenu(e, homeHeroTrack, () => {
-                          if (currentTrack?.id === homeHeroTrack.id) togglePlay()
-                          else loadAndPlayIndex(0, homeHeroSource)
-                        })
-                      }
-                    >
-                      {homeHeroTrack.cover && (
-                        <div
-                          className="tile-hero-bg"
-                          style={{ backgroundImage: `url(${homeHeroTrack.cover})` }}
-                        />
-                      )}
-                      <div className="tile-hero-art-wrap">
-                        <div className="tile-hero-art">
-                          {homeHeroTrack.cover ? (
-                            <img src={homeHeroTrack.cover} alt="" />
-                          ) : (
-                            <Music size={44} opacity={0.35} />
-                          )}
-                        </div>
-                      </div>
-                      <div className="tile-hero-info">
-                        <div className="tile-hero-tag">
-                          {currentTrack?.id === homeHeroTrack.id && isPlaying
-                            ? 'Now Playing'
-                            : 'Continue Listening'}
-                        </div>
-                        <h2>{homeHeroTrack.title}</h2>
-                        <p>
-                          {homeHeroTrack.artist || 'Unknown Artist'}{' '}
-                          {homeHeroTrack.album ? `· ${homeHeroTrack.album}` : ''}
+        <div className="workspace-split">
+          {/* MAIN CONTENT */}
+          <main
+            className="content"
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            onDrop={handleDrop}
+          >
+            {/* HOME VIEW */}
+            {view === 'home' && (
+              <div key="home" className="view-fade home-view">
+                {library.length === 0 ? (
+                  <>
+                    <div className="home-header">
+                      <div className="home-header-left">
+                        <p className="eyebrow" style={{ marginBottom: 4 }}>
+                          HOME
                         </p>
-                        <div className="tile-hero-actions">
+                        <h1 className="home-greeting">Welcome to omus</h1>
+                        <p className="home-subtitle">
+                          <span>Drop audio files anywhere or pick an option below.</span>
+                        </p>
+                      </div>
+                      <div className="home-header-actions">
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm btn-pill"
+                          onClick={() => setShowOnboarding(true)}
+                        >
+                          <Sparkles size={14} /> Quick tour
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="home-empty-grid">
+                      <button type="button" className="home-empty-card" onClick={openImportTracks}>
+                        <div className="home-empty-ico">
+                          <Plus size={18} />
+                        </div>
+                        <div className="home-empty-card-body">
+                          <div className="home-empty-card-title">Import</div>
+                          <div className="home-empty-card-desc">
+                            Add local audio files or scan a folder
+                          </div>
+                        </div>
+                        <ChevronRight size={18} className="home-empty-chevron" />
+                      </button>
+
+                      <button
+                        type="button"
+                        className="home-empty-card"
+                        onClick={() => navigateView('discover')}
+                      >
+                        <div className="home-empty-ico">
+                          <Download size={18} />
+                        </div>
+                        <div className="home-empty-card-body">
+                          <div className="home-empty-card-title">Discover Online</div>
+                          <div className="home-empty-card-desc">Search and import songs online</div>
+                        </div>
+                        <ChevronRight size={18} className="home-empty-chevron" />
+                      </button>
+                    </div>
+                  </>
+                ) : homeDetail?.kind === 'album' && homeAlbumDetail ? (
+                  <div className="home-detail">
+                    <button
+                      className="btn-plain home-back"
+                      onClick={() => setHomeDetail(null)}
+                      style={{ marginBottom: 18, display: 'flex', alignItems: 'center', gap: 6 }}
+                    >
+                      Back to Home
+                    </button>
+                    <div className="home-detail-hero">
+                      <div className="home-detail-art">
+                        {(() => {
+                          const cover = homeAlbumDetail.tracks.find((t) => t.cover)?.cover
+                          return cover ? (
+                            <img src={cover} alt="" />
+                          ) : (
+                            <Music size={44} opacity={0.4} />
+                          )
+                        })()}
+                      </div>
+                      <div className="home-detail-info">
+                        <div className="home-detail-type">ALBUM</div>
+                        <h1 className="home-detail-title">{homeAlbumDetail.album}</h1>
+                        <p className="home-detail-sub">
+                          {homeAlbumDetail.artist} · {homeAlbumDetail.tracks.length}{' '}
+                          {homeAlbumDetail.tracks.length === 1 ? 'track' : 'tracks'} ·{' '}
+                          {formatTime(
+                            homeAlbumDetail.tracks.reduce((s, t) => s + (t.duration || 0), 0)
+                          )}
+                        </p>
+                        <div className="home-detail-actions">
                           <button
                             className="sp-play-btn"
-                            title={
-                              currentTrack?.id === homeHeroTrack.id && isPlaying ? 'Pause' : 'Play'
-                            }
-                            onClick={() => {
-                              if (currentTrack?.id === homeHeroTrack.id) togglePlay()
-                              else loadAndPlayIndex(0, homeHeroSource)
-                            }}
+                            title="Play album"
+                            onClick={() => loadAndPlayIndex(0, homeAlbumDetail.tracks)}
                           >
-                            {currentTrack?.id === homeHeroTrack.id && isPlaying ? (
-                              <Pause size={20} fill="currentColor" />
-                            ) : (
-                              <Play size={20} fill="currentColor" style={{ marginLeft: 2 }} />
-                            )}
+                            <Play size={20} fill="currentColor" style={{ marginLeft: 2 }} />
                           </button>
-                          <button
-                            className={`sp-heart-btn ${likedTrackIds.includes(homeHeroTrack.id) ? 'liked' : ''}`}
-                            onClick={() => toggleLikeTrack(homeHeroTrack.id)}
-                            title="Like Track"
-                          >
-                            <Heart
-                              size={19}
-                              fill={
-                                likedTrackIds.includes(homeHeroTrack.id) ? 'var(--accent)' : 'none'
-                              }
-                            />
-                          </button>
-                          <button
-                            className="sp-btn-icon"
-                            onClick={advanceToNext}
-                            title="Next track"
-                          >
-                            <SkipForward size={18} />
-                          </button>
-                          <button
-                            className="sp-btn-icon"
-                            onClick={toggleFullscreen}
-                            title="Fullscreen View(F)"
-                          >
-                            <Maximize2 size={16} />
-                          </button>
+                          <span className="home-detail-hint">Play album</span>
                         </div>
                       </div>
                     </div>
-                  )}
-
-                  {/* LIBRARY STATS — quiet stat strip */}
-                  <section className="home-tile tile-stats">
-                    <div className="tile-stats-head">
-                      <span>Library Pulse</span>
-                    </div>
-                    <div className="tile-stats-list">
-                      <button
-                        className="tile-stat"
-                        onClick={() => setView('library')}
-                        title="View all tracks"
-                      >
-                        <b>{library.length}</b>
-                        <span>Tracks</span>
-                      </button>
-                      <button
-                        className="tile-stat"
-                        onClick={() => {
-                          setLibraryLayout('group')
-                          setView('library')
-                        }}
-                        title="View artists & albums"
-                      >
-                        <b>{new Set(library.map((t) => t.artist)).size}</b>
-                        <span>Artists</span>
-                      </button>
-                      <button
-                        className="tile-stat"
-                        onClick={() => setView('playlists')}
-                        title="View playlists"
-                      >
-                        <b>{playlists.length}</b>
-                        <span>Playlists</span>
-                      </button>
-                      <button
-                        className="tile-stat"
-                        onClick={() => {
-                          if (homeLikedTracks.length > 0) handlePlayLikedAll()
-                        }}
-                        title={homeLikedTracks.length > 0 ? 'Play liked tracks' : 'No liked tracks'}
-                      >
-                        <b>{likedTrackIds.length}</b>
-                        <span>Liked</span>
-                      </button>
-                    </div>
-                  </section>
-
-                  {/* LIKED SONGS — quick shortcut */}
-                  <section className="home-tile tile-quick-mix">
-                    <div
-                      className="quick-mix-row"
-                      onClick={handlePlayLikedAll}
-                      title="Play all liked songs"
-                    >
-                      <Heart
-                        size={17}
-                        className="quick-mix-icon"
-                        fill={homeLikedTracks.length > 0 ? 'var(--accent)' : 'none'}
-                      />
-                      <span className="quick-mix-info">
-                        <span className="quick-mix-title">Liked Songs</span>
-                        <span className="quick-mix-sub">
-                          {homeLikedTracks.length}{' '}
-                          {homeLikedTracks.length === 1 ? 'track' : 'tracks'} ·{' '}
-                          {formatTime(homeLikedTracks.reduce((s, t) => s + (t.duration || 0), 0))}
-                        </span>
-                      </span>
-                      <button
-                        className="sp-play-btn"
-                        style={{ width: 32, height: 32 }}
-                        title="Play Liked Songs"
-                      >
-                        <Play size={14} fill="currentColor" style={{ marginLeft: 1 }} />
-                      </button>
-                    </div>
-                  </section>
-
-                  {/* RECENTLY PLAYED */}
-                  {homeRecentlyPlayed.length > 0 && (
-                    <section className="home-tile tile-recent">
-                      <div className="tile-head">
-                        <Clock3 size={15} />
-                        <h3>Recently played</h3>
-                        <button
-                          className="btn btn-ghost home-see-all btn-xs"
-                          onClick={() => setView('queue')}
-                          title="Open queue / history"
-                        >
-                          Queue
-                        </button>
-                      </div>
-                      <div className="tile-list">
-                        {homeRecentlyPlayed.slice(0, 4).map((t, i) => {
-                          const isCurPlaying = currentTrack?.id === t.id && isPlaying
-                          return (
-                            <div
-                              key={t.id}
-                              className="tile-row"
-                              data-active={currentTrack?.id === t.id}
-                              onClick={() => loadAndPlayIndex(i, homeRecentlyPlayed)}
-                              onContextMenu={(e) =>
-                                openTrackMenu(e, t, () => loadAndPlayIndex(i, homeRecentlyPlayed))
-                              }
-                              title={`${t.title} — ${t.artist || 'Unknown Artist'}`}
-                            >
-                              <span className="tile-row-art">
-                                {t.cover ? (
-                                  <img src={t.cover} alt="" />
-                                ) : (
-                                  <Music size={16} opacity={0.4} />
-                                )}
-                                {isCurPlaying && (
-                                  <div className="tile-row-playing-icon">
-                                    <div className="eq">
-                                      <span />
-                                      <span />
-                                      <span />
-                                    </div>
-                                  </div>
-                                )}
-                              </span>
-                              <span className="tile-row-main">
-                                <span className="tile-row-title">{t.title}</span>
-                                <span className="tile-row-sub">{t.artist || 'Unknown Artist'}</span>
-                              </span>
-                              <span className="tile-row-time">{formatTime(t.duration)}</span>
-                            </div>
-                          )
-                        })}
-                      </div>
-                    </section>
-                  )}
-
-                  {/* RECENTLY ADDED */}
-                  <section className="home-tile tile-new">
-                    <div className="tile-head">
-                      <Sparkles size={15} />
-                      <h3>Recently added</h3>
-                      <button
-                        className="btn btn-ghost home-see-all btn-xs"
-                        onClick={() => setView('library')}
-                        title="View all library tracks"
-                      >
-                        See all
-                      </button>
-                    </div>
-                    <div className="tile-list">
-                      {homeRecentAdded.slice(0, 4).map((t, idx) => {
-                        const isCurPlaying = currentTrack?.id === t.id && isPlaying
-                        return (
-                          <div
-                            key={t.id}
-                            className="tile-row"
-                            data-active={currentTrack?.id === t.id}
-                            onClick={() => loadAndPlayIndex(idx, homeRecentAdded)}
-                            onContextMenu={(e) =>
-                              openTrackMenu(e, t, () => loadAndPlayIndex(idx, homeRecentAdded))
-                            }
-                            title={`${t.title} — ${t.artist || 'Unknown Artist'}`}
-                          >
-                            <span className="tile-row-art">
-                              {t.cover ? (
-                                <img src={t.cover} alt="" />
-                              ) : (
-                                <Music size={16} opacity={0.4} />
-                              )}
-                              {isCurPlaying && (
-                                <div className="tile-row-playing-icon">
-                                  <div className="eq">
-                                    <span />
-                                    <span />
-                                    <span />
-                                  </div>
-                                </div>
-                              )}
-                            </span>
-                            <span className="tile-row-main">
-                              <span className="tile-row-title">{t.title}</span>
-                              <span className="tile-row-sub">{t.artist || 'Unknown Artist'}</span>
-                            </span>
-                            <span className="tile-row-time">{formatTime(t.duration)}</span>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  </section>
-
-                  {/* HEAVY ROTATION / MOST PLAYED */}
-                  {homeMostPlayed.length > 0 && (
-                    <section className="home-tile tile-most">
-                      <div className="tile-head">
-                        <TrendingUp size={15} />
-                        <h3>Heavy rotation</h3>
-                        <button
-                          className="btn btn-ghost home-see-all btn-xs"
-                          onClick={handlePlayMostPlayed}
-                          title="Play all top tracks"
-                        >
-                          Play all
-                        </button>
-                      </div>
-                      <div className="tile-most-grid">
-                        {homeMostPlayed.slice(0, 6).map(({ track, count }, i) => (
-                          <div
-                            key={track.id}
-                            className="tile-most-cell"
-                            onClick={() =>
-                              loadAndPlayIndex(
-                                i,
-                                homeMostPlayed.map((m) => m.track)
-                              )
-                            }
-                            onContextMenu={(e) =>
-                              openTrackMenu(e, track, () =>
-                                loadAndPlayIndex(
-                                  i,
-                                  homeMostPlayed.map((m) => m.track)
-                                )
-                              )
-                            }
-                            title={`${track.title} — ${count} ${count === 1 ? 'play' : 'plays'}`}
-                          >
-                            <div className="tile-most-art">
-                              {track.cover ? (
-                                <img src={track.cover} alt="" />
-                              ) : (
-                                <Music size={24} opacity={0.3} />
-                              )}
-                              <span className={`tile-most-rank rank-${i + 1}`}>{i + 1}</span>
-                              <span className="tile-most-count">
-                                <Flame size={10} />
-                                {count}
-                              </span>
-                            </div>
-                            <span className="tile-most-title">{track.title}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </section>
-                  )}
-
-                  {/* FEATURED ALBUMS */}
-                  <section className="home-tile tile-albums">
-                    <div className="tile-head">
-                      <LayoutGrid size={15} />
-                      <h3>Albums</h3>
-                      <button
-                        className="btn btn-ghost home-see-all btn-xs"
-                        onClick={() => {
-                          setLibraryLayout('group')
-                          setView('library')
-                        }}
-                        title="View grouped by album"
-                      >
-                        See all
-                      </button>
-                    </div>
-                    <div className="tile-albums-grid">
-                      {homeAlbums.slice(0, 3).map((al) => (
+                    <div className="home-detail-list">
+                      {homeAlbumDetail.tracks.map((t, i) => (
                         <div
-                          key={al.key}
-                          className="tile-album"
-                          onClick={() => setHomeDetail({ kind: 'album', key: al.key })}
-                          title={`${al.album} — ${al.artist}`}
+                          key={t.id}
+                          className="tile-row"
+                          onClick={() => loadAndPlayIndex(i, homeAlbumDetail.tracks)}
+                          onContextMenu={(e) =>
+                            openTrackMenu(e, t, () => loadAndPlayIndex(i, homeAlbumDetail.tracks))
+                          }
+                          title={`${t.title} — ${t.artist || 'Unknown Artist'}`}
                         >
-                          <span className="tile-album-art">
-                            {al.tracks.find((t) => t.cover)?.cover ? (
-                              <img src={al.tracks.find((t) => t.cover)!.cover} alt="" />
+                          <span className="tile-row-idx">{i + 1}</span>
+                          <span className="tile-row-art">
+                            {t.cover ? (
+                              <img src={t.cover} alt="" />
                             ) : (
-                              <Music size={22} opacity={0.4} />
+                              <Music size={16} opacity={0.4} />
                             )}
                           </span>
-                          <span className="tile-album-name">{al.album}</span>
-                          <span className="tile-album-sub">
-                            {al.artist} · {al.tracks.length}{' '}
-                            {al.tracks.length === 1 ? 'track' : 'tracks'}
+                          <span className="tile-row-main">
+                            <span className="tile-row-title">{t.title}</span>
+                            <span className="tile-row-sub">{t.artist || 'Unknown Artist'}</span>
                           </span>
+                          <span className="tile-row-time">{formatTime(t.duration)}</span>
                         </div>
                       ))}
                     </div>
-                  </section>
-
-                  {/* TOP ARTISTS */}
-                  <section
-                    className={`home-tile tile-artists${homeArtistsTileWide ? ' tile-wide' : ''}`}
-                  >
-                    <div className="tile-head">
-                      <Flame size={15} />
-                      <h3>Top Artists</h3>
-                      <button
-                        className="btn btn-ghost home-see-all btn-xs"
-                        onClick={() => {
-                          setLibraryLayout('group')
-                          setView('library')
-                        }}
-                        title="View all artists"
-                      >
-                        See all
-                      </button>
-                    </div>
-                    <div className="tile-artists-row">
-                      {homeArtistsRanked.slice(0, 3).map((a, i) => (
-                        <div
-                          key={a.name}
-                          className="tile-artist"
-                          onClick={() => setHomeDetail({ kind: 'artist', name: a.name })}
-                          title={`View ${a.name}`}
-                        >
-                          <span className="tile-artist-avatar">
-                            {a.covers[0] ? (
-                              <img src={a.covers[0]} alt="" />
-                            ) : (
-                              <Music size={18} opacity={0.4} />
-                            )}
-                            <span className="tile-artist-rank">{i + 1}</span>
-                          </span>
-                          <span className="tile-artist-name">{a.name}</span>
-                          <span className="tile-artist-count">
-                            {a.plays > 0
-                              ? `${a.plays} ${a.plays === 1 ? 'play' : 'plays'}`
-                              : `${homeArtists.find((x) => x.name === a.name)?.tracks.length || 0} tracks`}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-
-                  {/* PLAYLISTS */}
-                  {playlists.length > 0 && (
-                    <section className={`home-tile tile-pl${homePlTileWide ? ' tile-wide' : ''}`}>
-                      <div className="tile-head">
-                        <ListMusic size={15} />
-                        <h3>Playlists</h3>
-                        <button
-                          className="btn btn-ghost home-see-all btn-xs"
-                          onClick={() => setView('playlists')}
-                          title="View all playlists"
-                        >
-                          See all
-                        </button>
-                      </div>
-                      <div className="tile-list">
-                        {playlists.slice(0, 3).map((pl) => {
-                          const grad = playlistGradient(pl.id)
-                          const plCovers = playlistCovers[pl.id] || []
-                          return (
-                            <div
-                              key={pl.id}
-                              className="tile-row"
-                              onClick={() => {
-                                handleSelectPlaylist(pl.id)
-                                setView('playlists')
-                              }}
-                              title={`Open ${pl.name}`}
-                            >
-                              <span
-                                className="tile-pl-mosaic"
-                                style={
-                                  plCovers.length
-                                    ? undefined
-                                    : {
-                                        background: `linear-gradient(135deg, ${grad[0]}, ${grad[1]})`
-                                      }
-                                }
-                              >
-                                {plCovers.length ? (
-                                  [0, 1, 2, 3].map((i) => (
-                                    <img key={i} src={plCovers[i % plCovers.length]} alt="" />
-                                  ))
-                                ) : (
-                                  <Music size={16} opacity={0.4} />
-                                )}
-                              </span>
-                              <span className="tile-row-main">
-                                <span className="tile-row-title">{pl.name}</span>
-                                <span className="tile-row-sub">
-                                  {plCovers.length} {plCovers.length === 1 ? 'track' : 'tracks'}
-                                </span>
-                              </span>
-                            </div>
-                          )
-                        })}
-                      </div>
-                    </section>
-                  )}
-                </div>
-              </>
-            )}
-          </div>
-        )}
-
-        {/* LIBRARY VIEW */}
-        {view === 'library' && (
-          <div key="library" className="view-fade">
-            <div className="content-header">
-              <div className="search-pill">
-                <Search size={15} />
-                <input
-                  type="text"
-                  placeholder="Search library, artists, albums..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                />
-              </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                <button
-                  className="btn btn-ghost btn-sm btn-pill"
-                  onClick={handlePlayAllLibrary}
-                  disabled={filteredLibrary.length === 0}
-                  title="Play all tracks in this view"
-                >
-                  <Play size={13} fill="currentColor" style={{ marginLeft: 1 }} /> Play All
-                </button>
-                <button
-                  className="btn btn-ghost btn-sm btn-pill"
-                  onClick={handleShuffleLibrary}
-                  disabled={filteredLibrary.length === 0}
-                  title="Shuffle all tracks in this view"
-                >
-                  <Shuffle size={13} /> Shuffle
-                </button>
-                <button
-                  className="btn btn-ghost btn-sm btn-pill"
-                  data-active={likedOnly}
-                  onClick={() => setLikedOnly((v) => !v)}
-                  title={likedOnly ? 'Show all tracks' : 'Show liked tracks only'}
-                  style={
-                    likedOnly ? { borderColor: 'var(--accent)', color: 'var(--accent)' } : undefined
-                  }
-                >
-                  <Heart size={13} fill={likedOnly ? 'currentColor' : 'none'} />{' '}
-                  {likedOnly ? 'Liked ✓' : 'Liked'}
-                </button>
-                <div className="seg" title="Sort library">
-                  {(
-                    [
-                      ['title', 'Title'],
-                      ['artist', 'Artist'],
-                      ['album', 'Album'],
-                      ['duration', 'Time'],
-                      ['added_at', 'Added']
-                    ] as [LibrarySortField, string][]
-                  ).map(([key, label]) => (
-                    <button
-                      key={key}
-                      data-active={librarySort.key === key}
-                      onClick={() => cycleLibrarySort(key)}
-                      title={`Sort by ${label}${librarySort.key === key ? (librarySort.dir === 'asc' ? ' (ascending — click to flip)' : ' (descending — click to flip)') : ''}`}
-                      style={{ padding: '7px 10px' }}
-                    >
-                      {label}
-                      {librarySort.key === key && (librarySort.dir === 'asc' ? ' ↑' : ' ↓')}
-                    </button>
-                  ))}
-                </div>
-                {libraryLayout === 'table' && (
-                  <div className="seg">
-                    <button
-                      data-active={libraryDensity === 'comfortable'}
-                      onClick={() => setLibraryDensity('comfortable')}
-                      title="Comfortable"
-                    >
-                      <Rows2 size={14} />
-                    </button>
-                    <button
-                      data-active={libraryDensity === 'compact'}
-                      onClick={() => setLibraryDensity('compact')}
-                      title="Compact"
-                    >
-                      <Rows3 size={14} />
-                    </button>
                   </div>
-                )}
-                <div className="seg">
-                  <button
-                    data-active={libraryLayout === 'table'}
-                    onClick={() => setLibraryLayout('table')}
-                    title="List View"
-                  >
-                    <LayoutList size={14} /> List
-                  </button>
-                  <button
-                    data-active={libraryLayout === 'grid'}
-                    onClick={() => setLibraryLayout('grid')}
-                    title="Grid View"
-                  >
-                    <LayoutGrid size={14} /> Grid
-                  </button>
-                  <button
-                    data-active={libraryLayout === 'group'}
-                    onClick={() => setLibraryLayout('group')}
-                    title="Grouped by Artist & Album"
-                  >
-                    <Rows3 size={14} /> Albums
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {filteredLibrary.length === 0 ? (
-              <div className="pl-empty">
-                {library.length === 0 ? (
-                  <div>
-                    <Music size={40} style={{ opacity: 0.3, margin: '0 auto 12px' }} />
-                    <p style={{ fontWeight: 800, fontSize: 16, marginBottom: 6 }}>
-                      Your Library is Empty
-                    </p>
-                    <p style={{ fontSize: 12, marginBottom: 18 }}>
-                      Import audio files or folders to start listening offline.
-                    </p>
-                    <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
-                      <button className="btn btn-primary" onClick={openImportTracks}>
-                        <Plus size={14} /> Add Tracks
-                      </button>
+                ) : homeDetail?.kind === 'artist' && homeArtistDetail ? (
+                  <div className="home-detail">
+                    <button
+                      className="btn-plain home-back"
+                      onClick={() => setHomeDetail(null)}
+                      style={{ marginBottom: 18, display: 'flex', alignItems: 'center', gap: 6 }}
+                    >
+                      Back to Home
+                    </button>
+                    <div className="home-detail-hero">
+                      <div className="home-detail-art">
+                        {homeArtistDetail.covers.length > 0 ? (
+                          <img src={homeArtistDetail.covers[0]} alt="" />
+                        ) : (
+                          <Music size={44} opacity={0.4} />
+                        )}
+                      </div>
+                      <div className="home-detail-info">
+                        <div className="home-detail-type">ARTIST</div>
+                        <h1 className="home-detail-title">{homeArtistDetail.name}</h1>
+                        <p className="home-detail-sub">
+                          {homeArtistDetail.tracks.length}{' '}
+                          {homeArtistDetail.tracks.length === 1 ? 'track' : 'tracks'} ·{' '}
+                          {
+                            new Set(homeArtistDetail.tracks.map((t) => t.album || 'Unknown Album'))
+                              .size
+                          }{' '}
+                          {new Set(homeArtistDetail.tracks.map((t) => t.album || 'Unknown Album'))
+                            .size === 1
+                            ? 'album'
+                            : 'albums'}{' '}
+                          ·{' '}
+                          {formatTime(
+                            homeArtistDetail.tracks.reduce((s, t) => s + (t.duration || 0), 0)
+                          )}
+                        </p>
+                        <div className="home-detail-actions">
+                          <button
+                            className="sp-play-btn"
+                            title="Play all"
+                            onClick={() => loadAndPlayIndex(0, homeArtistDetail.tracks)}
+                          >
+                            <Play size={20} fill="currentColor" style={{ marginLeft: 2 }} />
+                          </button>
+                          <span className="home-detail-hint">Play all</span>
+                        </div>
+                      </div>
                     </div>
+                    {(() => {
+                      const byAlbum = new Map<string, { album: string; tracks: Track[] }>()
+                      for (const t of homeArtistDetail.tracks) {
+                        const key = t.album || 'Unknown Album'
+                        if (!byAlbum.has(key)) byAlbum.set(key, { album: key, tracks: [] })
+                        byAlbum.get(key)!.tracks.push(t)
+                      }
+                      return Array.from(byAlbum.values()).map((alb) => (
+                        <section key={alb.album} className="home-detail-album">
+                          <div className="tile-head home-detail-album-head">
+                            <span className="home-detail-album-name">{alb.album}</span>
+                            <span className="home-detail-album-count">
+                              {alb.tracks.length} {alb.tracks.length === 1 ? 'track' : 'tracks'}
+                            </span>
+                          </div>
+                          <div className="home-detail-list">
+                            {alb.tracks.map((t, i) => (
+                              <div
+                                key={t.id}
+                                className="tile-row"
+                                onClick={() => loadAndPlayIndex(i, alb.tracks)}
+                                onContextMenu={(e) =>
+                                  openTrackMenu(e, t, () => loadAndPlayIndex(i, alb.tracks))
+                                }
+                                title={`${t.title} — ${t.artist || 'Unknown Artist'}`}
+                              >
+                                <span className="tile-row-idx">{i + 1}</span>
+                                <span className="tile-row-art">
+                                  {t.cover ? (
+                                    <img src={t.cover} alt="" />
+                                  ) : (
+                                    <Music size={16} opacity={0.4} />
+                                  )}
+                                </span>
+                                <span className="tile-row-main">
+                                  <span className="tile-row-title">{t.title}</span>
+                                  <span className="tile-row-sub">
+                                    {t.artist || 'Unknown Artist'}
+                                  </span>
+                                </span>
+                                <span className="tile-row-time">{formatTime(t.duration)}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </section>
+                      ))
+                    })()}
                   </div>
                 ) : (
-                  'No matching songs found in your library.'
-                )}
-              </div>
-            ) : libraryLayout === 'table' ? (
-              <>
-                <table className="track-table" data-density={libraryDensity}>
-                  <thead>
-                    <tr className="track-head-row">
-                      <span>#</span>
-                      {(
-                        [
-                          ['title', 'TITLE'],
-                          ['artist', 'ARTIST'],
-                          ['album', 'ALBUM'],
-                          ['duration', 'TIME']
-                        ] as [LibrarySortField, string][]
-                      ).map(([key, label]) => (
-                        <span
-                          key={key}
-                          onClick={() => cycleLibrarySort(key)}
-                          title={`Sort by ${label}`}
-                          style={{ cursor: 'pointer', userSelect: 'none' }}
+                  <>
+                    <div className="home-header">
+                      <div className="home-header-left">
+                        <p className="eyebrow" style={{ marginBottom: 4 }}>
+                          HOME
+                        </p>
+                        <h1 className="home-greeting">{homeGreeting}</h1>
+                        <p className="home-subtitle">
+                          <span>Your library, ready when you are.</span>
+                        </p>
+                      </div>
+                      <div className="home-header-actions">
+                        <button
+                          className="btn btn-ghost btn-sm btn-pill"
+                          onClick={handleShuffleAll}
+                          title="Shuffle entire music library"
                         >
-                          {label}
-                          {librarySort.key === key && (librarySort.dir === 'asc' ? ' ↑' : ' ↓')}
-                        </span>
-                      ))}
-                      <span>ADD TO PLAYLIST</span>
-                      <span />
-                      <span />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredLibrary.map((track, idx) => (
-                      <LibraryTableRow
-                        key={track.id}
-                        track={track}
-                        index={idx}
-                        list={filteredLibrary}
-                        isActive={currentTrack?.id === track.id}
-                        isPlaying={isPlaying}
-                        playlists={playlists}
-                        onLoad={loadAndPlayIndex}
-                        onContextMenu={handleRowContextMenu}
-                        onTagEdit={setTagEditorTrack}
-                        onDelete={handleDeleteTrack}
-                        onAddTrack={handleAddTrackToPlaylist}
-                      />
-                    ))}
-                  </tbody>
-                </table>
-                {filteredLibrary.length > 0 && (
-                  <div
-                    style={{
-                      display: 'flex',
-                      gap: 8,
-                      alignItems: 'center',
-                      flexWrap: 'wrap',
-                      marginTop: 12,
-                      fontSize: 11.5,
-                      color: 'var(--text-secondary)'
-                    }}
-                  >
-                    <ListFilter size={13} />
-                    <span>
-                      {libraryStats.tracks} track{libraryStats.tracks === 1 ? '' : 's'} ·{' '}
-                      {libraryStats.artists} artist{libraryStats.artists === 1 ? '' : 's'} ·{' '}
-                      {formatTime(libraryStats.secs)} total
-                    </span>
-                    {likedOnly && (
-                      <button
-                        className="btn btn-ghost btn-xs"
-                        onClick={() => setLikedOnly(false)}
-                        style={{ padding: '3px 10px', fontSize: 11 }}
-                      >
-                        Clear liked filter <X size={11} />
-                      </button>
-                    )}
-                  </div>
-                )}
-              </>
-            ) : libraryLayout === 'group' ? (
-              <div className="library-groups">
-                {libraryGroups.map((g) => {
-                  const firstCover = g.tracks.find((t) => t.cover)?.cover
-                  const isGPlaying = currentTrack
-                    ? g.tracks.some((t) => t.id === currentTrack.id)
-                    : false
-                  const gTotalSecs = g.tracks.reduce((s, t) => s + (t.duration || 0), 0)
-                  const collapsed = !!collapsedGroups[g.key]
-                  return (
-                    <div key={g.key} className="library-group" data-collapsed={collapsed}>
-                      <div
-                        className="library-group-head"
-                        data-over={overGroupKey === g.key}
-                        data-dragging={dragGroupKey === g.key}
-                        draggable
-                        onDragStart={() => setDragGroupKey(g.key)}
-                        onDragEnd={() => {
-                          setDragGroupKey(null)
-                          setOverGroupKey(null)
-                        }}
-                        onDragOver={(e) => {
-                          e.preventDefault()
-                          setOverGroupKey(g.key)
-                        }}
-                        onDrop={(e) => {
-                          e.preventDefault()
-                          handleGroupDrop(g.key)
-                        }}
-                        onClick={() => toggleGroupCollapse(g.key)}
-                        title={collapsed ? 'Expand album' : 'Collapse album'}
-                      >
-                        <div
-                          className="lg-art"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            playGroup(g)
-                          }}
-                          title="Play album"
+                          <Shuffle size={13} /> Shuffle All
+                        </button>
+                        {homeLikedTracks.length > 0 && (
+                          <button
+                            className="btn btn-ghost btn-sm btn-pill"
+                            onClick={handlePlayLikedAll}
+                            title="Play all liked tracks"
+                          >
+                            <Heart size={13} fill="var(--accent)" /> Liked Songs
+                          </button>
+                        )}
+                        <button
+                          className="btn btn-primary btn-sm btn-pill btn-accent-glow"
+                          onClick={openImportTracks}
+                          title="Add tracks or folders"
                         >
-                          {firstCover ? (
-                            <img src={firstCover} alt="" />
-                          ) : (
-                            <div className="lg-art-ph">
-                              <Music size={22} opacity={0.4} />
-                            </div>
-                          )}
-                          {isGPlaying && (
-                            <span className="lg-playing" title="Playing album">
-                              <span className="eq">
-                                <span />
-                                <span />
-                                <span />
-                              </span>
-                            </span>
-                          )}
-                          <span className="lg-play-overlay">
-                            <Play size={18} fill="currentColor" style={{ marginLeft: 2 }} />
-                          </span>
-                        </div>
+                          <Plus size={13} /> Add Tracks
+                        </button>
+                      </div>
+                    </div>
 
-                        <div className="lg-info">
-                          <div className="lg-title">{g.album}</div>
-                          <div className="lg-sub">
-                            {g.artist} · {g.tracks.length}{' '}
-                            {g.tracks.length === 1 ? 'track' : 'tracks'} · {formatTime(gTotalSecs)}
+                    <div className="home-grid">
+                      {/* HERO SPOTLIGHT */}
+                      {homeHeroTrack && (
+                        <div
+                          className="home-tile tile-hero"
+                          onContextMenu={(e) =>
+                            openTrackMenu(e, homeHeroTrack, () => {
+                              if (currentTrack?.id === homeHeroTrack.id) togglePlay()
+                              else loadAndPlayIndex(0, homeHeroSource)
+                            })
+                          }
+                        >
+                          {homeHeroTrack.cover && (
+                            <div
+                              className="tile-hero-bg"
+                              style={{ backgroundImage: `url(${homeHeroTrack.cover})` }}
+                            />
+                          )}
+                          <div className="tile-hero-art-wrap">
+                            <div className="tile-hero-art">
+                              {homeHeroTrack.cover ? (
+                                <img src={homeHeroTrack.cover} alt="" />
+                              ) : (
+                                <Music size={44} opacity={0.35} />
+                              )}
+                            </div>
+                          </div>
+                          <div className="tile-hero-info">
+                            <div className="tile-hero-tag">
+                              {currentTrack?.id === homeHeroTrack.id && isPlaying
+                                ? 'Now Playing'
+                                : 'Continue Listening'}
+                            </div>
+                            <h2>{homeHeroTrack.title}</h2>
+                            <p>
+                              {homeHeroTrack.artist || 'Unknown Artist'}{' '}
+                              {homeHeroTrack.album ? `· ${homeHeroTrack.album}` : ''}
+                            </p>
+                            <div className="tile-hero-actions">
+                              <button
+                                className="sp-play-btn"
+                                title={
+                                  currentTrack?.id === homeHeroTrack.id && isPlaying
+                                    ? 'Pause'
+                                    : 'Play'
+                                }
+                                onClick={() => {
+                                  if (currentTrack?.id === homeHeroTrack.id) togglePlay()
+                                  else loadAndPlayIndex(0, homeHeroSource)
+                                }}
+                              >
+                                {currentTrack?.id === homeHeroTrack.id && isPlaying ? (
+                                  <Pause size={20} fill="currentColor" />
+                                ) : (
+                                  <Play size={20} fill="currentColor" style={{ marginLeft: 2 }} />
+                                )}
+                              </button>
+                              <button
+                                className={`sp-heart-btn ${likedTrackIds.includes(homeHeroTrack.id) ? 'liked' : ''}`}
+                                onClick={() => toggleLikeTrack(homeHeroTrack.id)}
+                                title="Like Track"
+                              >
+                                <Heart
+                                  size={19}
+                                  fill={
+                                    likedTrackIds.includes(homeHeroTrack.id)
+                                      ? 'var(--accent)'
+                                      : 'none'
+                                  }
+                                />
+                              </button>
+                              <button
+                                className="sp-btn-icon"
+                                onClick={advanceToNext}
+                                title="Next track"
+                              >
+                                <SkipForward size={18} />
+                              </button>
+                              <button
+                                className="sp-btn-icon"
+                                onClick={toggleFullscreen}
+                                title="Fullscreen View(F)"
+                              >
+                                <Maximize2 size={16} />
+                              </button>
+                            </div>
                           </div>
                         </div>
+                      )}
 
-                        <button
-                          className="lg-btn"
-                          title={collapsed ? 'Expand album' : 'Collapse album'}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            toggleGroupCollapse(g.key)
-                          }}
-                        >
-                          {collapsed ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
-                        </button>
+                      {/* RECENTLY PLAYED */}
+                      {homeRecentlyPlayed.length > 0 && (
+                        <section className="home-tile tile-recent">
+                          <div className="tile-head">
+                            <Clock3 size={15} />
+                            <h3>Recently played</h3>
+                            <button
+                              className="btn btn-ghost home-see-all btn-xs"
+                              onClick={() => setView('queue')}
+                              title="Open queue / history"
+                            >
+                              Queue
+                            </button>
+                          </div>
+                          <div className="tile-list">
+                            {homeRecentlyPlayed.slice(0, 5).map((t, i) => {
+                              const isCurPlaying = currentTrack?.id === t.id && isPlaying
+                              return (
+                                <div
+                                  key={t.id}
+                                  className="tile-row"
+                                  data-active={currentTrack?.id === t.id}
+                                  onClick={() => loadAndPlayIndex(i, homeRecentlyPlayed)}
+                                  onContextMenu={(e) =>
+                                    openTrackMenu(e, t, () =>
+                                      loadAndPlayIndex(i, homeRecentlyPlayed)
+                                    )
+                                  }
+                                  title={`${t.title} — ${t.artist || 'Unknown Artist'}`}
+                                >
+                                  <span className="tile-row-art">
+                                    {t.cover ? (
+                                      <img src={t.cover} alt="" />
+                                    ) : (
+                                      <Music size={15} opacity={0.4} />
+                                    )}
+                                    {isCurPlaying && (
+                                      <div className="tile-row-playing-icon">
+                                        <div className="eq">
+                                          <span />
+                                          <span />
+                                          <span />
+                                        </div>
+                                      </div>
+                                    )}
+                                  </span>
+                                  <span className="tile-row-main">
+                                    <span className="tile-row-title">{t.title}</span>
+                                    <span className="tile-row-sub">
+                                      {t.artist || 'Unknown Artist'}
+                                    </span>
+                                  </span>
+                                  <span className="tile-row-time">{formatTime(t.duration)}</span>
+                                </div>
+                              )
+                            })}
+                          </div>
+                        </section>
+                      )}
 
-                        <GripVertical size={16} className="lg-grip" />
-                      </div>
-                      {!collapsed && (
-                        <div className="library-group-body">
-                          {g.tracks.map((track, i) => {
-                            const ordIdx = orderedTracks.findIndex((t) => t.id === track.id)
+                      {/* RECENTLY ADDED — artwork-first minimal grid */}
+                      <section className="home-tile tile-new">
+                        <div className="tile-head">
+                          <Sparkles size={15} />
+                          <h3>Recently added</h3>
+                          <button
+                            className="btn btn-ghost home-see-all btn-xs"
+                            onClick={() => setView('library')}
+                            title="View all library tracks"
+                          >
+                            See all
+                          </button>
+                        </div>
+                        <div className="tile-new-grid">
+                          {homeRecentAdded.slice(0, 6).map((t, idx) => {
+                            const isCurPlaying = currentTrack?.id === t.id && isPlaying
                             return (
-                              <LibraryGroupRow
-                                key={track.id}
-                                track={track}
-                                groupIndex={i}
-                                index={ordIdx}
-                                list={orderedTracks}
-                                isActive={currentTrack?.id === track.id}
-                                isPlaying={isPlaying}
-                                isOver={overTrackId === track.id}
-                                isDragging={dragTrackId === track.id}
-                                onLoad={loadAndPlayIndex}
-                                onContextMenu={handleRowContextMenu}
-                                onDragStart={setDragTrackId}
-                                onDragEnd={handleDragRowEnd}
-                                onDragOver={setOverTrackId}
-                                onDrop={handleTrackDrop}
-                              />
+                              <div
+                                key={t.id}
+                                className="tile-new-card"
+                                data-active={currentTrack?.id === t.id}
+                                onClick={() => loadAndPlayIndex(idx, homeRecentAdded)}
+                                onContextMenu={(e) =>
+                                  openTrackMenu(e, t, () => loadAndPlayIndex(idx, homeRecentAdded))
+                                }
+                                title={`${t.title} — ${t.artist || 'Unknown Artist'}`}
+                              >
+                                <div className="tile-new-art">
+                                  {t.cover ? (
+                                    <img src={t.cover} alt="" />
+                                  ) : (
+                                    <Music size={24} opacity={0.35} />
+                                  )}
+                                  {isCurPlaying && (
+                                    <div className="tile-row-playing-icon">
+                                      <div className="eq">
+                                        <span />
+                                        <span />
+                                        <span />
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                                <span className="tile-new-title">{t.title}</span>
+                                <span className="tile-new-sub">{t.artist || 'Unknown Artist'}</span>
+                              </div>
                             )
                           })}
                         </div>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            ) : (
-              <div className="track-grid">
-                {filteredLibrary.map((track, idx) => (
-                  <LibraryCardRow
-                    key={track.id}
-                    track={track}
-                    index={idx}
-                    list={filteredLibrary}
-                    onLoad={loadAndPlayIndex}
-                    onContextMenu={handleRowContextMenu}
-                    onDelete={handleDeleteTrack}
-                  />
-                ))}
-              </div>
-            )}
-          </div>
-        )}
+                      </section>
 
-        {/* PLAYLISTS VIEW */}
-        {view === 'playlists' && (
-          <div key="playlists" className="view-fade">
-            {!selectedPlaylist ? (
-              <>
-                <div className="pl-topbar">
-                  <div className="search-pill" style={{ maxWidth: 300 }}>
-                    <Search size={14} />
-                    <input
-                      type="text"
-                      placeholder="New playlist name..."
-                      value={newPlaylistName}
-                      onChange={(e) => setNewPlaylistName(e.target.value)}
-                      onKeyDown={(e) => e.key === 'Enter' && handleCreatePlaylist()}
-                    />
-                  </div>
-                  <button
-                    className="btn btn-primary"
-                    onClick={handleCreatePlaylist}
-                    disabled={!newPlaylistName.trim()}
-                  >
-                    <Plus size={14} /> Create
-                  </button>
-                  <button
-                    className="btn btn-ghost"
-                    onClick={handleImportPlaylist}
-                    title="Import .m3u playlist"
-                  >
-                    <Upload size={14} /> Import M3U
-                  </button>
-                </div>
-                {playlists.length === 0 ? (
-                  <div className="pl-empty">No playlists yet. Type a name above to start.</div>
-                ) : (
-                  <div className="pl-grid">
-                    {playlists.map((pl) => {
-                      const grad = playlistGradient(pl.id)
-                      return (
-                        <div
-                          key={pl.id}
-                          className="pl-card"
-                          onClick={() => handleSelectPlaylist(pl.id)}
-                        >
-                          <button
-                            className="pl-card-x"
-                            title="Delete Playlist"
-                            onClick={(e) => handleDeletePlaylist(pl.id, e)}
-                          >
-                            <Trash2 size={12} />
-                          </button>
-                          <PlaylistCoverArt
-                            covers={playlistCovers[pl.id] || []}
-                            coverType={pl.cover_type || 'auto'}
-                            coverImage={pl.cover_image}
-                            coverGradient={parseGradient(pl.cover_gradient)}
-                            fallbackGradient={grad}
-                          />
-                          <div className="pl-name">{pl.name}</div>
-                          <div className="pl-count">
-                            {(playlistCovers[pl.id] || []).length} track(s)
+                      {/* HEAVY ROTATION / MOST PLAYED */}
+                      {homeMostPlayed.length > 0 && (
+                        <section className="home-tile tile-most">
+                          <div className="tile-head">
+                            <TrendingUp size={15} />
+                            <h3>Heavy rotation</h3>
+                            <button
+                              className="btn btn-ghost home-see-all btn-xs"
+                              onClick={handlePlayMostPlayed}
+                              title="Play all top tracks"
+                            >
+                              Play all
+                            </button>
                           </div>
-                        </div>
-                      )
-                    })}
-                  </div>
-                )}
-              </>
-            ) : (
-              <div>
-                <button
-                  className="btn-plain"
-                  onClick={handleBackToPlaylists}
-                  style={{ marginBottom: 16, display: 'flex', alignItems: 'center', gap: 6 }}
-                >
-                  Back to Playlists
-                </button>
-
-                <div className="pl-hero">
-                  <PlaylistCoverArt
-                    covers={heroCovers.map((t) => t.cover)}
-                    coverType={selectedPlaylist.cover_type || 'auto'}
-                    coverImage={selectedPlaylist.cover_image}
-                    coverGradient={selectedGradient}
-                    fallbackGradient={[
-                      playlistGradient(selectedPlaylist.id)[0],
-                      playlistGradient(selectedPlaylist.id)[1]
-                    ]}
-                    hero
-                  />
-                  <div style={{ flex: 1, position: 'relative' }}>
-                    <div className="pl-hero-type">PLAYLIST</div>
-                    <div className="pl-hero-title-row">
-                      {isRenaming ? (
-                        <input
-                          className="pl-hero-title-input"
-                          value={renameValue}
-                          autoFocus
-                          onChange={(e) => setRenameValue(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') handleCommitRename()
-                            if (e.key === 'Escape') {
-                              setRenameValue(selectedPlaylist.name)
-                              setIsRenaming(false)
-                            }
-                          }}
-                          onBlur={handleCommitRename}
-                        />
-                      ) : (
-                        <>
-                          <h1 className="pl-hero-title">{selectedPlaylist.name}</h1>
-                          <button
-                            className="pl-hero-title-btn"
-                            title="Rename playlist"
-                            onClick={startRename}
-                          >
-                            <Pencil size={16} />
-                          </button>
-                        </>
-                      )}
-                    </div>
-                    <div className="pl-hero-meta">
-                      <span>{playlistTracks.length} tracks</span>
-                      <span>•</span>
-                      <span>{formatTime(playlistTotalSecs)}</span>
-                      {playlistSort.key !== 'default' && (
-                        <span style={{ color: 'var(--accent)', fontSize: 11, fontStyle: 'italic' }}>
-                          · Sorted: {SORT_LABELS[playlistSort.key]}{' '}
-                          {playlistSort.dir === 'asc' ? '↑' : '↓'}
-                        </span>
-                      )}
-                    </div>
-                    <div className="pl-hero-actions">
-                      <button
-                        className="play-lg"
-                        disabled={playlistTracks.length === 0}
-                        onClick={() =>
-                          playlistTracks.length > 0 && loadAndPlayIndex(0, displayedPlaylistTracks)
-                        }
-                        title="Play All"
-                      >
-                        <Play size={24} style={{ marginLeft: 3 }} />
-                      </button>
-                      <button className="btn btn-ghost" onClick={handleOpenAddTracks}>
-                        <Plus size={14} /> Add Songs
-                      </button>
-
-                      <div className="pl-options-wrap">
-                        <button
-                          className="btn btn-ghost"
-                          onClick={() => setOptionsOpen((v) => !v)}
-                          title="Playlist options"
-                          style={{ padding: '8px 10px' }}
-                        >
-                          <EllipsisVertical size={16} />
-                        </button>
-                        {optionsOpen && (
-                          <>
-                            <div
-                              className="pl-options-backdrop"
-                              onClick={() => setOptionsOpen(false)}
-                            />
-                            <div className="pl-options-menu" onClick={(e) => e.stopPropagation()}>
-                              <div className="pl-opt-row" onClick={startRename}>
-                                <Pencil size={15} /> Rename playlist
-                              </div>
-                              <div className="pl-opt-label">Sort tracks</div>
-                              <div className="pl-opt-chips">
-                                {(Object.keys(SORT_LABELS) as SortConfig['key'][]).map((key) => (
-                                  <button
-                                    key={key}
-                                    className="pl-opt-chip"
-                                    data-active={playlistSort.key === key}
-                                    onClick={() => cycleSort(key)}
-                                  >
-                                    {SORT_LABELS[key]}
-                                  </button>
-                                ))}
-                              </div>
-                              {playlistSort.key !== 'default' && (
-                                <div
-                                  className="pl-opt-row"
-                                  onClick={() =>
-                                    setPlaylistSort((s) => ({
-                                      ...s,
-                                      dir: s.dir === 'asc' ? 'desc' : 'asc'
-                                    }))
-                                  }
-                                >
-                                  <ArrowDownAZ size={15} />{' '}
-                                  {playlistSort.dir === 'asc'
-                                    ? 'Ascending (A → Z)'
-                                    : 'Descending (Z → A)'}
-                                </div>
-                              )}
-                              <div className="pl-opt-divider" />
-                              <div className="pl-opt-label">Custom Cover</div>
-                              <div className="pl-opt-row" onClick={() => handleSetCover('auto')}>
-                                <LayoutGrid size={15} /> Auto (album art collage)
-                              </div>
-                              <div className="pl-opt-chips">
-                                {PL_PALETTES.map((pal, i) => {
-                                  const active =
-                                    selectedPlaylist.cover_type === 'gradient' &&
-                                    selectedGradient &&
-                                    selectedGradient[0] === pal[0]
-                                  return (
-                                    <button
-                                      key={i}
-                                      className="pl-gradient-sw"
-                                      data-active={active}
-                                      title="Use this gradient"
-                                      onClick={() =>
-                                        handleSetCover('gradient', JSON.stringify(pal))
-                                      }
-                                      style={{
-                                        background: `linear-gradient(135deg, ${pal[0]}, ${pal[1]})`
-                                      }}
-                                    />
+                          <div className="tile-most-grid">
+                            {homeMostPlayed.slice(0, 6).map(({ track, count }, i) => (
+                              <div
+                                key={track.id}
+                                className="tile-most-cell"
+                                onClick={() =>
+                                  loadAndPlayIndex(
+                                    i,
+                                    homeMostPlayed.map((m) => m.track)
                                   )
-                                })}
-                              </div>
-                              <input
-                                ref={coverInputRef}
-                                type="file"
-                                accept="image/*"
-                                style={{ display: 'none' }}
-                                onChange={handleCoverFile}
-                              />
-                              <div
-                                className="pl-opt-row"
-                                onClick={() => coverInputRef.current?.click()}
+                                }
+                                onContextMenu={(e) =>
+                                  openTrackMenu(e, track, () =>
+                                    loadAndPlayIndex(
+                                      i,
+                                      homeMostPlayed.map((m) => m.track)
+                                    )
+                                  )
+                                }
+                                title={`${track.title} — ${count} ${count === 1 ? 'play' : 'plays'}`}
                               >
-                                <ImagePlus size={15} /> Upload cover image
+                                <div className="tile-most-art">
+                                  {track.cover ? (
+                                    <img src={track.cover} alt="" />
+                                  ) : (
+                                    <Music size={24} opacity={0.3} />
+                                  )}
+                                  <span className={`tile-most-rank rank-${i + 1}`}>{i + 1}</span>
+                                  <span className="tile-most-count">
+                                    <Flame size={10} />
+                                    {count}
+                                  </span>
+                                </div>
+                                <span className="tile-most-title">{track.title}</span>
                               </div>
-                              <div className="pl-opt-divider" />
-                              <div className="pl-opt-row" onClick={handleExportPlaylist}>
-                                <Download size={15} /> Export as .m3u file
-                              </div>
-                              <div
-                                className="pl-opt-row danger"
-                                onClick={() => handleDeletePlaylist(selectedPlaylist.id)}
-                              >
-                                <Trash2 size={15} /> Delete playlist
-                              </div>
-                            </div>
-                          </>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Playlist detail search */}
-                    <div className="search-pill" style={{ maxWidth: 280, marginTop: 8 }}>
-                      <Search size={13} />
-                      <input
-                        type="text"
-                        placeholder="Search in playlist..."
-                        value={detailSearch}
-                        onChange={(e) => setDetailSearch(e.target.value)}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {playlistTracks.length === 0 ? (
-                  <div className="pl-empty">
-                    This playlist is empty. Click &ldquo;Add Songs&rdquo; above to add tracks.
-                  </div>
-                ) : (
-                  <div>
-                    <div className="pl-track-head">
-                      <span>#</span>
-                      <span>TITLE</span>
-                      <span>ARTIST</span>
-                      <span>ALBUM</span>
-                      <span>TIME</span>
-                      <span />
-                    </div>
-                    {displayedPlaylistTracks.map((track, idx) => (
-                      <div
-                        key={track.id}
-                        className="pl-track-row"
-                        data-active={currentTrack?.id === track.id}
-                        onClick={() => handlePlayPlaylistTrack(track.id)}
-                        onContextMenu={(e) =>
-                          openTrackMenu(e, track, () => handlePlayPlaylistTrack(track.id), true)
-                        }
-                      >
-                        <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-                          {idx + 1}
-                        </span>
-                        <div className="t-title">
-                          <div className="art-thumb">
-                            {track.cover && <img src={track.cover} alt="" />}
-                          </div>
-                          <span>{track.title}</span>
-                        </div>
-                        <div className="t-sub">{track.artist || 'Unknown Artist'}</div>
-                        <div className="t-sub">{track.album || '—'}</div>
-                        <div className="t-time">{formatTime(track.duration)}</div>
-                        <div>
-                          <button
-                            className="row-action"
-                            title="Remove from playlist"
-                            onClick={(e) =>
-                              handleRemoveFromPlaylist(selectedPlaylist.id, track.id, e)
-                            }
-                          >
-                            <X size={14} />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* QUEUE VIEW */}
-        {view === 'queue' && (
-          <div key="queue" className="view-fade" style={{ maxWidth: 760 }}>
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                marginBottom: 20
-              }}
-            >
-              <p className="eyebrow" style={{ margin: 0 }}>
-                Play Queue ({queue.length}
-                {queue.length > 0 && currentIndex !== null
-                  ? ` · ${currentIndex + 1}/${queue.length}`
-                  : ''}
-                )
-              </p>
-              {queue.length > 0 && (
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button
-                    className="btn btn-ghost"
-                    onClick={handleShuffleQueue}
-                    title="Shuffle upcoming tracks (keeps current)"
-                    style={{ padding: '6px 12px', fontSize: 11 }}
-                  >
-                    <Shuffle size={12} /> Shuffle up next
-                  </button>
-                  <button
-                    className="btn btn-ghost"
-                    onClick={handleDedupeQueue}
-                    title="Remove duplicate tracks from queue"
-                    style={{ padding: '6px 12px', fontSize: 11 }}
-                  >
-                    Dedupe
-                  </button>
-                  <button
-                    className="btn btn-ghost"
-                    onClick={handleClearQueue}
-                    style={{ padding: '6px 12px', fontSize: 11 }}
-                  >
-                    Clear Queue
-                  </button>
-                </div>
-              )}
-            </div>
-            {queue.length === 0 ? (
-              <div className="pl-empty">
-                Queue is empty. Play a song or album from your library.
-              </div>
-            ) : (
-              <div>
-                {queue.map((track, idx) => (
-                  <QueueCard
-                    key={`${track.id}-${idx}`}
-                    track={track}
-                    index={idx}
-                    isCurrent={currentIndex === idx}
-                    isLast={idx === queue.length - 1}
-                    onLoad={loadAndPlayIndex}
-                    onContextMenu={handleQueueContextMenu}
-                    onMove={handleMoveQueueItem}
-                    onRemove={handleRemoveFromQueue}
-                  />
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* LYRICS VIEW */}
-        {view === 'lyrics' && (
-          <div key="lyrics" className="lyrics-container-view view-fade">
-            <div className="lyrics-header-clean">
-              <div
-                style={{ cursor: currentTrack ? 'context-menu' : 'default' }}
-                onContextMenu={(e) =>
-                  currentTrack && openTrackMenu(e, currentTrack, () => togglePlay())
-                }
-              >
-                <h2 style={{ margin: 0, fontSize: 20, fontWeight: 900 }}>
-                  {currentTrack ? currentTrack.title : 'Synchronized Lyrics'}
-                </h2>
-                <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 3 }}>
-                  {currentTrack?.artist || 'Play a track to display synced lyrics'}
-                </div>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                {currentTrack && (
-                  <div className="pl-options-wrap">
-                    <button
-                      className="btn btn-ghost"
-                      onClick={() => setLyricsOptionsOpen((v) => !v)}
-                      title="Lyrics settings — sync offset, fetch & search"
-                      style={{ padding: '6px 10px' }}
-                    >
-                      <Settings2 size={14} />
-                    </button>
-                    {lyricsOptionsOpen && (
-                      <>
-                        <div
-                          className="pl-options-backdrop"
-                          onClick={() => setLyricsOptionsOpen(false)}
-                        />
-                        <div className="pl-options-menu" onClick={(e) => e.stopPropagation()}>
-                          {/* Offset calibration */}
-                          {parsedLyrics.length > 0 && (
-                            <>
-                              <div className="pl-opt-label">Sync offset</div>
-                              <div className="lyrics-options-row">
-                                <span className="lyrics-offset-badge" title="Current lyric offset">
-                                  {offsetMs >= 0 ? `+${offsetMs}ms` : `${offsetMs}ms`}
-                                </span>
-                                <button
-                                  className="btn-plain btn-xs"
-                                  onClick={() => handleLyricOffset(-500)}
-                                  title="Shift lyrics back 0.5s"
-                                >
-                                  −0.5s
-                                </button>
-                                <button
-                                  className="btn-plain btn-xs"
-                                  onClick={() => handleLyricOffset(500)}
-                                  title="Shift lyrics forward 0.5s"
-                                >
-                                  +0.5s
-                                </button>
-                                {offsetMs !== 0 && (
-                                  <button
-                                    className="btn-plain btn-xs"
-                                    onClick={handleLyricOffsetReset}
-                                  >
-                                    Reset
-                                  </button>
-                                )}
-                              </div>
-                            </>
-                          )}
-                          {/* Word-by-word (karaoke) sync */}
-                          <div className="pl-opt-label">
-                            Word-by-word
-                            {hasWordTimings ? ' · word tags found' : ''}
-                          </div>
-                          <div className="lyrics-options-row">
-                            {LYRIC_WORD_SYNC_OPTIONS.map((opt) => (
-                              <button
-                                key={opt.id}
-                                className="pl-opt-chip"
-                                data-active={lyricWordSync === opt.id}
-                                onClick={() => setLyricWordSync(opt.id)}
-                                title={opt.hint}
-                              >
-                                {opt.name}
-                              </button>
                             ))}
                           </div>
-                          <div className="pl-opt-label">Lyrics</div>
-                          <div
-                            className="pl-opt-row"
-                            onClick={handleFetchCurrentLyrics}
-                            style={
-                              isFetchingCurrentLyrics ? { opacity: 0.6, cursor: 'wait' } : undefined
-                            }
-                            title="Search and fetch lyrics from LRCLIB"
-                          >
-                            <RefreshCw
-                              size={15}
-                              className={isFetchingCurrentLyrics ? 'animate-spin' : ''}
-                            />
-                            {isFetchingCurrentLyrics ? 'Fetching...' : 'Fetch from LRCLIB'}
-                          </div>
-                          <div
-                            className="pl-opt-row"
+                        </section>
+                      )}
+
+                      {/* FEATURED ALBUMS */}
+                      <section className="home-tile tile-albums">
+                        <div className="tile-head">
+                          <LayoutGrid size={15} />
+                          <h3>Albums</h3>
+                          <button
+                            className="btn btn-ghost home-see-all btn-xs"
                             onClick={() => {
-                              setIsManualLyricsOpen(true)
-                              setLyricsOptionsOpen(false)
+                              setSelectedLibraryAlbumKey(null)
+                              setLibraryLayout('group')
+                              setView('library')
                             }}
-                            title="Manually search or paste lyrics"
+                            title="View grouped by album"
                           >
-                            <Search size={15} /> Search / paste lyrics
-                          </div>
+                            See all
+                          </button>
                         </div>
-                      </>
-                    )}
-                  </div>
+                        <div className="tile-albums-grid">
+                          {homeAlbums.slice(0, 3).map((al) => (
+                            <div
+                              key={al.key}
+                              className="tile-album"
+                              onClick={() => setHomeDetail({ kind: 'album', key: al.key })}
+                              title={`${al.album} — ${al.artist}`}
+                            >
+                              <span className="tile-album-art">
+                                {al.tracks.find((t) => t.cover)?.cover ? (
+                                  <img src={al.tracks.find((t) => t.cover)!.cover} alt="" />
+                                ) : (
+                                  <Music size={22} opacity={0.4} />
+                                )}
+                              </span>
+                              <span className="tile-album-name">{al.album}</span>
+                              <span className="tile-album-sub">
+                                {al.artist} · {al.tracks.length}{' '}
+                                {al.tracks.length === 1 ? 'track' : 'tracks'}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </section>
+
+                      {/* TOP ARTISTS */}
+                      <section
+                        className={`home-tile tile-artists${homeArtistsTileWide ? ' tile-wide' : ''}`}
+                      >
+                        <div className="tile-head">
+                          <Flame size={15} />
+                          <h3>Top Artists</h3>
+                          <button
+                            className="btn btn-ghost home-see-all btn-xs"
+                            onClick={() => {
+                              setSelectedLibraryAlbumKey(null)
+                              setLibraryLayout('group')
+                              setView('library')
+                            }}
+                            title="View all artists"
+                          >
+                            See all
+                          </button>
+                        </div>
+                        <div className="tile-artists-row">
+                          {homeArtistsRanked.slice(0, 3).map((a, i) => (
+                            <div
+                              key={a.name}
+                              className="tile-artist"
+                              onClick={() => setHomeDetail({ kind: 'artist', name: a.name })}
+                              title={`View ${a.name}`}
+                            >
+                              <span className="tile-artist-avatar">
+                                {a.covers[0] ? (
+                                  <img src={a.covers[0]} alt="" />
+                                ) : (
+                                  <Music size={18} opacity={0.4} />
+                                )}
+                                <span className="tile-artist-rank">{i + 1}</span>
+                              </span>
+                              <span className="tile-artist-name">{a.name}</span>
+                              <span className="tile-artist-count">
+                                {a.plays > 0
+                                  ? `${a.plays} ${a.plays === 1 ? 'play' : 'plays'}`
+                                  : `${homeArtists.find((x) => x.name === a.name)?.tracks.length || 0} tracks`}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </section>
+
+                      {/* PLAYLISTS */}
+                      {playlists.length > 0 && (
+                        <section
+                          className={`home-tile tile-pl${homePlTileWide ? ' tile-wide' : ''}`}
+                        >
+                          <div className="tile-head">
+                            <ListMusic size={15} />
+                            <h3>Playlists</h3>
+                            <button
+                              className="btn btn-ghost home-see-all btn-xs"
+                              onClick={() => setView('playlists')}
+                              title="View all playlists"
+                            >
+                              See all
+                            </button>
+                          </div>
+                          <div className="tile-list">
+                            {playlists.slice(0, 3).map((pl) => {
+                              const grad = playlistGradient(pl.id)
+                              const plCovers = playlistCovers[pl.id] || []
+                              return (
+                                <div
+                                  key={pl.id}
+                                  className="tile-row"
+                                  onClick={() => {
+                                    handleSelectPlaylist(pl.id)
+                                    setView('playlists')
+                                  }}
+                                  title={`Open ${pl.name}`}
+                                >
+                                  <span
+                                    className="tile-pl-mosaic"
+                                    style={
+                                      plCovers.length
+                                        ? undefined
+                                        : {
+                                            background: `linear-gradient(135deg, ${grad[0]}, ${grad[1]})`
+                                          }
+                                    }
+                                  >
+                                    {plCovers.length ? (
+                                      [0, 1, 2, 3].map((i) => (
+                                        <img key={i} src={plCovers[i % plCovers.length]} alt="" />
+                                      ))
+                                    ) : (
+                                      <Music size={16} opacity={0.4} />
+                                    )}
+                                  </span>
+                                  <span className="tile-row-main">
+                                    <span className="tile-row-title">{pl.name}</span>
+                                    <span className="tile-row-sub">
+                                      {plCovers.length} {plCovers.length === 1 ? 'track' : 'tracks'}
+                                    </span>
+                                  </span>
+                                </div>
+                              )
+                            })}
+                          </div>
+                        </section>
+                      )}
+                    </div>
+                  </>
                 )}
               </div>
-            </div>
-            <div
-              ref={lyricsContainerRef}
-              className="lyrics-scroll"
-              style={
-                {
-                  textAlign: lyricAlignment,
-                  '--lyric-active-scale': lyricActiveScale
-                } as React.CSSProperties
-              }
-            >
-              {parsedLyrics.length > 0 ? (
-                <div ref={lyricsTrackRef} className="lyrics-track">
-                  {parsedLyrics.map((line, i) => (
-                    <LyricLine
-                      key={i}
-                      line={line}
-                      isActive={i === activeLyricIndex}
-                      isPast={i < activeLyricIndex}
-                      lyricAnimation={lyricAnimation}
-                      lyricAlignment={lyricAlignment}
-                      lyricFontSize={lyricFontSize}
-                      lyricLineGap={lyricLineGap}
-                      lyricInactiveBlur={lyricInactiveBlur}
-                      lyricDimLevel={lyricDimLevel}
-                      lyricActiveScale={lyricActiveScale}
-                      lyricUppercase={lyricUppercase}
-                      lyricBracketsSmall={lyricBracketsSmall}
-                      wordSyncMode={lyricWordSync}
-                      wordState={i === activeLyricIndex ? activeWordState : null}
-                      variant="normal"
-                      onSeek={seek}
-                    />
-                  ))}
-                </div>
-              ) : (
-                <div
-                  style={{
-                    color: 'var(--text-secondary)',
-                    fontSize: 16,
-                    marginTop: 100,
-                    textAlign: 'center'
-                  }}
-                >
-                  <Mic2
-                    size={42}
-                    style={{ opacity: 0.3, margin: '0 auto 16px', color: 'var(--accent)' }}
-                  />
-                  <div
-                    style={{
-                      fontWeight: 800,
-                      fontSize: 18,
-                      marginBottom: 8,
-                      color: 'var(--text-primary)'
-                    }}
-                  >
-                    No synchronized lyrics available
-                  </div>
-                  <p style={{ fontSize: 13, maxWidth: 420, margin: '0 auto 20px', opacity: 0.8 }}>
-                    {currentTrack
-                      ? 'Click below to search and download synchronized LRC lyrics for this song.'
-                      : 'Select a song to display lyrics.'}
-                  </p>
-                  {currentTrack && (
-                    <div
-                      style={{
-                        display: 'flex',
-                        gap: 10,
-                        justifyContent: 'center',
-                        flexWrap: 'wrap'
-                      }}
-                    >
-                      <button
-                        className="btn btn-primary"
-                        disabled={isFetchingCurrentLyrics}
-                        onClick={() =>
-                          fetchLyricsFromOnline(currentTrack).then((lrc) => {
-                            if (lrc) persistLyrics(currentTrack, lrc)
-                          })
-                        }
-                      >
-                        <RefreshCw
-                          size={14}
-                          className={isFetchingCurrentLyrics ? 'animate-spin' : ''}
-                        />
-                        {isFetchingCurrentLyrics ? 'Searching...' : 'Search & Fetch Online'}
-                      </button>
-                      <button className="btn btn-ghost" onClick={() => setIsManualLyricsOpen(true)}>
-                        <Search size={14} /> Search Manually
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
+            )}
 
-        {/* SETTINGS VIEW */}
-        {view === 'settings' && (
-          <div key="settings" className="view-fade settings-layout">
-            <aside className="settings-nav">
-              {SETTINGS_CATS.map(({ id, label, Icon }) => (
-                <button
-                  key={id}
-                  className="settings-nav-btn"
-                  data-active={activeSettingsCat === id}
-                  onClick={() => handleSettingsCatClick(id)}
-                >
-                  <Icon size={15} />
-                  {label}
-                </button>
-              ))}
-            </aside>
-            <div className="settings-content">
-              <h2 className="settings-page-title">Settings</h2>
-              <div 
-  className="settings-search"
-  style={{
-    backgroundColor: 'rgba(255, 255, 255, 0)',
-    backdropFilter: 'blur(10px)',
-    WebkitBackdropFilter: 'blur(10px)',
-    borderRadius: '8px', 
-    display: 'flex',
-    alignItems: 'center',
-    gap: '8px'
-  }}
->
-  <Search size={16} />
-  <input
-    ref={settingsSearchRef}
-    type="text"
-    placeholder="Search settings..."
-    value={settingsSearch}
-    onChange={(e) => setSettingsSearch(e.target.value)}
-    onFocus={() => settingsSearchRef.current?.select()}
-    className="field"
-    style={{ width: 'min(340px, 90%)', padding: '5px 8px 5px 12px', background: 'transparent' }} // Set input background to transparent
-  />
-  {settingsSearch.trim() && (
-    <button
-      className="btn-plain"
-      onClick={() => setSettingsSearch('')}
-      title="Clear search"
-    >
-      <X size={14} />
-    </button>
-  )}
-</div>
-              <section id="settings-lyrics" className="settings-cat">
-                <p className="eyebrow">Lyrics</p>
-                <div className="settings-section">
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Align</div>
-                      <div className="settings-row-desc">Left, center, or right.</div>
-                    </div>
-                    <div className="seg">
-                      <button
-                        data-active={lyricAlignment === 'left'}
-                        onClick={() => setLyricAlignment('left')}
-                      >
-                        <AlignLeft size={13} /> Left
-                      </button>
-                      <button
-                        data-active={lyricAlignment === 'center'}
-                        onClick={() => setLyricAlignment('center')}
-                      >
-                        <AlignCenter size={13} /> Center
-                      </button>
-                      <button
-                        data-active={lyricAlignment === 'right'}
-                        onClick={() => setLyricAlignment('right')}
-                      >
-                        <AlignRight size={13} /> Right
-                      </button>
-                    </div>
-                  </div>
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Animation</div>
-                      <div className="settings-row-desc">Effect on the current line.</div>
-                    </div>
-                    <div className="seg">
-                      {LYRIC_ANIM_OPTIONS.map((opt) => (
-                        <button
-                          key={opt.id}
-                          data-active={lyricAnimation === opt.id}
-                          onClick={() => setLyricAnimation(opt.id)}
-                        >
-                          {opt.name}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Karaoke words</div>
-                      <div className="settings-row-desc">
-                        Word-by-word highlighting. Word tags come from enhanced LRC; Estimate works
-                        on plain synced lyrics.
-                      </div>
-                    </div>
-                    <div className="seg">
-                      {LYRIC_WORD_SYNC_OPTIONS.map((opt) => (
-                        <button
-                          key={opt.id}
-                          data-active={lyricWordSync === opt.id}
-                          onClick={() => setLyricWordSync(opt.id)}
-                          title={opt.hint}
-                        >
-                          {opt.name}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Text size</div>
-                      <div className="settings-row-desc">
-                        Size of the lyric text ({lyricFontSize}px).
-                      </div>
-                    </div>
-                    <NiceSlider
-                      min={18}
-                      max={56}
-                      step={2}
-                      value={lyricFontSize}
-                      onChange={setLyricFontSize}
-                      style={{ width: 140 }}
+            {/* LIBRARY VIEW */}
+            {view === 'library' && (
+              <div key="library" className="view-fade">
+                <div className="content-header" style={{ gap: 10 }}>
+                  <div className="search-pill" style={{ maxWidth: 320 }}>
+                    <Search size={15} />
+                    <input
+                      type="text"
+                      placeholder="Filter library..."
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
                     />
                   </div>
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Current line</div>
-                      <div className="settings-row-desc">
-                        How much larger the active line is ({lyricActiveScale.toFixed(2)}×).
-                      </div>
-                    </div>
-                    <NiceSlider
-                      min={1}
-                      max={1.25}
-                      step={0.02}
-                      value={lyricActiveScale}
-                      onChange={setLyricActiveScale}
-                      style={{ width: 140 }}
-                    />
-                  </div>
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Line spacing</div>
-                      <div className="settings-row-desc">
-                        Space between lines ({lyricLineGap.toFixed(2)}×).
-                      </div>
-                    </div>
-                    <NiceSlider
-                      min={0.1}
-                      max={1.0}
-                      step={0.05}
-                      value={lyricLineGap}
-                      onChange={setLyricLineGap}
-                      style={{ width: 140 }}
-                    />
-                  </div>
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Blur inactive</div>
-                      <div className="settings-row-desc">
-                        Blur on past and upcoming lines ({lyricInactiveBlur}px).
-                      </div>
-                    </div>
-                    <NiceSlider
-                      min={0}
-                      max={10}
-                      step={1}
-                      value={lyricInactiveBlur}
-                      onChange={setLyricInactiveBlur}
-                      style={{ width: 140 }}
-                    />
-                  </div>
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Dim inactive</div>
-                      <div className="settings-row-desc">
-                        Brightness of past and upcoming lines ({Math.round(lyricDimLevel * 100)}%).
-                      </div>
-                    </div>
-                    <NiceSlider
-                      min={0.1}
-                      max={0.9}
-                      step={0.05}
-                      value={lyricDimLevel}
-                      onChange={setLyricDimLevel}
-                      style={{ width: 140 }}
-                    />
-                  </div>
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Caps lock</div>
-                      <div className="settings-row-desc">Show every line in capitals.</div>
-                    </div>
-                    <button className="switch-label" onClick={() => setLyricUppercase((v) => !v)}>
-                      <span className="switch-track" data-active={lyricUppercase}>
-                        <span className="switch-knob" />
-                      </span>
-                      {lyricUppercase ? 'On' : 'Off'}
-                    </button>
-                  </div>
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Brackets smaller</div>
-                      <div className="settings-row-desc">Make text inside (brackets) smaller.</div>
-                    </div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                     <button
-                      className="switch-label"
-                      onClick={() => setLyricBracketsSmall((v) => !v)}
+                      className="btn btn-primary btn-sm btn-pill"
+                      onClick={handlePlayAllLibrary}
+                      disabled={filteredLibrary.length === 0}
+                      title="Play all tracks"
                     >
-                      <span className="switch-track" data-active={lyricBracketsSmall}>
-                        <span className="switch-knob" />
-                      </span>
-                      {lyricBracketsSmall ? 'On' : 'Off'}
+                      <Play size={13} fill="currentColor" style={{ marginLeft: 1 }} /> Play
                     </button>
-                  </div>
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Fetch online</div>
-                      <div className="settings-row-desc">
-                        Look up missing lyrics on LRCLIB automatically.
-                      </div>
-                    </div>
-                    <button className="switch-label" onClick={() => setAutoFetchLyrics((v) => !v)}>
-                      <span className="switch-track" data-active={autoFetchLyrics}>
-                        <span className="switch-knob" />
-                      </span>
-                    </button>
-                  </div>
-                  {/* Live preview */}
-                  <div style={{ marginTop: 16 }}>
-                    <label className="lbl-caps">Preview</label>
-                    <div
-                      className="lyrics-preview-box"
-                      style={{
-                        textAlign: lyricAlignment,
-                        textTransform: lyricUppercase ? 'uppercase' : 'none'
-                      }}
+                    <button
+                      className="btn btn-ghost btn-sm btn-pill"
+                      onClick={handleShuffleLibrary}
+                      disabled={filteredLibrary.length === 0}
+                      title="Shuffle all tracks"
                     >
-                      {[
-                        {
-                          text: 'I found a love for me',
-                          scale: 0.96,
-                          blur: lyricInactiveBlur * 0.7,
-                          opacity: lyricDimLevel * 0.7,
-                          weight: 800
-                        },
-                        {
-                          text: 'Darling, just dive right in and follow my lead',
-                          scale: lyricActiveScale,
-                          blur: 0,
-                          opacity: 1,
-                          weight: 900
-                        },
-                        {
-                          text: 'Well, I found a (beautiful) girl',
-                          scale: 0.96,
-                          blur: lyricInactiveBlur,
-                          opacity: lyricDimLevel,
-                          weight: 800
-                        }
-                      ].map((l, i) => (
-                        <div
-                          key={i}
-                          style={{
-                            fontSize: lyricFontSize,
-                            padding: `${lyricFontSize * lyricLineGap * 0.5}px 0`,
-                            color: i === 1 ? 'var(--text-primary)' : 'var(--text-secondary)',
-                            filter: `blur(${l.blur}px)`,
-                            opacity: l.opacity,
-                            transform: `scale(${l.scale})`,
-                            transformOrigin:
-                              lyricAlignment === 'left'
-                                ? 'left center'
-                                : lyricAlignment === 'right'
-                                  ? 'right center'
-                                  : 'center',
-                            fontWeight: l.weight,
-                            overflowWrap: 'anywhere',
-                            // Same scale-aware width budget as the real lyric views:
-                            // the scaled preview line can never clip the card.
-                            maxWidth: `${100 / lyricActiveScale}%`
-                          }}
-                        >
-                          {i === 1
-                            ? (
-                                previewWordTokens(l.text) ?? [
-                                  { text: l.text, state: 'sung' as const }
-                                ]
-                              ).map((w, wi) => (
-                                <span
-                                  key={wi}
-                                  style={{
-                                    color:
-                                      w.state === 'active'
-                                        ? 'var(--accent)'
-                                        : w.state === 'upcoming'
-                                          ? 'var(--text-secondary)'
-                                          : 'var(--text-primary)',
-                                    // Mirror the real karaoke pill (just static here).
-                                    ...(w.state === 'active'
-                                      ? {
-                                          background:
-                                            'color-mix(in srgb, var(--accent) 18%, transparent)',
-                                          borderRadius: '0.4em',
-                                          padding: '0 0.12em'
-                                        }
-                                      : {})
-                                  }}
-                                >
-                                  {w.text}
-                                </span>
-                              ))
-                            : lyricBracketsSmall
-                              ? l.text.split(/\(([^)]*)\)/g).map((part, pi) =>
-                                  pi % 2 === 1 ? (
-                                    <span key={`br-${pi}`} className="lyric-bracket">
-                                      {`(${part})`}
-                                    </span>
-                                  ) : (
-                                    <span key={`tx-${pi}`}>{part}</span>
-                                  )
-                                )
-                              : l.text}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </section>
-
-              <section id="settings-audio" className="settings-cat">
-                <p className="eyebrow">Audio</p>
-                <div className="settings-section">
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Equalizer</div>
-                      <div className="settings-row-desc">10-band EQ with presets. Shortcut: E</div>
-                    </div>
-                    <button className="btn btn-ghost" onClick={() => setIsEqOpen(true)}>
-                      <Sliders size={14} /> Open Full EQ
+                      <Shuffle size={13} />
                     </button>
-                  </div>
-
-                  {/* Preset chips */}
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Presets</div>
-                      <div className="settings-row-desc">One-tap EQ styles.</div>
-                    </div>
-                    <div
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: 'repeat(3, 1fr)',
-                        gap: 6,
-                        maxWidth: 360
-                      }}
+                    <button
+                      className="btn btn-ghost btn-sm btn-pill"
+                      data-active={likedOnly}
+                      onClick={() => setLikedOnly((v) => !v)}
+                      title={likedOnly ? 'Show all tracks' : 'Liked only'}
+                      style={
+                        likedOnly
+                          ? { borderColor: 'var(--accent)', color: 'var(--accent)' }
+                          : undefined
+                      }
                     >
-                      {EQ_PRESETS.map((preset) => (
-                        <button
-                          key={preset.id}
-                          className="pl-opt-chip"
-                          data-active={currentEQPreset === preset.id}
-                          onClick={() => applyEQPreset(preset.id)}
-                          style={{ fontSize: 11, padding: '5px 8px' }}
-                        >
-                          {preset.name}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Preamp + Balance */}
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Preamp</div>
-                      <div className="settings-row-desc">
-                        Overall EQ volume (
-                        {eqPreamp > 0 ? `+${eqPreamp.toFixed(1)}` : eqPreamp.toFixed(1)} dB).
-                      </div>
-                    </div>
-                    <NiceSlider
-                      min={-6}
-                      max={6}
-                      step={0.5}
-                      value={eqPreamp}
-                      onChange={setPreampGain}
-                      className="eq-range"
-                      style={{ width: 160 }}
+                      <Heart size={13} fill={likedOnly ? 'currentColor' : 'none'} /> Liked
+                    </button>
+                    <GlassSelect
+                      pill
+                      title="Sort library"
+                      value={librarySort.key}
+                      onChange={(val) => cycleLibrarySort(val as LibrarySortField)}
+                      options={[
+                        { value: 'added_at', label: 'Sort: Recent' },
+                        { value: 'title', label: 'Sort: Title' },
+                        { value: 'artist', label: 'Sort: Artist' },
+                        { value: 'album', label: 'Sort: Album' },
+                        { value: 'duration', label: 'Sort: Length' }
+                      ]}
                     />
-                  </div>
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Balance</div>
-                      <div className="settings-row-desc">
-                        Left / right output (
-                        {balance < 0
-                          ? `L ${Math.round(-balance * 100)}%`
-                          : balance > 0
-                            ? `R ${Math.round(balance * 100)}%`
-                            : 'Center'}
-                        ).
-                      </div>
-                    </div>
-                    <NiceSlider
-                      min={-1}
-                      max={1}
-                      step={0.05}
-                      value={balance}
-                      onChange={setBalance}
-                      className="eq-range"
-                      style={{ width: 160 }}
-                    />
-                  </div>
-
-                  {/* 10-band mini sliders */}
-                  <div style={{ marginTop: 8 }}>
-                    <label className="lbl-caps" style={{ marginBottom: 10 }}>
-                      Bands
-                    </label>
-                    <div className="eq-bands-grid" style={{ minWidth: 0 }}>
-                      {eqBands.map((band, idx) => (
-                        <div key={band.freq} className="eq-band-cell">
-                          <span className="eq-band-val">
-                            {band.gain > 0 ? `+${band.gain.toFixed(0)}` : band.gain.toFixed(0)}
-                          </span>
-                          <NiceSlider
-                            min={-12}
-                            max={12}
-                            step={0.5}
-                            value={band.gain}
-                            onChange={(gain) => setEQBandGain(idx, gain)}
-                            className="eq-range-vert"
-                            style={{ height: 76 }}
-                          />
-                          <span className="eq-band-label">{band.label}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-
-                <p className="eyebrow">Visualizer</p>
-                <div className="settings-section">
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Visualizer</div>
-                      <div className="settings-row-desc">
-                        Bars, wave, or radial — shown in the player bar and fullscreen.
-                      </div>
-                    </div>
-                    <div className="seg">
-                      <button
-                        data-active={visualizerMode === 'bars'}
-                        onClick={() => setVisualizerMode('bars')}
-                      >
-                        Bars
-                      </button>
-                      <button
-                        data-active={visualizerMode === 'wave'}
-                        onClick={() => setVisualizerMode('wave')}
-                      >
-                        Wave
-                      </button>
-                      <button
-                        data-active={visualizerMode === 'radial'}
-                        onClick={() => setVisualizerMode('radial')}
-                      >
-                        Radial
-                      </button>
-                      <button
-                        data-active={visualizerMode === 'off'}
-                        onClick={() => setVisualizerMode('off')}
-                      >
-                        Off
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </section>
-
-              <section id="settings-nowplaying" className="settings-cat">
-                <p className="eyebrow">Fullscreen View</p>
-                <div className="settings-section">
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Layout</div>
-                      <div className="settings-row-desc">
-                        Full shows lyrics and info, Cover only shows artwork or video.
-                      </div>
-                    </div>
-                    <div className="seg">
-                      <button
-                        data-active={fullscreenMode === 'normal'}
-                        onClick={() => setFullscreenMode('normal')}
-                      >
-                        Full
-                      </button>
-                      <button
-                        data-active={fullscreenMode === 'cover'}
-                        onClick={() => setFullscreenMode('cover')}
-                      >
-                        Cover only
-                      </button>
-                    </div>
-                  </div>
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Fullscreen ambience</div>
-                      <div className="settings-row-desc">
-                        Show the ambient background in fullscreen view.
-                      </div>
-                    </div>
                     <button
-                      className="switch-label"
-                      onClick={() => setFullscreenAmbience((v) => !v)}
+                      type="button"
+                      className="btn btn-ghost btn-sm btn-pill"
+                      onClick={() =>
+                        setLibrarySort((prev) => ({
+                          ...prev,
+                          dir: prev.dir === 'asc' ? 'desc' : 'asc'
+                        }))
+                      }
+                      title="Flip sort direction"
+                      style={{ padding: '6px 10px' }}
                     >
-                      <span className="switch-track" data-active={fullscreenAmbience}>
-                        <span className="switch-knob" />
-                      </span>
-                      {fullscreenAmbience ? 'On' : 'Off'}
+                      {librarySort.dir === 'asc' ? '↑' : '↓'}
                     </button>
-                  </div>
-                </div>
-
-                <p className="eyebrow">Ambient background</p>
-                <div className="settings-section">
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Enable ambience</div>
-                      <div className="settings-row-desc">
-                        Background from the current playing cover.
-                      </div>
-                    </div>
-                    <button className="switch-label" onClick={() => setFluidBgEnabled((v) => !v)}>
-                      <span className="switch-track" data-active={fluidBgEnabled}>
-                        <span className="switch-knob" />
-                      </span>
-                      {fluidBgEnabled ? 'On' : 'Off'}
-                    </button>
-                  </div>
-                  {fluidBgEnabled && (
-                    <>
-                      <div className="settings-row">
-                        <div className="settings-row-text">
-                          <div className="settings-row-title">Style</div>
-                          <div className="settings-row-desc">Change the ambience style.</div>
-                        </div>
-                        <div className="seg">
-                          <button
-                            data-active={fluidBgMode === 'aurora'}
-                            onClick={() => setFluidBgMode('aurora')}
-                          >
-                            Aurora
-                          </button>
-                          <button
-                            data-active={fluidBgMode === 'waves'}
-                            onClick={() => setFluidBgMode('waves')}
-                          >
-                            Waves
-                          </button>
-                          <button
-                            data-active={fluidBgMode === 'prism'}
-                            onClick={() => setFluidBgMode('prism')}
-                          >
-                            Prism
-                          </button>
-                          <button
-                            data-active={fluidBgMode === 'nebula'}
-                            onClick={() => setFluidBgMode('nebula')}
-                          >
-                            Nebula
-                          </button>
-                        </div>
-                      </div>
-                      <div className="settings-row">
-                        <div className="settings-row-text">
-                          <div className="settings-row-title">Blur</div>
-                          <div className="settings-row-desc">
-                            Softness of the background ({fluidBgBlur}px).
-                          </div>
-                        </div>
-                        <NiceSlider
-                          min={10}
-                          max={48}
-                          step={5}
-                          value={fluidBgBlur}
-                          onChange={setFluidBgBlur}
-                          style={{ width: 140 }}
-                        />
-                      </div>
-                      <div className="settings-row">
-                        <div className="settings-row-text">
-                          <div className="settings-row-title">Intensity</div>
-                          <div className="settings-row-desc">
-                            Color vibrancy ({Math.round(fluidBgOpacity * 100)}%).
-                          </div>
-                        </div>
-                        <NiceSlider
-                          min={0.05}
-                          max={0.7}
-                          step={0.05}
-                          value={fluidBgOpacity}
-                          onChange={setFluidBgOpacity}
-                          style={{ width: 140 }}
-                        />
-                      </div>
-                      <div className="settings-row">
-                        <div className="settings-row-text">
-                          <div className="settings-row-title">Speed</div>
-                          <div className="settings-row-desc">How fast the background moves.</div>
-                        </div>
-                        <div className="seg">
-                          <button
-                            data-active={fluidBgSpeed === 'calm'}
-                            onClick={() => setFluidBgSpeed('calm')}
-                          >
-                            Calm
-                          </button>
-                          <button
-                            data-active={fluidBgSpeed === 'smooth'}
-                            onClick={() => setFluidBgSpeed('smooth')}
-                          >
-                            Smooth
-                          </button>
-                          <button
-                            data-active={fluidBgSpeed === 'dynamic'}
-                            onClick={() => setFluidBgSpeed('dynamic')}
-                          >
-                            Dynamic
-                          </button>
-                        </div>
-                      </div>
-                      <div className="settings-row">
-                        <div className="settings-row-text">
-                          <div className="settings-row-title">Saturation</div>
-                          <div className="settings-row-desc">
-                            Color vibrancy ({fluidBgSaturation}%).
-                          </div>
-                        </div>
-                        <NiceSlider
-                          min={100}
-                          max={200}
-                          step={10}
-                          value={fluidBgSaturation}
-                          onChange={setFluidBgSaturation}
-                          style={{ width: 140 }}
-                        />
-                      </div>
-                    </>
-                  )}
-                </div>
-              </section>
-
-              <section id="settings-integrations" className="settings-cat">
-                <p className="eyebrow">Integrations</p>
-                <div className="settings-section">
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Discord</div>
-                      <div className="settings-row-desc">
-                        Show the current track on your Discord profile.
-                      </div>
-                    </div>
-                    <button className="switch-label" onClick={() => setDiscordEnabled((v) => !v)}>
-                      <span className="switch-track" data-active={discordEnabled}>
-                        <span className="switch-knob" />
-                      </span>
-                      {discordEnabled ? 'On' : 'Off'}
-                    </button>
-                  </div>
-                  {discordEnabled && (
-                    <div className="settings-row">
-                      <div className="settings-row-text">
-                        <div className="settings-row-desc">
-                          Needs the <strong>Discord</strong> desktop app to be running.
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Updates</div>
-                      <div className="settings-row-desc">
-                        omus checks for new versions at launch.
-                      </div>
-                    </div>
-                    <button
-                      className="btn btn-ghost"
-                      onClick={() => window.api?.checkForUpdates?.()}
-                      style={{ fontSize: 12, padding: '8px 14px' }}
-                    >
-                      Check now
-                    </button>
-                  </div>
-                </div>
-              </section>
-
-              <section id="settings-appearance" className="settings-cat">
-                <p className="eyebrow">Appearance</p>
-                <div className="settings-section">
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Search bar</div>
-                      <div className="settings-row-desc">
-                        Show search in the title bar (Ctrl + K).
-                      </div>
-                    </div>
-                    <button
-                      className="switch-label"
-                      onClick={() => setGlobalSearchEnabled((v) => !v)}
-                    >
-                      <span className="switch-track" data-active={globalSearchEnabled}>
-                        <span className="switch-knob" />
-                      </span>
-                    </button>
-                  </div>
-                </div>
-                <div className="settings-section">
-                  <label className="lbl-caps" style={{ fontSize: 12, marginBottom: 12 }}>
-                    Theme
-                  </label>
-                  <div className="theme-grid">
-                    {PRESET_THEMES.map((theme) => (
-                      <button
-                        key={theme.id}
-                        className="theme-card"
-                        onClick={() => setCurrentTheme(theme)}
-                        style={{
-                          background: theme.cardBg,
-                          borderColor:
-                            currentTheme.id === theme.id ? theme.accent : 'rgba(128,128,128,0.16)',
-                          borderWidth: currentTheme.id === theme.id ? 2 : 1
-                        }}
-                      >
-                        <div style={{ fontSize: 13, fontWeight: 700, color: theme.textPrimary }}>
-                          {theme.name}
-                        </div>
-                        <div className="theme-dots">
-                          <div className="theme-dot" style={{ background: theme.bg }} />
-                          <div className="theme-dot" style={{ background: theme.sidebarBg }} />
-                          <div className="theme-dot" style={{ background: theme.accent }} />
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="settings-section">
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      marginBottom: 12
-                    }}
-                  >
-                    <label className="lbl-caps" style={{ fontSize: 12, marginBottom: 0 }}>
-                      Animations
-                    </label>
-                    <button
-                      className="switch-label"
-                      onClick={() => setAnimId(animOff ? 'modern' : 'off')}
-                    >
-                      <span className="switch-track" data-active={!animOff}>
-                        <span className="switch-knob" />
-                      </span>
-                      {animOff ? 'Off' : 'On'}
-                    </button>
-                  </div>
-                  <div className="anim-grid">
-                    {PRESET_ANIMATIONS.filter((a) => a.id !== 'off').map((anim) => (
-                      <button
-                        key={anim.id}
-                        className="opt-card"
-                        data-active={currentAnim.id === anim.id}
-                        onClick={() => setAnimId(anim.id)}
-                      >
-                        <div style={{ fontSize: 13, fontWeight: 700 }}>{anim.name}</div>
-                        <div style={{ fontSize: 10, marginTop: 4, opacity: 0.75 }}>
-                          {anim.tagline}
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="settings-section">
-                  <label className="lbl-caps" style={{ fontSize: 12, marginBottom: 12 }}>
-                    Font
-                  </label>
-                  <div className="font-grid">
-                    {PRESET_FONTS.map((font) => (
-                      <button
-                        key={font.name}
-                        className="opt-card"
-                        data-active={currentFont === font.name}
-                        onClick={() => setCurrentFont(font.name)}
-                        style={{
-                          fontFamily: `"${font.family}", sans-serif`,
-                          fontSize: 13,
-                          fontWeight: 600
-                        }}
-                      >
-                        {font.name}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="settings-section">
-                  <label className="lbl-caps" style={{ fontSize: 12, marginBottom: 4 }}>
-                    Zoom
-                  </label>
-                  <span
-                    style={{
-                      fontSize: 11,
-                      color: 'var(--text-secondary)',
-                      display: 'block',
-                      marginBottom: 12
-                    }}
-                  >
-                    Resize the whole interface. Hold <b>Ctrl</b> and scroll anywhere for quick zoom.
-                  </span>
-                  <div className="settings-row" style={{ paddingTop: 0 }}>
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Interface zoom</div>
-                      <div className="settings-row-desc">70% – 160%</div>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <button
-                        className="btn-plain"
-                        title="Zoom out"
-                        style={{
-                          width: 30,
-                          height: 30,
-                          borderRadius: 15,
-                          fontSize: 18,
-                          lineHeight: 1
-                        }}
-                        onClick={() => changeUiScale(-0.05)}
-                      >
-                        −
-                      </button>
-                      <span
-                        style={{
-                          minWidth: 48,
-                          fontWeight: 800,
-                          textAlign: 'center',
-                          fontSize: 13
-                        }}
-                      >
-                        {Math.round(uiScale * 100)}%
-                      </span>
-                      <button
-                        className="btn-plain"
-                        title="Zoom in"
-                        style={{
-                          width: 30,
-                          height: 30,
-                          borderRadius: 15,
-                          fontSize: 18,
-                          lineHeight: 1
-                        }}
-                        onClick={() => changeUiScale(0.05)}
-                      >
-                        +
-                      </button>
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                    <NiceSlider
-                      min={0.7}
-                      max={1.6}
-                      step={0.01}
-                      className="sp-vol-slider"
-                      style={{ width: 160 }}
-                      value={uiScale}
-                      onChange={(v) => setUiScale(clampUiScale(v))}
-                    />
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      {[0.8, 1, 1.25, 1.5].map((preset) => (
-                        <button
-                          key={preset}
-                          className="opt-card"
-                          data-active={Math.abs(uiScale - preset) < 0.011}
-                          onClick={() => setUiScale(preset)}
-                          style={{ fontSize: 11, padding: '6px 10px' }}
-                        >
-                          {Math.round(preset * 100)}%
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </section>
-
-              <section id="settings-playback" className="settings-cat">
-                <p className="eyebrow">Playback</p>
-                <div className="settings-section">
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Shuffle</div>
-                      <div className="settings-row-desc">Play in random order.</div>
-                    </div>
-                    <button className="switch-label" onClick={() => setShuffleOn((v) => !v)}>
-                      <span className="switch-track" data-active={shuffleOn}>
-                        <span className="switch-knob" />
-                      </span>
-                    </button>
-                  </div>
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Repeat</div>
-                      <div className="settings-row-desc">Off, all, or one track.</div>
-                    </div>
-                    <div className="seg">
-                      <button
-                        data-active={repeatMode === 'off'}
-                        onClick={() => setRepeatMode('off')}
-                      >
-                        Off
-                      </button>
-                      <button
-                        data-active={repeatMode === 'all'}
-                        onClick={() => setRepeatMode('all')}
-                      >
-                        <Repeat size={13} />
-                      </button>
-                      <button
-                        data-active={repeatMode === 'one'}
-                        onClick={() => setRepeatMode('one')}
-                      >
-                        <Repeat1 size={13} />
-                      </button>
-                    </div>
-                  </div>
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Resume on launch</div>
-                      <div className="settings-row-desc">
-                        Reload the last track and position on start.
-                      </div>
-                    </div>
-                    <button className="switch-label" onClick={() => setResumePlayback((v) => !v)}>
-                      <span className="switch-track" data-active={resumePlayback}>
-                        <span className="switch-knob" />
-                      </span>
-                    </button>
-                  </div>
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Crossfade</div>
-                      <div className="settings-row-desc">
-                        Fade the end of a track into the next.
-                      </div>
-                    </div>
-                    <button
-                      className="switch-label"
-                      onClick={() => setSongTransitionEnabled((v) => !v)}
-                    >
-                      <span className="switch-track" data-active={songTransitionEnabled}>
-                        <span className="switch-knob" />
-                      </span>
-                    </button>
-                  </div>
-                  {songTransitionEnabled && (
-                    <div className="settings-row">
-                      <div className="settings-row-text">
-                        <div className="settings-row-title">Crossfade length</div>
-                        <div className="settings-row-desc">
-                          Fade duration ({songTransitionDuration}s).
-                        </div>
-                      </div>
+                    {libraryLayout === 'table' && (
                       <div className="seg">
-                        {[1, 2, 3, 4, 5].map((d) => (
-                          <button
-                            key={d}
-                            data-active={songTransitionDuration === d}
-                            onClick={() => setSongTransitionDuration(d)}
-                          >
-                            {d}s
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Speed</div>
-                      <div className="settings-row-desc">
-                        Playback rate ({playbackRateDisplay}×).
-                      </div>
-                    </div>
-                    <div className="seg">
-                      {[0.5, 0.75, 1.0, 1.25, 1.5, 2.0].map((r) => (
                         <button
-                          key={r}
-                          data-active={playbackRateDisplay === r}
-                          onClick={() => {
-                            setPlaybackRateDisplay(r)
-                            handlePlaybackRateChange(r)
-                          }}
+                          data-active={libraryDensity === 'comfortable'}
+                          onClick={() => setLibraryDensity('comfortable')}
+                          title="Comfortable"
                         >
-                          {r}×
+                          <Rows2 size={14} />
                         </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </section>
-
-              <section id="settings-library" className="settings-cat">
-                <p className="eyebrow">Library</p>
-                <div className="settings-section">
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Default view</div>
-                      <div className="settings-row-desc">How the library opens.</div>
-                    </div>
+                        <button
+                          data-active={libraryDensity === 'compact'}
+                          onClick={() => setLibraryDensity('compact')}
+                          title="Compact"
+                        >
+                          <Rows3 size={14} />
+                        </button>
+                      </div>
+                    )}
                     <div className="seg">
                       <button
                         data-active={libraryLayout === 'table'}
                         onClick={() => setLibraryLayout('table')}
+                        title="List view"
                       >
-                        <LayoutList size={13} /> List
+                        <LayoutList size={14} />
                       </button>
                       <button
                         data-active={libraryLayout === 'grid'}
                         onClick={() => setLibraryLayout('grid')}
+                        title="Grid view"
                       >
-                        <LayoutGrid size={13} /> Grid
+                        <LayoutGrid size={14} />
                       </button>
                       <button
                         data-active={libraryLayout === 'group'}
                         onClick={() => setLibraryLayout('group')}
+                        title="Albums view"
                       >
-                        <Rows3 size={13} /> Albums
+                        <Rows3 size={14} />
                       </button>
                     </div>
-                  </div>
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Density</div>
-                      <div className="settings-row-desc">Compact rows fit more on screen.</div>
-                    </div>
-                    <div className="seg">
-                      <button
-                        data-active={libraryDensity === 'comfortable'}
-                        onClick={() => setLibraryDensity('comfortable')}
-                      >
-                        <Rows2 size={13} />
-                      </button>
-                      <button
-                        data-active={libraryDensity === 'compact'}
-                        onClick={() => setLibraryDensity('compact')}
-                      >
-                        <Rows3 size={13} />
-                      </button>
-                    </div>
-                  </div>
-                  <div className="settings-row">
-                    <div className="settings-row-text">
-                      <div className="settings-row-title">Confirm deletions</div>
-                      <div className="settings-row-desc">
-                        Ask before removing tracks or playlists.
-                      </div>
-                    </div>
-                    <button
-                      className="switch-label"
-                      onClick={() => setConfirmBeforeDelete((v) => !v)}
-                    >
-                      <span className="switch-track" data-active={confirmBeforeDelete}>
-                        <span className="switch-knob" />
-                      </span>
-                    </button>
                   </div>
                 </div>
-              </section>
 
-              <section id="settings-shortcuts" className="settings-cat">
-                <p className="eyebrow">Shortcuts</p>
-                <div className="settings-section">
-                  <div
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: '1fr 1fr',
-                      gap: 10,
-                      fontSize: 12
-                    }}
-                  >
-                    {[
-                      ['Space', 'Play / pause'],
-                      ['L', 'Lyrics'],
-                      ['← / →', 'Seek ±5s'],
-                      ['J / K', 'Seek -10s / +10s'],
-                      ['H', 'Like current track'],
-                      ['Shift + ← / →', 'Previous / next'],
-                      ['Q', 'Queue'],
-                      ['M', 'Mute'],
-                      ['F', 'Fullscreen'],
-                      ['E', 'Equalizer'],
-                      ['S', 'Settings'],
-                      ['Esc', 'Close overlay'],
-                      ['Ctrl + Scroll', 'Zoom'],
-                      ['Ctrl + K', 'Search']
-                    ].map(([key, label]) => (
-                      <div key={key}>
-                        <kbd
-                          style={{
-                            background: 'color-mix(in srgb, var(--card-bg) 87%, transparent)',
-                            padding: '2px 7px',
-                            borderRadius: 4,
-                            border: '1px solid rgba(128,128,128,0.3)',
-                            fontFamily: 'ui-monospace, monospace'
-                          }}
-                        >
-                          {key}
-                        </kbd>{' '}
-                        {label}
+                {filteredLibrary.length === 0 ? (
+                  library.length === 0 ? (
+                    <div className="empty-hero-card">
+                      <div className="empty-hero-ico">
+                        <Music size={26} />
                       </div>
+                      <h2 style={{ margin: 0, fontSize: 20, fontWeight: 900 }}>
+                        Your library is ready
+                      </h2>
+                      <p
+                        style={{
+                          margin: '0 0 10px',
+                          fontSize: 13.5,
+                          color: 'var(--text-secondary)',
+                          lineHeight: 1.5,
+                          maxWidth: 380
+                        }}
+                      >
+                        Download songs online or drop your local audio files and folders here to
+                        start listening.
+                      </p>
+                      <div
+                        style={{
+                          display: 'flex',
+                          gap: 10,
+                          justifyContent: 'center',
+                          flexWrap: 'wrap'
+                        }}
+                      >
+                        <button
+                          className="btn btn-primary btn-sm"
+                          onClick={() => navigateView('discover')}
+                        >
+                          <Download size={14} /> Download Online
+                        </button>
+                        <button className="btn btn-secondary btn-sm" onClick={openImportTracks}>
+                          <Plus size={14} /> Import Files
+                        </button>
+                      </div>
+                    </div>
+                  ) : likedOnly && !searchQuery.trim() ? (
+                    <div
+                      className="pl-empty"
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        gap: 10
+                      }}
+                    >
+                      <div>No liked songs yet.</div>
+                      <button
+                        className="btn btn-secondary btn-xs"
+                        onClick={() => setLikedOnly(false)}
+                      >
+                        Show all songs
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="pl-empty">No matching songs found in your library.</div>
+                  )
+                ) : libraryLayout === 'table' ? (
+                  <>
+                    <table className="track-table" data-density={libraryDensity}>
+                      <thead>
+                        <tr className="track-head-row">
+                          <span>#</span>
+                          {(
+                            [
+                              ['title', 'TITLE'],
+                              ['artist', 'ARTIST'],
+                              ['album', 'ALBUM'],
+                              ['duration', 'TIME']
+                            ] as [LibrarySortField, string][]
+                          ).map(([key, label]) => (
+                            <span
+                              key={key}
+                              onClick={() => cycleLibrarySort(key)}
+                              title={`Sort by ${label}`}
+                              style={{ cursor: 'pointer', userSelect: 'none' }}
+                            >
+                              {label}
+                              {librarySort.key === key && (librarySort.dir === 'asc' ? ' ↑' : ' ↓')}
+                            </span>
+                          ))}
+                          <span>ADD TO PLAYLIST</span>
+                          <span />
+                          <span />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredLibrary.map((track, idx) => (
+                          <LibraryTableRow
+                            key={track.id}
+                            track={track}
+                            index={idx}
+                            list={filteredLibrary}
+                            isActive={currentTrack?.id === track.id}
+                            isPlaying={isPlaying}
+                            playlists={playlists}
+                            onLoad={loadAndPlayIndex}
+                            onContextMenu={handleRowContextMenu}
+                            onTagEdit={setTagEditorTrack}
+                            onDelete={handleDeleteTrack}
+                            onAddTrack={handleAddTrackToPlaylist}
+                          />
+                        ))}
+                      </tbody>
+                    </table>
+                    {filteredLibrary.length > 0 && (
+                      <div
+                        style={{
+                          display: 'flex',
+                          gap: 8,
+                          alignItems: 'center',
+                          flexWrap: 'wrap',
+                          marginTop: 12,
+                          fontSize: 11.5,
+                          color: 'var(--text-secondary)'
+                        }}
+                      >
+                        <ListFilter size={13} />
+                        <span>
+                          {libraryStats.tracks} track{libraryStats.tracks === 1 ? '' : 's'} ·{' '}
+                          {libraryStats.artists} artist{libraryStats.artists === 1 ? '' : 's'} ·{' '}
+                          {formatTime(libraryStats.secs)} total
+                        </span>
+                        {likedOnly && (
+                          <button
+                            className="btn btn-ghost btn-xs"
+                            onClick={() => setLikedOnly(false)}
+                            style={{ padding: '3px 10px', fontSize: 11 }}
+                          >
+                            Clear liked filter <X size={11} />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </>
+                ) : libraryLayout === 'group' ? (
+                  (() => {
+                    const activeAlbum = selectedLibraryAlbumKey
+                      ? libraryGroups.find((g) => g.key === selectedLibraryAlbumKey) || null
+                      : null
+
+                    if (activeAlbum) {
+                      const cover = activeAlbum.tracks.find((t) => t.cover)?.cover
+                      const totalSecs = activeAlbum.tracks.reduce(
+                        (s, t) => s + (t.duration || 0),
+                        0
+                      )
+                      return (
+                        <div className="home-detail">
+                          <button
+                            className="btn-plain home-back"
+                            onClick={() => setSelectedLibraryAlbumKey(null)}
+                            style={{
+                              marginBottom: 18,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 6
+                            }}
+                          >
+                            <ArrowLeft size={14} />
+                            Back to Albums
+                          </button>
+
+                          <div className="home-detail-hero">
+                            <div className="home-detail-art">
+                              {cover ? (
+                                <img src={cover} alt="" />
+                              ) : (
+                                <Music size={48} opacity={0.4} />
+                              )}
+                            </div>
+                            <div className="home-detail-info">
+                              <div className="home-detail-type">ALBUM</div>
+                              <h1 className="home-detail-title">{activeAlbum.album}</h1>
+                              <p className="home-detail-sub">
+                                {activeAlbum.artist} · {activeAlbum.tracks.length}{' '}
+                                {activeAlbum.tracks.length === 1 ? 'track' : 'tracks'} ·{' '}
+                                {formatTime(totalSecs)}
+                              </p>
+                              <div className="home-detail-actions">
+                                <button
+                                  className="sp-play-btn"
+                                  title="Play album"
+                                  onClick={() => playGroup(activeAlbum)}
+                                >
+                                  <Play size={20} fill="currentColor" style={{ marginLeft: 2 }} />
+                                </button>
+                                <button
+                                  className="btn btn-ghost btn-sm"
+                                  onClick={() => {
+                                    const shuffled = [...activeAlbum.tracks].sort(
+                                      () => Math.random() - 0.5
+                                    )
+                                    void loadAndPlayIndex(0, shuffled)
+                                  }}
+                                >
+                                  <Shuffle size={14} />
+                                  Shuffle
+                                </button>
+                                <button
+                                  className="btn btn-ghost btn-sm"
+                                  onClick={() => {
+                                    setQueue((prev) => [...prev, ...activeAlbum.tracks])
+                                    addToast(
+                                      `Added ${activeAlbum.tracks.length} tracks to queue`,
+                                      activeAlbum.album,
+                                      'success'
+                                    )
+                                  }}
+                                >
+                                  <Plus size={14} />
+                                  Queue
+                                </button>
+                                <button
+                                  className="btn btn-ghost btn-sm"
+                                  onClick={() => {
+                                    setAlbumEditName(
+                                      activeAlbum.album === 'Unknown Album' ? '' : activeAlbum.album
+                                    )
+                                    setAlbumEditArtist(
+                                      activeAlbum.artist === 'Various Artists'
+                                        ? ''
+                                        : activeAlbum.artist
+                                    )
+                                    setAlbumEditCover(cover || '')
+                                    setAlbumEditTarget({
+                                      album: activeAlbum.album,
+                                      artist: activeAlbum.artist,
+                                      tracks: activeAlbum.tracks
+                                    })
+                                  }}
+                                >
+                                  <Pencil size={13} />
+                                  Edit Album
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="home-detail-list">
+                            {activeAlbum.tracks.map((t, i) => {
+                              const isCur = currentTrack?.id === t.id
+                              return (
+                                <div
+                                  key={t.id}
+                                  className="tile-row"
+                                  data-active={isCur}
+                                  onClick={() => loadAndPlayIndex(i, activeAlbum.tracks)}
+                                  onContextMenu={(e) =>
+                                    openTrackMenu(e, t, () =>
+                                      loadAndPlayIndex(i, activeAlbum.tracks)
+                                    )
+                                  }
+                                  title={`${t.title} — ${t.artist || 'Unknown Artist'}`}
+                                >
+                                  <span className="tile-row-idx">
+                                    {isCur && isPlaying ? (
+                                      <span className="eq">
+                                        <span />
+                                        <span />
+                                        <span />
+                                      </span>
+                                    ) : (
+                                      i + 1
+                                    )}
+                                  </span>
+                                  <span className="tile-row-art">
+                                    {t.cover ? (
+                                      <img src={t.cover} alt="" />
+                                    ) : (
+                                      <Music size={15} opacity={0.4} />
+                                    )}
+                                  </span>
+                                  <span className="tile-row-main">
+                                    <span className="tile-row-title">{t.title}</span>
+                                    <span className="tile-row-sub">
+                                      {t.artist || 'Unknown Artist'}
+                                    </span>
+                                  </span>
+                                  <span className="tile-row-time">{formatTime(t.duration)}</span>
+                                </div>
+                              )
+                            })}
+                          </div>
+                        </div>
+                      )
+                    }
+
+                    return (
+                      <div className="album-grid">
+                        {libraryGroups.map((g) => {
+                          const firstCover = g.tracks.find((t) => t.cover)?.cover
+                          const isGPlaying = currentTrack
+                            ? g.tracks.some((t) => t.id === currentTrack.id)
+                            : false
+                          return (
+                            <div
+                              key={g.key}
+                              className="album-card"
+                              data-over={overGroupKey === g.key}
+                              data-dragging={dragGroupKey === g.key}
+                              draggable
+                              onDragStart={() => setDragGroupKey(g.key)}
+                              onDragEnd={() => {
+                                setDragGroupKey(null)
+                                setOverGroupKey(null)
+                              }}
+                              onDragOver={(e) => {
+                                e.preventDefault()
+                                setOverGroupKey(g.key)
+                              }}
+                              onDrop={(e) => {
+                                e.preventDefault()
+                                handleGroupDrop(g.key)
+                              }}
+                              onClick={() => setSelectedLibraryAlbumKey(g.key)}
+                              onContextMenu={(e) => {
+                                e.preventDefault()
+                                e.stopPropagation()
+                                setAlbumContextMenu({
+                                  x: e.clientX,
+                                  y: e.clientY,
+                                  key: g.key,
+                                  album: g.album,
+                                  artist: g.artist,
+                                  tracks: g.tracks
+                                })
+                              }}
+                              title={`${g.album} — ${g.artist} (Right-click for options)`}
+                            >
+                              <div className="album-card-art">
+                                {firstCover ? (
+                                  <img src={firstCover} alt="" />
+                                ) : (
+                                  <Music size={34} opacity={0.35} />
+                                )}
+                                {isGPlaying && (
+                                  <span className="album-card-playing" title="Playing album">
+                                    <span className="eq">
+                                      <span />
+                                      <span />
+                                      <span />
+                                    </span>
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  className="album-card-play"
+                                  title="Play album"
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    playGroup(g)
+                                  }}
+                                >
+                                  <Play size={17} fill="currentColor" style={{ marginLeft: 2 }} />
+                                </button>
+                              </div>
+                              <div className="album-card-title">{g.album}</div>
+                              <div className="album-card-sub">
+                                {g.artist} · {g.tracks.length}{' '}
+                                {g.tracks.length === 1 ? 'track' : 'tracks'}
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )
+                  })()
+                ) : (
+                  <div className="track-grid">
+                    {filteredLibrary.map((track, idx) => (
+                      <LibraryCardRow
+                        key={track.id}
+                        track={track}
+                        index={idx}
+                        list={filteredLibrary}
+                        onLoad={loadAndPlayIndex}
+                        onContextMenu={handleRowContextMenu}
+                        onDelete={handleDeleteTrack}
+                      />
                     ))}
                   </div>
-                </div>
-              </section>
+                )}
+              </div>
+            )}
 
-              <section id="settings-advanced" className="settings-cat">
-                <div className="settings-section">
-                  <label className="lbl-caps" style={{ fontSize: 12, marginBottom: 4 }}>
-                    Configuration file (.ocfg)
-                  </label>
-                  <span
-                    style={{
-                      fontSize: 11,
-                      color: 'var(--text-secondary)',
-                      display: 'block',
-                      marginBottom: 12
-                    }}
+            {/* PLAYLISTS VIEW */}
+            {view === 'playlists' && (
+              <div key="playlists" className="view-fade">
+                {!selectedPlaylist ? (
+                  <>
+                    <div className="pl-topbar">
+                      <div className="search-pill" style={{ maxWidth: 300 }}>
+                        <Search size={14} />
+                        <input
+                          type="text"
+                          placeholder="New playlist name..."
+                          value={newPlaylistName}
+                          onChange={(e) => setNewPlaylistName(e.target.value)}
+                          onKeyDown={(e) => e.key === 'Enter' && handleCreatePlaylist()}
+                        />
+                      </div>
+                      <button
+                        className="btn btn-primary"
+                        onClick={handleCreatePlaylist}
+                        disabled={!newPlaylistName.trim()}
+                      >
+                        <Plus size={14} /> Create
+                      </button>
+                      <button
+                        className="btn btn-ghost"
+                        onClick={handleImportPlaylist}
+                        title="Import .m3u playlist"
+                      >
+                        <Upload size={14} /> Import M3U
+                      </button>
+                    </div>
+                    {playlists.length === 0 ? (
+                      <div className="pl-empty">No playlists yet. Type a name above to start.</div>
+                    ) : (
+                      <div className="pl-grid">
+                        {playlists.map((pl) => {
+                          const grad = playlistGradient(pl.id)
+                          return (
+                            <div
+                              key={pl.id}
+                              className="pl-card"
+                              onClick={() => handleSelectPlaylist(pl.id)}
+                            >
+                              <button
+                                className="pl-card-x"
+                                title="Delete Playlist"
+                                onClick={(e) => handleDeletePlaylist(pl.id, e)}
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                              <PlaylistCoverArt
+                                covers={playlistCovers[pl.id] || []}
+                                coverType={pl.cover_type || 'auto'}
+                                coverImage={pl.cover_image}
+                                coverGradient={parseGradient(pl.cover_gradient)}
+                                fallbackGradient={grad}
+                              />
+                              <div className="pl-name">{pl.name}</div>
+                              <div className="pl-count">
+                                {(playlistCovers[pl.id] || []).length} track(s)
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div>
+                    <button
+                      className="btn-plain"
+                      onClick={handleBackToPlaylists}
+                      style={{ marginBottom: 16, display: 'flex', alignItems: 'center', gap: 6 }}
+                    >
+                      Back to Playlists
+                    </button>
+
+                    <div className="pl-hero">
+                      <PlaylistCoverArt
+                        covers={heroCovers.map((t) => t.cover)}
+                        coverType={selectedPlaylist.cover_type || 'auto'}
+                        coverImage={selectedPlaylist.cover_image}
+                        coverGradient={selectedGradient}
+                        fallbackGradient={[
+                          playlistGradient(selectedPlaylist.id)[0],
+                          playlistGradient(selectedPlaylist.id)[1]
+                        ]}
+                        hero
+                      />
+                      <div style={{ flex: 1, position: 'relative' }}>
+                        <div className="pl-hero-type">PLAYLIST</div>
+                        <div className="pl-hero-title-row">
+                          {isRenaming ? (
+                            <input
+                              className="pl-hero-title-input"
+                              value={renameValue}
+                              autoFocus
+                              onChange={(e) => setRenameValue(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') handleCommitRename()
+                                if (e.key === 'Escape') {
+                                  setRenameValue(selectedPlaylist.name)
+                                  setIsRenaming(false)
+                                }
+                              }}
+                              onBlur={handleCommitRename}
+                            />
+                          ) : (
+                            <>
+                              <h1 className="pl-hero-title">{selectedPlaylist.name}</h1>
+                              <button
+                                className="pl-hero-title-btn"
+                                title="Rename playlist"
+                                onClick={startRename}
+                              >
+                                <Pencil size={16} />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                        <div className="pl-hero-meta">
+                          <span>{playlistTracks.length} tracks</span>
+                          <span>•</span>
+                          <span>{formatTime(playlistTotalSecs)}</span>
+                          {playlistSort.key !== 'default' && (
+                            <span
+                              style={{ color: 'var(--accent)', fontSize: 11, fontStyle: 'italic' }}
+                            >
+                              · Sorted: {SORT_LABELS[playlistSort.key]}{' '}
+                              {playlistSort.dir === 'asc' ? '↑' : '↓'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="pl-hero-actions">
+                          <button
+                            className="play-lg"
+                            disabled={playlistTracks.length === 0}
+                            onClick={() =>
+                              playlistTracks.length > 0 &&
+                              loadAndPlayIndex(0, displayedPlaylistTracks)
+                            }
+                            title="Play All"
+                          >
+                            <Play size={24} style={{ marginLeft: 3 }} />
+                          </button>
+                          <button className="btn btn-ghost" onClick={handleOpenAddTracks}>
+                            <Plus size={14} /> Add Songs
+                          </button>
+
+                          <div className="pl-options-wrap">
+                            <button
+                              className="btn btn-ghost"
+                              onClick={() => setOptionsOpen((v) => !v)}
+                              title="Playlist options"
+                              style={{ padding: '8px 10px' }}
+                            >
+                              <EllipsisVertical size={16} />
+                            </button>
+                            {optionsOpen && (
+                              <>
+                                <div
+                                  className="pl-options-backdrop"
+                                  onClick={() => setOptionsOpen(false)}
+                                />
+                                <div
+                                  className="pl-options-menu"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <div className="pl-opt-row" onClick={startRename}>
+                                    <Pencil size={15} /> Rename playlist
+                                  </div>
+                                  <div className="pl-opt-label">Sort tracks</div>
+                                  <div className="pl-opt-chips">
+                                    {(Object.keys(SORT_LABELS) as SortConfig['key'][]).map(
+                                      (key) => (
+                                        <button
+                                          key={key}
+                                          className="pl-opt-chip"
+                                          data-active={playlistSort.key === key}
+                                          onClick={() => cycleSort(key)}
+                                        >
+                                          {SORT_LABELS[key]}
+                                        </button>
+                                      )
+                                    )}
+                                  </div>
+                                  {playlistSort.key !== 'default' && (
+                                    <div
+                                      className="pl-opt-row"
+                                      onClick={() =>
+                                        setPlaylistSort((s) => ({
+                                          ...s,
+                                          dir: s.dir === 'asc' ? 'desc' : 'asc'
+                                        }))
+                                      }
+                                    >
+                                      <ArrowDownAZ size={15} />{' '}
+                                      {playlistSort.dir === 'asc'
+                                        ? 'Ascending (A → Z)'
+                                        : 'Descending (Z → A)'}
+                                    </div>
+                                  )}
+                                  <div className="pl-opt-divider" />
+                                  <div className="pl-opt-label">Custom Cover</div>
+                                  <div
+                                    className="pl-opt-row"
+                                    onClick={() => handleSetCover('auto')}
+                                  >
+                                    <LayoutGrid size={15} /> Auto (album art collage)
+                                  </div>
+                                  <div className="pl-opt-chips">
+                                    {PL_PALETTES.map((pal, i) => {
+                                      const active =
+                                        selectedPlaylist.cover_type === 'gradient' &&
+                                        selectedGradient &&
+                                        selectedGradient[0] === pal[0]
+                                      return (
+                                        <button
+                                          key={i}
+                                          className="pl-gradient-sw"
+                                          data-active={active}
+                                          title="Use this gradient"
+                                          onClick={() =>
+                                            handleSetCover('gradient', JSON.stringify(pal))
+                                          }
+                                          style={{
+                                            background: `linear-gradient(135deg, ${pal[0]}, ${pal[1]})`
+                                          }}
+                                        />
+                                      )
+                                    })}
+                                  </div>
+                                  <input
+                                    ref={coverInputRef}
+                                    type="file"
+                                    accept="image/*"
+                                    style={{ display: 'none' }}
+                                    onChange={handleCoverFile}
+                                  />
+                                  <div
+                                    className="pl-opt-row"
+                                    onClick={() => coverInputRef.current?.click()}
+                                  >
+                                    <ImagePlus size={15} /> Upload cover image
+                                  </div>
+                                  <div className="pl-opt-divider" />
+                                  <div className="pl-opt-row" onClick={handleExportPlaylist}>
+                                    <Download size={15} /> Export as .m3u file
+                                  </div>
+                                  <div
+                                    className="pl-opt-row danger"
+                                    onClick={() => handleDeletePlaylist(selectedPlaylist.id)}
+                                  >
+                                    <Trash2 size={15} /> Delete playlist
+                                  </div>
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Playlist detail search */}
+                        <div className="search-pill" style={{ maxWidth: 280, marginTop: 8 }}>
+                          <Search size={13} />
+                          <input
+                            type="text"
+                            placeholder="Search in playlist..."
+                            value={detailSearch}
+                            onChange={(e) => setDetailSearch(e.target.value)}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {playlistTracks.length === 0 ? (
+                      <div className="pl-empty">
+                        This playlist is empty. Click &ldquo;Add Songs&rdquo; above to add tracks.
+                      </div>
+                    ) : (
+                      <div>
+                        <div className="pl-track-head">
+                          <span>#</span>
+                          <span>TITLE</span>
+                          <span>ARTIST</span>
+                          <span>ALBUM</span>
+                          <span>TIME</span>
+                          <span />
+                        </div>
+                        {displayedPlaylistTracks.map((track, idx) => (
+                          <div
+                            key={track.id}
+                            className="pl-track-row"
+                            data-active={currentTrack?.id === track.id}
+                            onClick={() => handlePlayPlaylistTrack(track.id)}
+                            onContextMenu={(e) =>
+                              openTrackMenu(e, track, () => handlePlayPlaylistTrack(track.id), true)
+                            }
+                          >
+                            <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                              {idx + 1}
+                            </span>
+                            <div className="t-title">
+                              <div className="art-thumb">
+                                {track.cover && <img src={track.cover} alt="" />}
+                              </div>
+                              <span>{track.title}</span>
+                            </div>
+                            <div className="t-sub">{track.artist || 'Unknown Artist'}</div>
+                            <div className="t-sub">{track.album || '—'}</div>
+                            <div className="t-time">{formatTime(track.duration)}</div>
+                            <div>
+                              <button
+                                className="row-action"
+                                title="Remove from playlist"
+                                onClick={(e) =>
+                                  handleRemoveFromPlaylist(selectedPlaylist.id, track.id, e)
+                                }
+                              >
+                                <X size={14} />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* DISCOVER VIEW */}
+            {view === 'discover' && (
+              <div key="discover" className="view-fade">
+                <DiscoverView
+                  library={library}
+                  activeDownloads={activeDownloads}
+                  onStartDownload={startDownload}
+                  onCancelDownload={cancelDownload}
+                  onPlayTrack={(track) => {
+                    void loadAndPlayIndex(0, [track])
+                  }}
+                  addToast={addToast}
+                />
+              </div>
+            )}
+
+            {/* QUEUE VIEW */}
+            {view === 'queue' && (
+              <div key="queue" className="view-fade" style={{ maxWidth: 760 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    marginBottom: 20
+                  }}
+                >
+                  <p className="eyebrow" style={{ margin: 0 }}>
+                    Up Next ({queue.length}
+                    {queue.length > 0 && currentIndex !== null
+                      ? ` · ${currentIndex + 1}/${queue.length}`
+                      : ''}
+                    )
+                  </p>
+                  {queue.length > 0 && (
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <button
+                        className="btn btn-ghost"
+                        onClick={handleShuffleQueue}
+                        title="Shuffle upcoming tracks (keeps current)"
+                        style={{ padding: '6px 12px', fontSize: 11 }}
+                      >
+                        <Shuffle size={12} /> Shuffle
+                      </button>
+                      <button
+                        className="btn btn-ghost"
+                        onClick={handleDedupeQueue}
+                        title="Remove duplicate tracks from queue"
+                        style={{ padding: '6px 12px', fontSize: 11 }}
+                      >
+                        Remove duplicates
+                      </button>
+                      <button
+                        className="btn btn-ghost"
+                        onClick={handleClearQueue}
+                        style={{ padding: '6px 12px', fontSize: 11 }}
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  )}
+                </div>
+                {queue.length === 0 ? (
+                  <div className="pl-empty">
+                    Queue is empty. Play a song or album from your library.
+                  </div>
+                ) : (
+                  <QueueList
+                    queue={queue}
+                    currentIndex={currentIndex}
+                    variant="main"
+                    isVisible={view === 'queue'}
+                    onLoadIndex={loadAndPlayIndex}
+                    onRemove={handleRemoveFromQueue}
+                    onReorder={handleReorderQueue}
+                    onMove={handleMoveQueueItem}
+                    onContextMenu={handleQueueContextMenu}
+                  />
+                )}
+              </div>
+            )}
+
+            {/* LYRICS VIEW */}
+            {view === 'lyrics' && (
+              <div key="lyrics" className="lyrics-container-view view-fade">
+                <div className="lyrics-header-clean">
+                  <div
+                    style={{ cursor: currentTrack ? 'context-menu' : 'default' }}
+                    onContextMenu={(e) =>
+                      currentTrack && openTrackMenu(e, currentTrack, () => togglePlay())
+                    }
                   >
-                    Pack every setting into one .ocfg file. Use it as a backup or send it to anyone.
-                  </span>
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <button
-                      className="btn btn-ghost"
-                      onClick={handleExportConfig}
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}
-                    >
-                      <Download size={14} /> Export settings
-                    </button>
-                    <button
-                      className="btn btn-ghost"
-                      onClick={handleImportConfig}
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}
-                    >
-                      <Upload size={14} /> Import settings
-                    </button>
+                    <h2 style={{ margin: 0, fontSize: 20, fontWeight: 900 }}>
+                      {currentTrack ? currentTrack.title : 'Lyrics'}
+                    </h2>
+                    <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 3 }}>
+                      {currentTrack?.artist || 'Play a track to display synced lyrics'}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    {currentTrack && (
+                      <div className="pl-options-wrap">
+                        <button
+                          className="btn btn-ghost"
+                          onClick={() => setLyricsOptionsOpen((v) => !v)}
+                          title="Lyrics settings — sync offset, fetch & search"
+                          style={{ padding: '6px 10px' }}
+                        >
+                          <Settings2 size={14} />
+                        </button>
+                        {lyricsOptionsOpen && (
+                          <>
+                            <div
+                              className="pl-options-backdrop"
+                              onClick={() => setLyricsOptionsOpen(false)}
+                            />
+                            <div className="pl-options-menu" onClick={(e) => e.stopPropagation()}>
+                              {/* Offset calibration (synced) or Auto-scroll speed (plain text) */}
+                              {parsedLyrics.length > 0 && isSyncedLyrics && (
+                                <>
+                                  <div className="pl-opt-label">Sync offset</div>
+                                  <div className="lyrics-options-row">
+                                    <span
+                                      className="lyrics-offset-badge"
+                                      title="Current lyric offset"
+                                    >
+                                      {offsetMs >= 0 ? `+${offsetMs}ms` : `${offsetMs}ms`}
+                                    </span>
+                                    <button
+                                      className="btn-plain btn-xs"
+                                      onClick={() => handleLyricOffset(-500)}
+                                      title="Shift lyrics back 0.5s"
+                                    >
+                                      −0.5s
+                                    </button>
+                                    <button
+                                      className="btn-plain btn-xs"
+                                      onClick={() => handleLyricOffset(500)}
+                                      title="Shift lyrics forward 0.5s"
+                                    >
+                                      +0.5s
+                                    </button>
+                                    {offsetMs !== 0 && (
+                                      <button
+                                        className="btn-plain btn-xs"
+                                        onClick={handleLyricOffsetReset}
+                                      >
+                                        Reset
+                                      </button>
+                                    )}
+                                  </div>
+                                </>
+                              )}
+                              {parsedLyrics.length > 0 && !isSyncedLyrics && (
+                                <>
+                                  <div className="pl-opt-label">
+                                    Auto-scroll speed ·{' '}
+                                    {plainScrollSpeed.toFixed(2).replace(/\.00$/, '')}×
+                                  </div>
+                                  <div className="lyrics-options-row" style={{ flexWrap: 'wrap' }}>
+                                    {[0.5, 0.75, 1, 1.25, 1.5, 2].map((spd) => (
+                                      <button
+                                        key={spd}
+                                        className="pl-opt-chip"
+                                        data-active={plainScrollSpeed === spd}
+                                        onClick={() => setPlainScrollSpeed(spd)}
+                                      >
+                                        {spd}×
+                                      </button>
+                                    ))}
+                                  </div>
+                                </>
+                              )}
+                              {/* Word-by-word (karaoke) sync */}
+                              <div className="pl-opt-label">
+                                Word-by-word
+                                {hasWordTimings ? ' · word tags found' : ''}
+                              </div>
+                              <div className="lyrics-options-row">
+                                {LYRIC_WORD_SYNC_OPTIONS.map((opt) => (
+                                  <button
+                                    key={opt.id}
+                                    className="pl-opt-chip"
+                                    data-active={lyricWordSync === opt.id}
+                                    onClick={() => setLyricWordSync(opt.id)}
+                                    title={opt.hint}
+                                  >
+                                    {opt.name}
+                                  </button>
+                                ))}
+                              </div>
+                              <div className="pl-opt-label">Lyrics</div>
+                              <div
+                                className="pl-opt-row"
+                                onClick={handleFetchCurrentLyrics}
+                                style={
+                                  isFetchingCurrentLyrics
+                                    ? { opacity: 0.6, cursor: 'wait' }
+                                    : undefined
+                                }
+                                title="Search and fetch lyrics from LRCLIB"
+                              >
+                                <RefreshCw
+                                  size={15}
+                                  className={isFetchingCurrentLyrics ? 'animate-spin' : ''}
+                                />
+                                {isFetchingCurrentLyrics ? 'Finding...' : 'Find lyrics online'}
+                              </div>
+                              <div
+                                className="pl-opt-row"
+                                onClick={() => {
+                                  setIsManualLyricsOpen(true)
+                                  setLyricsOptionsOpen(false)
+                                }}
+                                title="Manually search or paste lyrics"
+                              >
+                                <Search size={15} /> Search / paste lyrics
+                              </div>
+                              <div
+                                className="pl-opt-row"
+                                onClick={() => {
+                                  setLyricsOptionsOpen(false)
+                                  if (isPlaying) void togglePlay()
+                                  setIsLyricsSyncOpen(true)
+                                }}
+                                title="Tap along with the song to create timed lyrics"
+                              >
+                                <Clock3 size={15} /> Time lyrics manually
+                              </div>
+                              {parsedLyrics.length > 0 && currentTrack && (
+                                <div
+                                  className="pl-opt-row danger"
+                                  onClick={() => void handleRemoveCurrentLyrics()}
+                                  title="Remove lyrics from this track"
+                                >
+                                  <Trash2 size={15} /> Remove lyrics
+                                </div>
+                              )}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
-                <div className="settings-section">
-                  <label className="lbl-caps" style={{ fontSize: 12, marginBottom: 4 }}>
-                    Custom CSS
-                  </label>
+                <div
+                  ref={lyricsContainerRef}
+                  className="lyrics-scroll"
+                  style={
+                    {
+                      textAlign: lyricAlignment,
+                      '--lyric-active-scale': lyricActiveScale
+                    } as React.CSSProperties
+                  }
+                >
+                  {parsedLyrics.length > 0 ? (
+                    <div ref={lyricsTrackRef} className="lyrics-track">
+                      {parsedLyrics.map((line, i) => (
+                        <LyricLine
+                          key={i}
+                          line={line}
+                          isActive={isSyncedLyrics && i === activeLyricIndex}
+                          isPast={isSyncedLyrics && i < activeLyricIndex}
+                          lyricAnimation={lyricAnimation}
+                          lyricAlignment={lyricAlignment}
+                          lyricFontSize={lyricFontSize}
+                          lyricLineGap={lyricLineGap}
+                          lyricInactiveBlur={isSyncedLyrics ? lyricInactiveBlur : 0}
+                          lyricDimLevel={isSyncedLyrics ? lyricDimLevel : 0.9}
+                          lyricActiveScale={lyricActiveScale}
+                          lyricUppercase={lyricUppercase}
+                          lyricBracketsSmall={lyricBracketsSmall}
+                          wordSyncMode={lyricWordSync}
+                          wordState={
+                            isSyncedLyrics && i === activeLyricIndex ? activeWordState : null
+                          }
+                          variant="normal"
+                          onSeek={seek}
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    <div
+                      style={{
+                        color: 'var(--text-secondary)',
+                        fontSize: 16,
+                        marginTop: 100,
+                        textAlign: 'center'
+                      }}
+                    >
+                      <Mic2
+                        size={42}
+                        style={{ opacity: 0.3, margin: '0 auto 16px', color: 'var(--accent)' }}
+                      />
+                      <div
+                        style={{
+                          fontWeight: 800,
+                          fontSize: 18,
+                          marginBottom: 8,
+                          color: 'var(--text-primary)'
+                        }}
+                      >
+                        No synchronized lyrics available
+                      </div>
+                      <p
+                        style={{ fontSize: 13, maxWidth: 420, margin: '0 auto 20px', opacity: 0.8 }}
+                      >
+                        {currentTrack
+                          ? 'Click below to search and download synchronized LRC lyrics for this song.'
+                          : 'Select a song to display lyrics.'}
+                      </p>
+                      {currentTrack && (
+                        <div
+                          style={{
+                            display: 'flex',
+                            gap: 10,
+                            justifyContent: 'center',
+                            flexWrap: 'wrap'
+                          }}
+                        >
+                          <button
+                            className="btn btn-primary"
+                            disabled={isFetchingCurrentLyrics}
+                            onClick={() =>
+                              fetchLyricsFromOnline(currentTrack).then((lrc) => {
+                                if (lrc) persistLyrics(currentTrack, lrc)
+                              })
+                            }
+                          >
+                            <RefreshCw
+                              size={14}
+                              className={isFetchingCurrentLyrics ? 'animate-spin' : ''}
+                            />
+                            {isFetchingCurrentLyrics ? 'Searching...' : 'Find Lyrics'}
+                          </button>
+                          <button
+                            className="btn btn-ghost"
+                            onClick={() => setIsManualLyricsOpen(true)}
+                          >
+                            <Search size={14} /> Edit / Paste
+                          </button>
+                          <button
+                            className="btn btn-ghost"
+                            onClick={() => {
+                              if (isPlaying) void togglePlay()
+                              setIsLyricsSyncOpen(true)
+                            }}
+                          >
+                            <Clock3 size={14} /> Time Lyrics
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* SETTINGS VIEW */}
+            {view === 'settings' && (
+              <div key="settings" className="view-fade settings-layout">
+                <aside className="settings-nav">
+                  {SETTINGS_CATS.map(({ id, label, Icon }) => (
+                    <button
+                      key={id}
+                      className="settings-nav-btn"
+                      data-active={activeSettingsCat === id}
+                      onClick={() => handleSettingsCatClick(id)}
+                    >
+                      <Icon size={15} />
+                      {label}
+                    </button>
+                  ))}
+                </aside>
+                <div className="settings-content">
+                  <h2 className="settings-page-title">Settings</h2>
+                  <div
+                    className="settings-search"
+                    style={{
+                      backgroundColor: 'rgba(255, 255, 255, 0)',
+                      backdropFilter: 'blur(10px)',
+                      WebkitBackdropFilter: 'blur(10px)',
+                      borderRadius: '8px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px'
+                    }}
+                  >
+                    <Search size={16} />
+                    <input
+                      ref={settingsSearchRef}
+                      type="text"
+                      placeholder="Search settings..."
+                      value={settingsSearch}
+                      onChange={(e) => setSettingsSearch(e.target.value)}
+                      onFocus={() => settingsSearchRef.current?.select()}
+                      className="field"
+                      style={{
+                        width: 'min(340px, 90%)',
+                        padding: '5px 8px 5px 12px',
+                        background: 'transparent'
+                      }} // Set input background to transparent
+                    />
+                    {settingsSearch.trim() && (
+                      <button
+                        className="btn-plain"
+                        onClick={() => setSettingsSearch('')}
+                        title="Clear search"
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
+                  </div>
+                  <section id="settings-lyrics" className="settings-cat">
+                    <p className="eyebrow">Lyrics</p>
+                    <div className="settings-section">
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Align</div>
+                          <div className="settings-row-desc">Left, center, or right.</div>
+                        </div>
+                        <div className="seg">
+                          <button
+                            data-active={lyricAlignment === 'left'}
+                            onClick={() => setLyricAlignment('left')}
+                          >
+                            <AlignLeft size={13} /> Left
+                          </button>
+                          <button
+                            data-active={lyricAlignment === 'center'}
+                            onClick={() => setLyricAlignment('center')}
+                          >
+                            <AlignCenter size={13} /> Center
+                          </button>
+                          <button
+                            data-active={lyricAlignment === 'right'}
+                            onClick={() => setLyricAlignment('right')}
+                          >
+                            <AlignRight size={13} /> Right
+                          </button>
+                        </div>
+                      </div>
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Animation</div>
+                          <div className="settings-row-desc">Effect on the current line.</div>
+                        </div>
+                        <div className="seg">
+                          {LYRIC_ANIM_OPTIONS.map((opt) => (
+                            <button
+                              key={opt.id}
+                              data-active={lyricAnimation === opt.id}
+                              onClick={() => setLyricAnimation(opt.id)}
+                            >
+                              {opt.name}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Text size</div>
+                          <div className="settings-row-desc">
+                            Size of the lyric text ({lyricFontSize}px).
+                          </div>
+                        </div>
+                        <NiceSlider
+                          min={18}
+                          max={56}
+                          step={2}
+                          value={lyricFontSize}
+                          onChange={setLyricFontSize}
+                          style={{ width: 140 }}
+                        />
+                      </div>
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Current line</div>
+                          <div className="settings-row-desc">
+                            How much larger the active line is ({lyricActiveScale.toFixed(2)}×).
+                          </div>
+                        </div>
+                        <NiceSlider
+                          min={1}
+                          max={1.25}
+                          step={0.02}
+                          value={lyricActiveScale}
+                          onChange={setLyricActiveScale}
+                          style={{ width: 140 }}
+                        />
+                      </div>
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Line spacing</div>
+                          <div className="settings-row-desc">
+                            Space between lines ({lyricLineGap.toFixed(2)}×).
+                          </div>
+                        </div>
+                        <NiceSlider
+                          min={0.1}
+                          max={1.0}
+                          step={0.05}
+                          value={lyricLineGap}
+                          onChange={setLyricLineGap}
+                          style={{ width: 140 }}
+                        />
+                      </div>
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Blur inactive</div>
+                          <div className="settings-row-desc">
+                            Blur on past and upcoming lines ({lyricInactiveBlur}px).
+                          </div>
+                        </div>
+                        <NiceSlider
+                          min={0}
+                          max={10}
+                          step={1}
+                          value={lyricInactiveBlur}
+                          onChange={setLyricInactiveBlur}
+                          style={{ width: 140 }}
+                        />
+                      </div>
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Dim inactive</div>
+                          <div className="settings-row-desc">
+                            Brightness of past and upcoming lines ({Math.round(lyricDimLevel * 100)}
+                            %).
+                          </div>
+                        </div>
+                        <NiceSlider
+                          min={0.1}
+                          max={0.9}
+                          step={0.05}
+                          value={lyricDimLevel}
+                          onChange={setLyricDimLevel}
+                          style={{ width: 140 }}
+                        />
+                      </div>
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Uppercase lyrics</div>
+                          <div className="settings-row-desc">
+                            Display all lyric lines in capitals.
+                          </div>
+                        </div>
+                        <button
+                          className="switch-label"
+                          onClick={() => setLyricUppercase((v) => !v)}
+                        >
+                          <span className="switch-track" data-active={lyricUppercase}>
+                            <span className="switch-knob" />
+                          </span>
+                          {lyricUppercase ? 'On' : 'Off'}
+                        </button>
+                      </div>
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Smaller background vocals</div>
+                          <div className="settings-row-desc">Shrink text inside (parentheses).</div>
+                        </div>
+                        <button
+                          className="switch-label"
+                          onClick={() => setLyricBracketsSmall((v) => !v)}
+                        >
+                          <span className="switch-track" data-active={lyricBracketsSmall}>
+                            <span className="switch-knob" />
+                          </span>
+                          {lyricBracketsSmall ? 'On' : 'Off'}
+                        </button>
+                      </div>
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Auto-fetch lyrics</div>
+                          <div className="settings-row-desc">
+                            Automatically look up missing lyrics online.
+                          </div>
+                        </div>
+                        <button
+                          className="switch-label"
+                          onClick={() => setAutoFetchLyrics((v) => !v)}
+                        >
+                          <span className="switch-track" data-active={autoFetchLyrics}>
+                            <span className="switch-knob" />
+                          </span>
+                        </button>
+                      </div>
+                      {/* Live preview */}
+                      <div style={{ marginTop: 16 }}>
+                        <label className="lbl-caps">Preview</label>
+                        <div
+                          className="lyrics-preview-box"
+                          style={{
+                            textAlign: lyricAlignment,
+                            textTransform: lyricUppercase ? 'uppercase' : 'none'
+                          }}
+                        >
+                          {[
+                            {
+                              text: 'I found a love for me',
+                              scale: 0.96,
+                              blur: lyricInactiveBlur * 0.7,
+                              opacity: lyricDimLevel * 0.7,
+                              weight: 800
+                            },
+                            {
+                              text: 'Darling, just dive right in and follow my lead',
+                              scale: lyricActiveScale,
+                              blur: 0,
+                              opacity: 1,
+                              weight: 900
+                            },
+                            {
+                              text: 'Well, I found a (beautiful) girl',
+                              scale: 0.96,
+                              blur: lyricInactiveBlur,
+                              opacity: lyricDimLevel,
+                              weight: 800
+                            }
+                          ].map((l, i) => (
+                            <div
+                              key={i}
+                              style={{
+                                fontSize: lyricFontSize,
+                                padding: `${lyricFontSize * lyricLineGap * 0.5}px 0`,
+                                color: i === 1 ? 'var(--text-primary)' : 'var(--text-secondary)',
+                                filter: `blur(${l.blur}px)`,
+                                opacity: l.opacity,
+                                transform: `scale(${l.scale})`,
+                                transformOrigin:
+                                  lyricAlignment === 'left'
+                                    ? 'left center'
+                                    : lyricAlignment === 'right'
+                                      ? 'right center'
+                                      : 'center',
+                                fontWeight: l.weight,
+                                overflowWrap: 'anywhere',
+                                // Same scale-aware width budget as the real lyric views:
+                                // the scaled preview line can never clip the card.
+                                maxWidth: `${100 / lyricActiveScale}%`
+                              }}
+                            >
+                              {i === 1
+                                ? (
+                                    previewWordTokens(l.text) ?? [
+                                      { text: l.text, state: 'sung' as const }
+                                    ]
+                                  ).map((w, wi) => (
+                                    <span
+                                      key={wi}
+                                      style={{
+                                        color:
+                                          w.state === 'active'
+                                            ? 'var(--accent)'
+                                            : w.state === 'upcoming'
+                                              ? 'var(--text-secondary)'
+                                              : 'var(--text-primary)',
+                                        // Mirror the real karaoke pill (just static here).
+                                        ...(w.state === 'active'
+                                          ? {
+                                              background:
+                                                'color-mix(in srgb, var(--accent) 18%, transparent)',
+                                              borderRadius: '0.4em',
+                                              padding: '0 0.12em'
+                                            }
+                                          : {})
+                                      }}
+                                    >
+                                      {w.text}
+                                    </span>
+                                  ))
+                                : lyricBracketsSmall
+                                  ? l.text.split(/\(([^)]*)\)/g).map((part, pi) =>
+                                      pi % 2 === 1 ? (
+                                        <span key={`br-${pi}`} className="lyric-bracket">
+                                          {`(${part})`}
+                                        </span>
+                                      ) : (
+                                        <span key={`tx-${pi}`}>{part}</span>
+                                      )
+                                    )
+                                  : l.text}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+
+                  <section id="settings-audio" className="settings-cat">
+                    <p className="eyebrow">Audio</p>
+                    <div className="settings-section">
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Equalizer</div>
+                          <div className="settings-row-desc">
+                            10-band EQ with presets. Shortcut: E
+                          </div>
+                        </div>
+                        <button className="btn btn-ghost" onClick={() => setIsEqOpen(true)}>
+                          <Sliders size={14} /> Open Full EQ
+                        </button>
+                      </div>
+
+                      {/* Preset chips */}
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Presets</div>
+                          <div className="settings-row-desc">One-tap EQ styles.</div>
+                        </div>
+                        <div
+                          style={{
+                            display: 'grid',
+                            gridTemplateColumns: 'repeat(3, 1fr)',
+                            gap: 6,
+                            maxWidth: 360
+                          }}
+                        >
+                          {EQ_PRESETS.map((preset) => (
+                            <button
+                              key={preset.id}
+                              className="pl-opt-chip"
+                              data-active={currentEQPreset === preset.id}
+                              onClick={() => applyEQPreset(preset.id)}
+                              style={{ fontSize: 11, padding: '5px 8px' }}
+                            >
+                              {preset.name}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Preamp + Balance */}
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Preamp</div>
+                          <div className="settings-row-desc">
+                            Overall EQ volume (
+                            {eqPreamp > 0 ? `+${eqPreamp.toFixed(1)}` : eqPreamp.toFixed(1)} dB).
+                          </div>
+                        </div>
+                        <NiceSlider
+                          min={-6}
+                          max={6}
+                          step={0.5}
+                          value={eqPreamp}
+                          onChange={setPreampGain}
+                          className="eq-range"
+                          style={{ width: 160 }}
+                        />
+                      </div>
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Balance</div>
+                          <div className="settings-row-desc">
+                            Left / right output (
+                            {balance < 0
+                              ? `L ${Math.round(-balance * 100)}%`
+                              : balance > 0
+                                ? `R ${Math.round(balance * 100)}%`
+                                : 'Center'}
+                            ).
+                          </div>
+                        </div>
+                        <NiceSlider
+                          min={-1}
+                          max={1}
+                          step={0.05}
+                          value={balance}
+                          onChange={setBalance}
+                          className="eq-range"
+                          style={{ width: 160 }}
+                        />
+                      </div>
+
+                      {/* 10-band mini sliders */}
+                      <div style={{ marginTop: 8 }}>
+                        <label className="lbl-caps" style={{ marginBottom: 10 }}>
+                          Bands
+                        </label>
+                        <div className="eq-bands-grid" style={{ minWidth: 0 }}>
+                          {eqBands.map((band, idx) => (
+                            <div key={band.freq} className="eq-band-cell">
+                              <span className="eq-band-val">
+                                {band.gain > 0 ? `+${band.gain.toFixed(0)}` : band.gain.toFixed(0)}
+                              </span>
+                              <NiceSlider
+                                min={-12}
+                                max={12}
+                                step={0.5}
+                                value={band.gain}
+                                onChange={(gain) => setEQBandGain(idx, gain)}
+                                className="eq-range-vert"
+                                style={{ height: 76 }}
+                              />
+                              <span className="eq-band-label">{band.label}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <p className="eyebrow">Visualizer</p>
+                    <div className="settings-section">
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Visualizer</div>
+                          <div className="settings-row-desc">
+                            Bars, wave, or radial — shown in the player bar and fullscreen.
+                          </div>
+                        </div>
+                        <div className="seg">
+                          <button
+                            data-active={visualizerMode === 'bars'}
+                            onClick={() => setVisualizerMode('bars')}
+                          >
+                            Bars
+                          </button>
+                          <button
+                            data-active={visualizerMode === 'wave'}
+                            onClick={() => setVisualizerMode('wave')}
+                          >
+                            Wave
+                          </button>
+                          <button
+                            data-active={visualizerMode === 'radial'}
+                            onClick={() => setVisualizerMode('radial')}
+                          >
+                            Radial
+                          </button>
+                          <button
+                            data-active={visualizerMode === 'off'}
+                            onClick={() => setVisualizerMode('off')}
+                          >
+                            Off
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+
+                  <section id="settings-nowplaying" className="settings-cat">
+                    <p className="eyebrow">Fullscreen View</p>
+                    <div className="settings-section">
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Layout</div>
+                          <div className="settings-row-desc">
+                            Full shows lyrics and info, Cover only shows artwork or video.
+                          </div>
+                        </div>
+                        <div className="seg">
+                          <button
+                            data-active={fullscreenMode === 'normal'}
+                            onClick={() => setFullscreenMode('normal')}
+                          >
+                            Full
+                          </button>
+                          <button
+                            data-active={fullscreenMode === 'cover'}
+                            onClick={() => setFullscreenMode('cover')}
+                          >
+                            Cover only
+                          </button>
+                        </div>
+                      </div>
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Fullscreen ambience</div>
+                          <div className="settings-row-desc">
+                            Show the ambient background in fullscreen view.
+                          </div>
+                        </div>
+                        <button
+                          className="switch-label"
+                          onClick={() => setFullscreenAmbience((v) => !v)}
+                        >
+                          <span className="switch-track" data-active={fullscreenAmbience}>
+                            <span className="switch-knob" />
+                          </span>
+                          {fullscreenAmbience ? 'On' : 'Off'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <p className="eyebrow">Ambient background</p>
+                    <div className="settings-section">
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Enable ambience</div>
+                          <div className="settings-row-desc">
+                            Background from the current playing cover.
+                          </div>
+                        </div>
+                        <button
+                          className="switch-label"
+                          onClick={() => setFluidBgEnabled((v) => !v)}
+                        >
+                          <span className="switch-track" data-active={fluidBgEnabled}>
+                            <span className="switch-knob" />
+                          </span>
+                          {fluidBgEnabled ? 'On' : 'Off'}
+                        </button>
+                      </div>
+                      {fluidBgEnabled && (
+                        <>
+                          <div className="settings-row">
+                            <div className="settings-row-text">
+                              <div className="settings-row-title">Style</div>
+                              <div className="settings-row-desc">Change the ambience style.</div>
+                            </div>
+                            <div className="seg">
+                              <button
+                                data-active={fluidBgMode === 'aurora'}
+                                onClick={() => setFluidBgMode('aurora')}
+                              >
+                                Aurora
+                              </button>
+                              <button
+                                data-active={fluidBgMode === 'waves'}
+                                onClick={() => setFluidBgMode('waves')}
+                              >
+                                Waves
+                              </button>
+                              <button
+                                data-active={fluidBgMode === 'prism'}
+                                onClick={() => setFluidBgMode('prism')}
+                              >
+                                Prism
+                              </button>
+                              <button
+                                data-active={fluidBgMode === 'nebula'}
+                                onClick={() => setFluidBgMode('nebula')}
+                              >
+                                Nebula
+                              </button>
+                            </div>
+                          </div>
+                          <div className="settings-row">
+                            <div className="settings-row-text">
+                              <div className="settings-row-title">Blur</div>
+                              <div className="settings-row-desc">
+                                Softness of the background ({fluidBgBlur}px).
+                              </div>
+                            </div>
+                            <NiceSlider
+                              min={10}
+                              max={48}
+                              step={5}
+                              value={fluidBgBlur}
+                              onChange={setFluidBgBlur}
+                              style={{ width: 140 }}
+                            />
+                          </div>
+                          <div className="settings-row">
+                            <div className="settings-row-text">
+                              <div className="settings-row-title">Intensity</div>
+                              <div className="settings-row-desc">
+                                Color vibrancy ({Math.round(fluidBgOpacity * 100)}%).
+                              </div>
+                            </div>
+                            <NiceSlider
+                              min={0.05}
+                              max={0.7}
+                              step={0.05}
+                              value={fluidBgOpacity}
+                              onChange={setFluidBgOpacity}
+                              style={{ width: 140 }}
+                            />
+                          </div>
+                          <div className="settings-row">
+                            <div className="settings-row-text">
+                              <div className="settings-row-title">Speed</div>
+                              <div className="settings-row-desc">
+                                How fast the background moves.
+                              </div>
+                            </div>
+                            <div className="seg">
+                              <button
+                                data-active={fluidBgSpeed === 'calm'}
+                                onClick={() => setFluidBgSpeed('calm')}
+                              >
+                                Calm
+                              </button>
+                              <button
+                                data-active={fluidBgSpeed === 'smooth'}
+                                onClick={() => setFluidBgSpeed('smooth')}
+                              >
+                                Smooth
+                              </button>
+                              <button
+                                data-active={fluidBgSpeed === 'dynamic'}
+                                onClick={() => setFluidBgSpeed('dynamic')}
+                              >
+                                Dynamic
+                              </button>
+                            </div>
+                          </div>
+                          <div className="settings-row">
+                            <div className="settings-row-text">
+                              <div className="settings-row-title">Saturation</div>
+                              <div className="settings-row-desc">
+                                Color vibrancy ({fluidBgSaturation}%).
+                              </div>
+                            </div>
+                            <NiceSlider
+                              min={100}
+                              max={200}
+                              step={10}
+                              value={fluidBgSaturation}
+                              onChange={setFluidBgSaturation}
+                              style={{ width: 140 }}
+                            />
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </section>
+
+                  <section id="settings-integrations" className="settings-cat">
+                    <p className="eyebrow">Integrations</p>
+                    <div className="settings-section">
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Discord</div>
+                          <div className="settings-row-desc">
+                            Show the current track on your Discord profile.
+                          </div>
+                        </div>
+                        <button
+                          className="switch-label"
+                          onClick={() => setDiscordEnabled((v) => !v)}
+                        >
+                          <span className="switch-track" data-active={discordEnabled}>
+                            <span className="switch-knob" />
+                          </span>
+                          {discordEnabled ? 'On' : 'Off'}
+                        </button>
+                      </div>
+                      {discordEnabled && (
+                        <div className="settings-row">
+                          <div className="settings-row-text">
+                            <div className="settings-row-desc">
+                              Needs the <strong>Discord</strong> desktop app to be running.
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Updates</div>
+                          <div className="settings-row-desc">
+                            omus checks for new versions at launch.
+                          </div>
+                        </div>
+                        <button
+                          className="btn btn-ghost"
+                          onClick={() => window.api?.checkForUpdates?.()}
+                          style={{ fontSize: 12, padding: '8px 14px' }}
+                        >
+                          Check now
+                        </button>
+                      </div>
+                    </div>
+                  </section>
+
+                  <section id="settings-appearance" className="settings-cat">
+                    <p className="eyebrow">Appearance</p>
+                    <div className="settings-section">
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Search bar</div>
+                          <div className="settings-row-desc">
+                            Show search in the title bar (Ctrl + K).
+                          </div>
+                        </div>
+                        <button
+                          className="switch-label"
+                          onClick={() => setGlobalSearchEnabled((v) => !v)}
+                        >
+                          <span className="switch-track" data-active={globalSearchEnabled}>
+                            <span className="switch-knob" />
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                    <div className="settings-section">
+                      <label className="lbl-caps" style={{ fontSize: 12, marginBottom: 12 }}>
+                        Theme
+                      </label>
+                      <div className="theme-grid">
+                        {PRESET_THEMES.map((theme) => (
+                          <button
+                            key={theme.id}
+                            className="theme-card"
+                            onClick={() => setCurrentTheme(theme)}
+                            style={{
+                              background: theme.cardBg,
+                              borderColor:
+                                currentTheme.id === theme.id
+                                  ? theme.accent
+                                  : 'rgba(128,128,128,0.16)',
+                              borderWidth: currentTheme.id === theme.id ? 2 : 1
+                            }}
+                          >
+                            <div
+                              style={{ fontSize: 13, fontWeight: 700, color: theme.textPrimary }}
+                            >
+                              {theme.name}
+                            </div>
+                            <div className="theme-dots">
+                              <div className="theme-dot" style={{ background: theme.bg }} />
+                              <div className="theme-dot" style={{ background: theme.sidebarBg }} />
+                              <div className="theme-dot" style={{ background: theme.accent }} />
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="settings-section">
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          marginBottom: 12
+                        }}
+                      >
+                        <label className="lbl-caps" style={{ fontSize: 12, marginBottom: 0 }}>
+                          Animations
+                        </label>
+                        <button
+                          className="switch-label"
+                          onClick={() => setAnimId(animOff ? 'modern' : 'off')}
+                        >
+                          <span className="switch-track" data-active={!animOff}>
+                            <span className="switch-knob" />
+                          </span>
+                          {animOff ? 'Off' : 'On'}
+                        </button>
+                      </div>
+                      <div className="anim-grid">
+                        {PRESET_ANIMATIONS.filter((a) => a.id !== 'off').map((anim) => (
+                          <button
+                            key={anim.id}
+                            className="opt-card"
+                            data-active={currentAnim.id === anim.id}
+                            onClick={() => setAnimId(anim.id)}
+                          >
+                            <div style={{ fontSize: 13, fontWeight: 700 }}>{anim.name}</div>
+                            <div style={{ fontSize: 10, marginTop: 4, opacity: 0.75 }}>
+                              {anim.tagline}
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="settings-section">
+                      <label className="lbl-caps" style={{ fontSize: 12, marginBottom: 12 }}>
+                        Font
+                      </label>
+                      <div className="font-grid">
+                        {PRESET_FONTS.map((font) => (
+                          <button
+                            key={font.name}
+                            className="opt-card"
+                            data-active={currentFont === font.name}
+                            onClick={() => setCurrentFont(font.name)}
+                            style={{
+                              fontFamily: `"${font.family}", sans-serif`,
+                              fontSize: 13,
+                              fontWeight: 600
+                            }}
+                          >
+                            {font.name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="settings-section">
+                      <label className="lbl-caps" style={{ fontSize: 12, marginBottom: 4 }}>
+                        Zoom
+                      </label>
+                      <span
+                        style={{
+                          fontSize: 11,
+                          color: 'var(--text-secondary)',
+                          display: 'block',
+                          marginBottom: 12
+                        }}
+                      >
+                        Resize the whole interface. Hold <b>Ctrl</b> and scroll anywhere for quick
+                        zoom.
+                      </span>
+                      <div className="settings-row" style={{ paddingTop: 0 }}>
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Interface zoom</div>
+                          <div className="settings-row-desc">70% – 160%</div>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <button
+                            className="btn-plain"
+                            title="Zoom out"
+                            style={{
+                              width: 30,
+                              height: 30,
+                              borderRadius: 15,
+                              fontSize: 18,
+                              lineHeight: 1
+                            }}
+                            onClick={() => changeUiScale(-0.05)}
+                          >
+                            −
+                          </button>
+                          <span
+                            style={{
+                              minWidth: 48,
+                              fontWeight: 800,
+                              textAlign: 'center',
+                              fontSize: 13
+                            }}
+                          >
+                            {Math.round(uiScale * 100)}%
+                          </span>
+                          <button
+                            className="btn-plain"
+                            title="Zoom in"
+                            style={{
+                              width: 30,
+                              height: 30,
+                              borderRadius: 15,
+                              fontSize: 18,
+                              lineHeight: 1
+                            }}
+                            onClick={() => changeUiScale(0.05)}
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                        <NiceSlider
+                          min={0.7}
+                          max={1.6}
+                          step={0.01}
+                          className="sp-vol-slider"
+                          style={{ width: 160 }}
+                          value={uiScale}
+                          onChange={(v) => setUiScale(clampUiScale(v))}
+                        />
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          {[0.8, 1, 1.25, 1.5].map((preset) => (
+                            <button
+                              key={preset}
+                              className="opt-card"
+                              data-active={Math.abs(uiScale - preset) < 0.011}
+                              onClick={() => setUiScale(preset)}
+                              style={{ fontSize: 11, padding: '6px 10px' }}
+                            >
+                              {Math.round(preset * 100)}%
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="settings-section">
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Restore opened tabs on launch</div>
+                          <div className="settings-row-desc">
+                            Reopen your workspace tabs and active tab when starting omus.
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="switch-label"
+                          onClick={() => setRestoreTabs((v) => !v)}
+                        >
+                          <span className="switch-track" data-active={restoreTabs}>
+                            <span className="switch-knob" />
+                          </span>
+                        </button>
+                      </div>
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">
+                            Show playlists in expanded sidebar
+                          </div>
+                          <div className="settings-row-desc">
+                            Display quick playlist shortcuts when the left sidebar is widened.
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="switch-label"
+                          onClick={() => setShowSidebarPlaylists((v) => !v)}
+                        >
+                          <span className="switch-track" data-active={showSidebarPlaylists}>
+                            <span className="switch-knob" />
+                          </span>
+                        </button>
+                      </div>
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Compact track rows</div>
+                          <div className="settings-row-desc">
+                            Use tighter vertical spacing in track lists to fit more songs on screen.
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="switch-label"
+                          onClick={() => setCompactTrackRows((v) => !v)}
+                        >
+                          <span className="switch-track" data-active={compactTrackRows}>
+                            <span className="switch-knob" />
+                          </span>
+                        </button>
+                      </div>
+                      <div
+                        className="settings-row"
+                        style={{ flexDirection: 'column', alignItems: 'stretch', gap: 12 }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 12
+                          }}
+                        >
+                          <div className="settings-row-text">
+                            <div className="settings-row-title">Sidebar navigation order</div>
+                            <div className="settings-row-desc">
+                              Reorder or hide items in the left navigation rail.
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-ghost"
+                            style={{ padding: '6px 12px', fontSize: 12 }}
+                            onClick={() => {
+                              setSidebarOrder(['home', 'library', 'playlists', 'lyrics', 'liked'])
+                              setSidebarHidden([])
+                            }}
+                          >
+                            Reset sidebar
+                          </button>
+                        </div>
+                        <div className="sidebar-order-list">
+                          {sidebarOrder.map((id, idx) => {
+                            const labelMap: Record<string, string> = {
+                              home: 'Home',
+                              library: 'Library',
+                              playlists: 'Playlists',
+                              lyrics: 'Lyrics',
+                              liked: 'Liked'
+                            }
+                            const isHidden = sidebarHidden.includes(id)
+                            const isProtected = id === 'home'
+                            return (
+                              <div key={id} className="sidebar-order-item" data-hidden={isHidden}>
+                                <span className="sidebar-order-label">{labelMap[id] ?? id}</span>
+                                <div className="sidebar-order-actions">
+                                  <button
+                                    type="button"
+                                    className="icon-btn xs"
+                                    disabled={idx === 0}
+                                    title="Move up"
+                                    onClick={() =>
+                                      setSidebarOrder((prev) => {
+                                        if (idx <= 0) return prev
+                                        const next = [...prev]
+                                        ;[next[idx - 1], next[idx]] = [next[idx], next[idx - 1]]
+                                        return next
+                                      })
+                                    }
+                                  >
+                                    <ChevronUp size={14} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="icon-btn xs"
+                                    disabled={idx === sidebarOrder.length - 1}
+                                    title="Move down"
+                                    onClick={() =>
+                                      setSidebarOrder((prev) => {
+                                        if (idx >= prev.length - 1) return prev
+                                        const next = [...prev]
+                                        ;[next[idx], next[idx + 1]] = [next[idx + 1], next[idx]]
+                                        return next
+                                      })
+                                    }
+                                  >
+                                    <ChevronDown size={14} />
+                                  </button>
+                                  {!isProtected && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-ghost"
+                                      style={{ padding: '4px 10px', fontSize: 11.5, minWidth: 54 }}
+                                      onClick={() =>
+                                        setSidebarHidden((prev) =>
+                                          prev.includes(id)
+                                            ? prev.filter((x) => x !== id)
+                                            : [...prev, id]
+                                        )
+                                      }
+                                    >
+                                      {isHidden ? 'Show' : 'Hide'}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+
+                  <section id="settings-playback" className="settings-cat">
+                    <p className="eyebrow">Playback</p>
+                    <div className="settings-section">
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Shuffle</div>
+                          <div className="settings-row-desc">Play in random order.</div>
+                        </div>
+                        <button className="switch-label" onClick={() => setShuffleOn((v) => !v)}>
+                          <span className="switch-track" data-active={shuffleOn}>
+                            <span className="switch-knob" />
+                          </span>
+                        </button>
+                      </div>
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Repeat</div>
+                          <div className="settings-row-desc">Off, all, or one track.</div>
+                        </div>
+                        <div className="seg">
+                          <button
+                            data-active={repeatMode === 'off'}
+                            onClick={() => setRepeatMode('off')}
+                          >
+                            Off
+                          </button>
+                          <button
+                            data-active={repeatMode === 'all'}
+                            onClick={() => setRepeatMode('all')}
+                          >
+                            <Repeat size={13} />
+                          </button>
+                          <button
+                            data-active={repeatMode === 'one'}
+                            onClick={() => setRepeatMode('one')}
+                          >
+                            <Repeat1 size={13} />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Resume on launch</div>
+                          <div className="settings-row-desc">
+                            Reload the last track and position on start.
+                          </div>
+                        </div>
+                        <button
+                          className="switch-label"
+                          onClick={() => setResumePlayback((v) => !v)}
+                        >
+                          <span className="switch-track" data-active={resumePlayback}>
+                            <span className="switch-knob" />
+                          </span>
+                        </button>
+                      </div>
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Crossfade</div>
+                          <div className="settings-row-desc">
+                            Fade the end of a track into the next.
+                          </div>
+                        </div>
+                        <button
+                          className="switch-label"
+                          onClick={() => setSongTransitionEnabled((v) => !v)}
+                        >
+                          <span className="switch-track" data-active={songTransitionEnabled}>
+                            <span className="switch-knob" />
+                          </span>
+                        </button>
+                      </div>
+                      {songTransitionEnabled && (
+                        <div className="settings-row">
+                          <div className="settings-row-text">
+                            <div className="settings-row-title">Crossfade length</div>
+                            <div className="settings-row-desc">
+                              Fade duration ({songTransitionDuration}s).
+                            </div>
+                          </div>
+                          <div className="seg">
+                            {[1, 2, 3, 4, 5].map((d) => (
+                              <button
+                                key={d}
+                                data-active={songTransitionDuration === d}
+                                onClick={() => setSongTransitionDuration(d)}
+                              >
+                                {d}s
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Speed</div>
+                          <div className="settings-row-desc">
+                            Playback rate ({playbackRateDisplay}×).
+                          </div>
+                        </div>
+                        <div className="seg">
+                          {[0.5, 0.75, 1.0, 1.25, 1.5, 2.0].map((r) => (
+                            <button
+                              key={r}
+                              data-active={playbackRateDisplay === r}
+                              onClick={() => {
+                                setPlaybackRateDisplay(r)
+                                handlePlaybackRateChange(r)
+                              }}
+                            >
+                              {r}×
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+
+                  <section id="settings-library" className="settings-cat">
+                    <p className="eyebrow">Library</p>
+                    <div className="settings-section">
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Default view</div>
+                          <div className="settings-row-desc">How the library opens.</div>
+                        </div>
+                        <div className="seg">
+                          <button
+                            data-active={libraryLayout === 'table'}
+                            onClick={() => setLibraryLayout('table')}
+                          >
+                            <LayoutList size={13} /> List
+                          </button>
+                          <button
+                            data-active={libraryLayout === 'grid'}
+                            onClick={() => setLibraryLayout('grid')}
+                          >
+                            <LayoutGrid size={13} /> Grid
+                          </button>
+                          <button
+                            data-active={libraryLayout === 'group'}
+                            onClick={() => setLibraryLayout('group')}
+                          >
+                            <Rows3 size={13} /> Albums
+                          </button>
+                        </div>
+                      </div>
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Density</div>
+                          <div className="settings-row-desc">Compact rows fit more on screen.</div>
+                        </div>
+                        <div className="seg">
+                          <button
+                            data-active={libraryDensity === 'comfortable'}
+                            onClick={() => setLibraryDensity('comfortable')}
+                          >
+                            <Rows2 size={13} />
+                          </button>
+                          <button
+                            data-active={libraryDensity === 'compact'}
+                            onClick={() => setLibraryDensity('compact')}
+                          >
+                            <Rows3 size={13} />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Confirm deletions</div>
+                          <div className="settings-row-desc">
+                            Ask before removing tracks or playlists.
+                          </div>
+                        </div>
+                        <button
+                          className="switch-label"
+                          onClick={() => setConfirmBeforeDelete((v) => !v)}
+                        >
+                          <span className="switch-track" data-active={confirmBeforeDelete}>
+                            <span className="switch-knob" />
+                          </span>
+                        </button>
+                      </div>
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Music folders</div>
+                          <div className="settings-row-desc">
+                            Automatically import new songs from these folders on launch.
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+                          {watchedFolders.length > 0 && (
+                            <button
+                              className="btn btn-secondary btn-sm"
+                              disabled={isSyncingFolders}
+                              onClick={() => void handleSyncWatchedFolders()}
+                            >
+                              <RefreshCw
+                                size={13}
+                                style={
+                                  isSyncingFolders
+                                    ? { animation: 'spin 1s linear infinite' }
+                                    : undefined
+                                }
+                              />
+                              {isSyncingFolders ? 'Syncing…' : 'Sync now'}
+                            </button>
+                          )}
+                          <button
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => void handleAddWatchedFolder()}
+                          >
+                            <FolderPlus size={13} />
+                            Add folder
+                          </button>
+                        </div>
+                      </div>
+                      {watchedFolders.length > 0 ? (
+                        <div className="watched-folder-list">
+                          {watchedFolders.map((folder) => (
+                            <div key={folder} className="watched-folder-item">
+                              <span className="watched-folder-path" title={folder}>
+                                {folder}
+                              </span>
+                              <button
+                                type="button"
+                                className="icon-btn xs"
+                                title="Stop watching folder"
+                                aria-label="Remove watched folder"
+                                onClick={() => handleRemoveWatchedFolder(folder)}
+                              >
+                                <X size={13} />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="watched-folder-empty">
+                          No folders watched yet — add your Music folder to auto-import new tracks.
+                        </div>
+                      )}
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Refresh metadata &amp; covers</div>
+                          <div className="settings-row-desc">
+                            Find missing lyrics, square album covers, or artist and album tags.
+                          </div>
+                        </div>
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          disabled={library.length === 0}
+                          onClick={() => setIsLibraryRefreshOpen(true)}
+                        >
+                          <Sparkles size={13} />
+                          Refresh songs
+                        </button>
+                      </div>
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div className="settings-row-title">Missing files</div>
+                          <div className="settings-row-desc">
+                            Remove tracks whose audio files were moved or deleted from disk.
+                          </div>
+                        </div>
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          disabled={isPruningLibrary || library.length === 0}
+                          onClick={() => void handlePruneMissingTracks()}
+                        >
+                          {isPruningLibrary ? 'Scanning…' : 'Clean up'}
+                        </button>
+                      </div>
+                    </div>
+                  </section>
+
+                  <section id="settings-shortcuts" className="settings-cat">
+                    <p className="eyebrow">Shortcuts</p>
+                    <div className="settings-section">
+                      <div
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: '1fr 1fr',
+                          gap: 10,
+                          fontSize: 12
+                        }}
+                      >
+                        {[
+                          ['Space', 'Play / pause'],
+                          ['L', 'Lyrics'],
+                          ['← / →', 'Seek ±5s'],
+                          ['J / K', 'Seek -10s / +10s'],
+                          ['H', 'Like current track'],
+                          ['Shift + ← / →', 'Previous / next'],
+                          ['Q', 'Queue'],
+                          ['M', 'Mute'],
+                          ['F', 'Fullscreen'],
+                          ['E', 'Equalizer'],
+                          ['S', 'Settings'],
+                          ['Esc', 'Close overlay'],
+                          ['Ctrl + Scroll', 'Zoom'],
+                          ['Ctrl + K', 'Search']
+                        ].map(([key, label]) => (
+                          <div key={key}>
+                            <kbd
+                              style={{
+                                background: 'color-mix(in srgb, var(--card-bg) 87%, transparent)',
+                                padding: '2px 7px',
+                                borderRadius: 4,
+                                border: '1px solid rgba(128,128,128,0.3)',
+                                fontFamily: 'ui-monospace, monospace'
+                              }}
+                            >
+                              {key}
+                            </kbd>{' '}
+                            {label}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </section>
+
+                  <section id="settings-advanced" className="settings-cat">
+                    <div className="settings-section">
+                      <label className="lbl-caps" style={{ fontSize: 12, marginBottom: 4 }}>
+                        Configuration file (.ocfg)
+                      </label>
+                      <span
+                        style={{
+                          fontSize: 11,
+                          color: 'var(--text-secondary)',
+                          display: 'block',
+                          marginBottom: 12
+                        }}
+                      >
+                        Pack every setting into one .ocfg file. Use it as a backup or send it to
+                        anyone.
+                      </span>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          className="btn btn-ghost"
+                          onClick={handleExportConfig}
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}
+                        >
+                          <Download size={14} /> Export settings
+                        </button>
+                        <button
+                          className="btn btn-ghost"
+                          onClick={handleImportConfig}
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}
+                        >
+                          <Upload size={14} /> Import settings
+                        </button>
+                      </div>
+                    </div>
+                    <div className="settings-section">
+                      <label className="lbl-caps" style={{ fontSize: 12, marginBottom: 4 }}>
+                        Custom CSS
+                      </label>
+                      <span
+                        style={{
+                          fontSize: 11,
+                          color: 'var(--text-secondary)',
+                          display: 'block',
+                          marginBottom: 12
+                        }}
+                      >
+                        For advanced users — add your own CSS to restyle anything.
+                      </span>
+                      <textarea
+                        className="field"
+                        style={{ height: 60, fontFamily: 'ui-monospace, monospace', fontSize: 12 }}
+                        value={customCssInput}
+                        onChange={(e) => {
+                          setCustomCssInput(e.target.value)
+                          setCurrentTheme((prev) => ({ ...prev, customCss: e.target.value }))
+                        }}
+                        placeholder="/* Add custom styles here */&#10;.cssname { border-top: 1px solid var(--accent); }"
+                      />
+                    </div>
+
+                    <div className="settings-section">
+                      <button className="btn btn-ghost" onClick={handleResetSettings}>
+                        <RotateCcw size={14} /> Reset to defaults
+                      </button>
+                      <span
+                        style={{
+                          display: 'block',
+                          marginTop: 14,
+                          fontSize: 11,
+                          color: 'var(--text-secondary)'
+                        }}
+                      >
+                        {appVersion ? `omus v${appVersion}` : ''}
+                      </span>
+                    </div>
+                  </section>
+                </div>
+              </div>
+            )}
+          </main>
+
+          {dockOpen && (
+            <DockPanel
+              panel={dockPanel}
+              width={dockWidth}
+              isResizing={dockResizing}
+              onResizeStart={handleDockResizeStart}
+              onChangePanel={(p) => setDockPanel(p)}
+              onClose={() => setDockOpen(false)}
+              onPopOutToTab={(targetView) => {
+                setDockOpen(false)
+                navigateView(targetView)
+              }}
+              currentTrack={currentTrack}
+              isPlaying={isPlaying}
+              queue={queue}
+              currentIndex={currentIndex}
+              likedTracks={homeLikedTracks}
+              isCurrentLiked={Boolean(currentTrack && likedTrackIds.includes(currentTrack.id))}
+              visualizerMode={visualizerMode}
+              analyserNode={analyserNode}
+              parsedLyrics={parsedLyrics}
+              activeLyricIndex={activeLyricIndex}
+              activeWordState={activeWordState}
+              isSyncedLyrics={isSyncedLyrics}
+              isFetchingLyrics={isFetchingCurrentLyrics}
+              lyricSettings={
+                {
+                  lyricAnimation,
+                  lyricAlignment,
+                  lyricFontSize,
+                  lyricLineGap,
+                  lyricInactiveBlur,
+                  lyricDimLevel,
+                  lyricActiveScale,
+                  lyricUppercase,
+                  lyricBracketsSmall,
+                  wordSyncMode: lyricWordSync
+                } satisfies LyricAppearanceSettings
+              }
+              onTogglePlay={() => void togglePlay()}
+              onToggleLike={toggleLikeTrack}
+              onLoadQueueIndex={(idx, customQueue) => void loadAndPlayIndex(idx, customQueue)}
+              onRemoveFromQueue={handleRemoveFromQueue}
+              onReorderQueue={handleReorderQueue}
+              onShuffleQueue={handleShuffleQueue}
+              onClearQueue={handleClearQueue}
+              onSeek={(secs) => seek(secs)}
+              onFetchLyrics={() => void handleFetchCurrentLyrics()}
+              onOpenEQ={() => setIsEqOpen(true)}
+              onOpenSleepTimer={() => setIsSleepTimerOpen(true)}
+              onOpenFullscreen={toggleFullscreen}
+            />
+          )}
+        </div>
+      </div>
+
+      {/* GLOBAL DOWNLOAD QUEUE (visible across any view) */}
+      {Object.keys(activeDownloads).length > 0 && !isFullscreenCover && (
+        <div className="dl-queue-widget">
+          <div className="dl-queue-head">
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Download size={13} style={{ color: 'var(--accent)' }} />
+              Downloading ({Object.keys(activeDownloads).length})
+            </span>
+            <button
+              type="button"
+              className="icon-btn xs"
+              onClick={() => setDlQueueCollapsed((v) => !v)}
+              title={dlQueueCollapsed ? 'Expand queue' : 'Minimize queue'}
+            >
+              {dlQueueCollapsed ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+            </button>
+          </div>
+          {!dlQueueCollapsed && (
+            <div className="dl-queue-list">
+              {Object.values(activeDownloads).map(({ item, progress }) => (
+                <div key={item.id} className="dl-queue-item">
+                  <div className="dl-queue-thumb">
+                    {item.artworkUrl ? <img src={item.artworkUrl} alt="" /> : <Music size={13} />}
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="dock-track-title" title={item.title}>
+                      {item.title}
+                    </div>
+                    <div className="discover-progress-track" style={{ marginTop: 4 }}>
+                      <div
+                        className="discover-progress-fill"
+                        style={{
+                          width: `${progress.stage === 'resolving' ? 12 : progress.percent}%`
+                        }}
+                      />
+                    </div>
+                  </div>
                   <span
                     style={{
                       fontSize: 11,
                       color: 'var(--text-secondary)',
-                      display: 'block',
-                      marginBottom: 12
+                      fontVariantNumeric: 'tabular-nums',
+                      minWidth: 34,
+                      textAlign: 'right'
                     }}
                   >
-                    For advanced users — add your own CSS to restyle anything.
+                    {progress.stage === 'downloading'
+                      ? `${progress.percent}%`
+                      : progress.stage === 'importing'
+                        ? 'Save'
+                        : '…'}
                   </span>
-                  <textarea
-                    className="field"
-                    style={{ height: 60, fontFamily: 'ui-monospace, monospace', fontSize: 12 }}
-                    value={customCssInput}
-                    onChange={(e) => {
-                      setCustomCssInput(e.target.value)
-                      setCurrentTheme((prev) => ({ ...prev, customCss: e.target.value }))
-                    }}
-                    placeholder="/* Add custom styles here */&#10;.cssname { border-top: 1px solid var(--accent); }"
-                  />
-                </div>
-
-                <div className="settings-section">
-                  <button className="btn btn-ghost" onClick={handleResetSettings}>
-                    <RotateCcw size={14} /> Reset to defaults
+                  <button
+                    type="button"
+                    className="icon-btn xs"
+                    title="Cancel download"
+                    aria-label="Cancel download"
+                    onClick={() => cancelDownload(item.id)}
+                  >
+                    <X size={12} />
                   </button>
-                  <span
-                    style={{
-                      display: 'block',
-                      marginTop: 14,
-                      fontSize: 11,
-                      color: 'var(--text-secondary)'
-                    }}
-                  >
-                    {appVersion ? `omus v${appVersion}` : ''}
-                  </span>
                 </div>
-              </section>
+              ))}
             </div>
-          </div>
-        )}
-      </main>
+          )}
+        </div>
+      )}
 
       {/* BOTTOM PLAYER BAR */}
       <footer className="spotify-player">
@@ -6134,7 +7325,7 @@ export default function App() {
             onClick={() => navigateView(view === 'queue' ? previousView : 'queue')}
             title="Queue (Q)"
           >
-            <ListMusic size={18} />
+            <ListOrdered size={18} />
           </button>
           <button
             className="sp-btn-icon"
@@ -6503,11 +7694,11 @@ export default function App() {
           <div className="modal" style={{ maxWidth: 720 }}>
             <div className="modal-head">
               <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800 }}>
-                Add Tracks
+                Add Music
                 {isParsing
                   ? ' — scanning…'
                   : pendingUploads.length > 0
-                    ? ` (${pendingUploads.length} in queue)`
+                    ? ` (${pendingUploads.length} ready)`
                     : ''}
               </h3>
               <button className="btn-plain" onClick={() => setIsUploadModalOpen(false)}>
@@ -6516,11 +7707,35 @@ export default function App() {
             </div>
             <div className="modal-body">
               <div style={{ gridColumn: '1 / -1', padding: 20, overflowY: 'auto' }}>
+                {pendingUploads.length === 0 && (
+                  <button
+                    type="button"
+                    className="add-online-card"
+                    onClick={() => {
+                      setIsUploadModalOpen(false)
+                      navigateView('discover')
+                    }}
+                  >
+                    <div className="add-online-ico">
+                      <Download size={18} />
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
+                      <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--text-primary)' }}>
+                        omus Discovery
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
+                        Search for songs online and save them, with everything ready.
+                      </div>
+                    </div>
+                    <span className="btn btn-primary btn-xs">Open</span>
+                  </button>
+                )}
+
                 <div
                   style={{
                     border: `2px dashed ${isDragOver ? 'var(--accent)' : 'rgba(128,128,128,0.35)'}`,
                     borderRadius: 12,
-                    padding: '26px 20px',
+                    padding: '24px 20px',
                     textAlign: 'center',
                     marginBottom: pendingUploads.length > 0 ? 20 : 0,
                     background: isDragOver ? 'rgba(128,128,128,0.12)' : 'transparent',
@@ -6531,10 +7746,10 @@ export default function App() {
                   onDrop={handleDrop}
                 >
                   <p style={{ margin: '0 0 6px', fontWeight: 800, fontSize: 14 }}>
-                    {isDragOver ? 'Drop to add songs' : 'Drop audio files or a folder here'}
+                    {isDragOver ? 'Drop to import songs' : 'Import from computer'}
                   </p>
                   <p style={{ margin: '0 0 14px', fontSize: 12, color: 'var(--text-secondary)' }}>
-                    MP3 · FLAC · WAV · M4A · OGG · AAC · AIFF
+                    Drop audio files or a folder here · MP3, FLAC, WAV, M4A, OGG, AAC, AIFF
                   </p>
                   <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
                     <button
@@ -6542,14 +7757,14 @@ export default function App() {
                       onClick={handleFileSelect}
                       disabled={isParsing}
                     >
-                      <Plus size={14} /> Add Songs
+                      <Plus size={14} /> Select Files
                     </button>
                     <button
                       className="btn btn-ghost btn-sm"
                       onClick={handleFolderSelect}
                       disabled={isParsing}
                     >
-                      <FolderPlus size={14} /> Add Folder
+                      <FolderPlus size={14} /> Select Folder
                     </button>
                   </div>
                   {isParsing && (
@@ -6712,8 +7927,8 @@ export default function App() {
               </button>
               {pendingUploads.length > 0 && (
                 <button className="btn btn-primary" onClick={handleSaveUploads}>
-                  <Check size={14} /> Upload {pendingUploads.length} track
-                  {pendingUploads.length > 1 ? 's' : ''}
+                  <Check size={14} /> Add {pendingUploads.length}{' '}
+                  {pendingUploads.length > 1 ? 'songs' : 'song'}
                 </button>
               )}
             </div>
@@ -6849,6 +8064,289 @@ export default function App() {
           addToast('Lyrics applied', undefined, 'success')
         }}
       />
+
+      {/* TIMED LYRICS EDITOR MODAL */}
+      <LyricsSyncModal
+        isOpen={isLyricsSyncOpen}
+        onClose={() => setIsLyricsSyncOpen(false)}
+        library={library}
+        initialTrack={currentTrack}
+        onSaveLyrics={(track, lrc) => {
+          persistLyrics(track, lrc)
+          addToast('Timed lyrics saved', undefined, 'success')
+        }}
+      />
+
+      {/* BATCH LIBRARY REFRESH MODAL */}
+      <LibraryRefreshModal
+        isOpen={isLibraryRefreshOpen}
+        onClose={() => setIsLibraryRefreshOpen(false)}
+        library={library}
+        onFetchLyrics={fetchLyricsFromOnline}
+        onUpdateTrack={handleSaveTagEdit}
+        onToast={addToast}
+      />
+
+      {/* ALBUM CONTEXT MENU */}
+      {albumContextMenu && (
+        <ContextMenu
+          x={albumContextMenu.x}
+          y={albumContextMenu.y}
+          onClose={() => setAlbumContextMenu(null)}
+          options={[
+            {
+              label: 'Play Album',
+              icon: <Play size={14} />,
+              onClick: () => {
+                if (albumContextMenu.tracks.length > 0) {
+                  void loadAndPlayIndex(0, albumContextMenu.tracks)
+                }
+              }
+            },
+            {
+              label: 'Add Album to Queue',
+              icon: <ListPlus size={14} />,
+              onClick: () => {
+                setQueue((prev) => [...prev, ...albumContextMenu.tracks])
+                addToast(
+                  `Added ${albumContextMenu.tracks.length} tracks to queue`,
+                  undefined,
+                  'success'
+                )
+              }
+            },
+            {
+              label: 'Edit Album Info',
+              icon: <Pencil size={14} />,
+              onClick: () => {
+                const firstCover = albumContextMenu.tracks.find((t) => t.cover)?.cover || ''
+                setAlbumEditName(
+                  albumContextMenu.album === 'Unknown Album' ? '' : albumContextMenu.album
+                )
+                setAlbumEditArtist(
+                  albumContextMenu.artist === 'Various Artists' ? '' : albumContextMenu.artist
+                )
+                setAlbumEditCover(firstCover)
+                setAlbumEditTarget({
+                  album: albumContextMenu.album,
+                  artist: albumContextMenu.artist,
+                  tracks: albumContextMenu.tracks
+                })
+              }
+            },
+            {
+              label: 'Create Playlist from Album',
+              icon: <FolderPlus size={14} />,
+              onClick: async () => {
+                const name = albumContextMenu.album || 'New Playlist'
+                const created = await window.api?.createPlaylist?.(name)
+                if (created) {
+                  for (const t of albumContextMenu.tracks) {
+                    await window.api?.addTrackToPlaylist?.(created.id, t.id)
+                  }
+                  setPlaylists((prev) => [created, ...prev])
+                  addToast(`Created playlist "${name}"`, undefined, 'success')
+                }
+              }
+            },
+            {
+              label: 'Open Album',
+              icon: <ChevronRight size={14} />,
+              onClick: () => setSelectedLibraryAlbumKey(albumContextMenu.key)
+            },
+            {
+              label: 'Delete Album from Library',
+              icon: <Trash2 size={14} />,
+              danger: true,
+              onClick: () => {
+                const targetAlbum = albumContextMenu.album
+                const targetTracks = albumContextMenu.tracks
+                setConfirmDialog({
+                  title: 'Delete Album',
+                  message: `Remove "${targetAlbum}" (${targetTracks.length} tracks) from your library?`,
+                  confirmLabel: 'Delete Album',
+                  onConfirm: async () => {
+                    const ids = new Set(targetTracks.map((t) => t.id))
+                    for (const id of ids) {
+                      await window.api?.deleteTrack?.(id)
+                    }
+                    setLibrary((prev) => prev.filter((t) => !ids.has(t.id)))
+                    setQueue((prev) => prev.filter((t) => !ids.has(t.id)))
+                    setPlaylistTracks((prev) => prev.filter((t) => !ids.has(t.id)))
+                    addToast(`Removed "${targetAlbum}"`, undefined, 'info')
+                  }
+                })
+              }
+            }
+          ]}
+        />
+      )}
+
+      {/* EDIT ALBUM MODAL */}
+      {albumEditTarget && (
+        <div className="modal-overlay" onClick={() => setAlbumEditTarget(null)}>
+          <div className="modal" style={{ maxWidth: 500 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h3 style={{ margin: 0, fontSize: 16, fontWeight: 900 }}>
+                Edit Album ({albumEditTarget.tracks.length}{' '}
+                {albumEditTarget.tracks.length === 1 ? 'track' : 'tracks'})
+              </h3>
+              <button className="btn-plain" onClick={() => setAlbumEditTarget(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div style={{ padding: 24 }}>
+              <div style={{ display: 'flex', gap: 18, marginBottom: 18, alignItems: 'center' }}>
+                <div
+                  style={{
+                    width: 88,
+                    height: 88,
+                    borderRadius: 10,
+                    overflow: 'hidden',
+                    background: 'var(--card-bg)',
+                    border: '1px solid rgba(128,128,128,0.2)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0
+                  }}
+                >
+                  {albumEditCover ? (
+                    <img
+                      src={albumEditCover}
+                      alt=""
+                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                    />
+                  ) : (
+                    <Music size={24} opacity={0.4} />
+                  )}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={async () => {
+                      const b64 = await window.api?.selectCover?.()
+                      if (b64) setAlbumEditCover(b64)
+                    }}
+                  >
+                    <ImagePlus size={13} /> Change Cover
+                  </button>
+                  {albumEditCover && (
+                    <button
+                      type="button"
+                      className="btn-plain btn-xs"
+                      style={{ color: '#f87171', textAlign: 'left' }}
+                      onClick={() => setAlbumEditCover('')}
+                    >
+                      Remove Cover
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <label className="lbl-caps">Album Name</label>
+              <input
+                className="field"
+                style={{ marginBottom: 12 }}
+                value={albumEditName}
+                onChange={(e) => setAlbumEditName(e.target.value)}
+                placeholder="Album name..."
+              />
+
+              <label className="lbl-caps">
+                Artist (leave blank to keep each track&apos;s artist)
+              </label>
+              <input
+                className="field"
+                value={albumEditArtist}
+                onChange={(e) => setAlbumEditArtist(e.target.value)}
+                placeholder="Keep existing track artists..."
+              />
+            </div>
+            <div className="modal-foot">
+              <button className="btn-plain" onClick={() => setAlbumEditTarget(null)}>
+                Cancel
+              </button>
+              <button
+                className="btn btn-primary"
+                disabled={albumEditSaving}
+                onClick={async () => {
+                  setAlbumEditSaving(true)
+                  try {
+                    const nextAlbum = albumEditName.trim()
+                    const nextArtist = albumEditArtist.trim()
+                    const ids = new Set(albumEditTarget.tracks.map((t) => t.id))
+                    for (const t of albumEditTarget.tracks) {
+                      await window.api?.updateTrackMetadata?.({
+                        id: t.id,
+                        title: t.title,
+                        artist: nextArtist || t.artist,
+                        album: nextAlbum,
+                        cover: albumEditCover,
+                        lyrics: t.lyrics
+                      })
+                    }
+                    const patch = (list: Track[]) =>
+                      list.map((t) =>
+                        ids.has(t.id)
+                          ? {
+                              ...t,
+                              album: nextAlbum,
+                              artist: nextArtist || t.artist,
+                              cover: albumEditCover
+                            }
+                          : t
+                      )
+                    setLibrary(patch)
+                    setQueue(patch)
+                    setPlaylistTracks(patch)
+                    addToast('Album updated', undefined, 'success')
+                    setAlbumEditTarget(null)
+                  } finally {
+                    setAlbumEditSaving(false)
+                  }
+                }}
+              >
+                <Check size={14} /> {albumEditSaving ? 'Saving...' : 'Save Album'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* IN-APP CONFIRMATION MODAL (avoids native window.confirm focus bugs on Windows) */}
+      {confirmDialog && (
+        <div className="modal-overlay" onClick={() => setConfirmDialog(null)}>
+          <div className="modal" style={{ maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h3 style={{ margin: 0, fontSize: 16, fontWeight: 900 }}>{confirmDialog.title}</h3>
+              <button className="btn-plain" onClick={() => setConfirmDialog(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div style={{ padding: '20px 24px', fontSize: 13.5, color: 'var(--text-secondary)' }}>
+              {confirmDialog.message}
+            </div>
+            <div className="modal-foot">
+              <button className="btn-plain" onClick={() => setConfirmDialog(null)}>
+                Cancel
+              </button>
+              <button
+                className="btn btn-primary"
+                style={{ background: '#ef4444', borderColor: '#ef4444' }}
+                onClick={async () => {
+                  const fn = confirmDialog.onConfirm
+                  setConfirmDialog(null)
+                  await fn()
+                }}
+              >
+                {confirmDialog.confirmLabel || 'Confirm'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ABOUT OMUS MODAL */}
       <AboutModal
