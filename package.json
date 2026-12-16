@@ -69,7 +69,13 @@
   "build": {
     "appId": "com.omus.app",
     "productName": "omus",
-    "publish": null,
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "bubu07codes",
+        "repo": "omus"
+      }
+    ],
     "asarUnpack": [
       "resources/**",
       "**/*.node"
