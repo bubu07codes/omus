@@ -1,5 +1,16 @@
-import React from 'react'
-import { Play, ListPlus, ListOrdered, Edit3, FolderOpen, Trash2, X, Heart } from 'lucide-react'
+import React, { useState } from 'react'
+import {
+  Play,
+  ListPlus,
+  ListOrdered,
+  ListMusic,
+  ChevronLeft,
+  Edit3,
+  FolderOpen,
+  Trash2,
+  X,
+  Heart
+} from 'lucide-react'
 import { Track } from '../../types'
 import { ContextMenu, ContextMenuOption } from './ContextMenu'
 
@@ -31,6 +42,8 @@ export function TrackContextMenu({
   fromPlaylist = false,
   onPlay,
   handlers,
+  playlists = [],
+  onAddToPlaylist,
   isLiked = false,
   onClose
 }: {
@@ -40,9 +53,38 @@ export function TrackContextMenu({
   fromPlaylist?: boolean
   onPlay: () => void
   handlers: TrackMenuHandlers
+  playlists?: { id: string; name: string }[]
+  onAddToPlaylist?: (trackId: string, playlistId: string) => void
   isLiked?: boolean
   onClose: () => void
 }): React.ReactElement {
+  const [pickingPlaylist, setPickingPlaylist] = useState(false)
+
+  if (pickingPlaylist && onAddToPlaylist) {
+    const plOptions: ContextMenuOption[] = [
+      {
+        label: 'Back',
+        icon: <ChevronLeft size={14} />,
+        keepOpen: true,
+        onClick: () => setPickingPlaylist(false)
+      },
+      ...(playlists.length > 0
+        ? playlists.map((pl) => ({
+            label: pl.name,
+            icon: <ListMusic size={14} />,
+            onClick: () => onAddToPlaylist(track.id, pl.id)
+          }))
+        : [
+            {
+              label: 'No playlists yet',
+              keepOpen: true,
+              onClick: () => {}
+            }
+          ])
+    ]
+    return <ContextMenu x={x} y={y} options={plOptions} onClose={onClose} />
+  }
+
   const options: ContextMenuOption[] = [
     { label: 'Play Now', icon: <Play size={14} />, onClick: onPlay },
     {
@@ -56,6 +98,14 @@ export function TrackContextMenu({
       onClick: () => handlers.onAddToQueue(track)
     }
   ]
+  if (onAddToPlaylist) {
+    options.push({
+      label: 'Add to Playlist',
+      icon: <ListMusic size={14} />,
+      keepOpen: true,
+      onClick: () => setPickingPlaylist(true)
+    })
+  }
   if (handlers.onToggleLike) {
     options.push({
       label: isLiked ? 'Unlike' : 'Like',

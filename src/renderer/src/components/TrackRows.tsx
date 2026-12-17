@@ -1,7 +1,6 @@
 import { memo } from 'react'
 import type { MouseEvent } from 'react'
-import { GlassSelect } from './Shared/GlassSelect'
-import { Track, Playlist } from '../types'
+import { Track } from '../types'
 import { Edit3, Trash2, Music, ChevronUp, ChevronDown, GripVertical, X } from 'lucide-react'
 
 // Mirrors the app's formatTime helper for row-level display (stable module fn so
@@ -25,9 +24,7 @@ interface LibraryTableRowProps extends RowCallbacks {
   list: Track[]
   isActive: boolean
   isPlaying: boolean
-  playlists: Playlist[]
   onTagEdit: (track: Track) => void
-  onAddTrack: (trackId: string, playlistId: string) => void
 }
 
 // Library "List" (table) row — memoized so the 4×/sec audio-driven App
@@ -38,12 +35,10 @@ export const LibraryTableRow = memo(function LibraryTableRow({
   list,
   isActive,
   isPlaying,
-  playlists,
   onLoad,
   onContextMenu,
   onTagEdit,
-  onDelete,
-  onAddTrack
+  onDelete
 }: LibraryTableRowProps) {
   return (
     <tr
@@ -70,15 +65,6 @@ export const LibraryTableRow = memo(function LibraryTableRow({
       <td className="t-sub">{track.artist || 'Unknown Artist'}</td>
       <td className="t-sub">{track.album || '—'}</td>
       <td className="t-time">{formatTime(track.duration)}</td>
-      <td onClick={(e) => e.stopPropagation()}>
-        <GlassSelect
-          compact
-          placeholder="Add to playlist..."
-          emptyText="No playlists yet"
-          options={playlists.map((pl) => ({ value: pl.id, label: pl.name }))}
-          onChange={(plId) => onAddTrack(track.id, plId)}
-        />
-      </td>
       <td>
         <button
           className="row-action icon-btn xs"
