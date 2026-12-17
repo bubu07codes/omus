@@ -2502,6 +2502,25 @@ export const GLOBAL_CSS = `
 
   /* OS-level reduced motion (Windows "animation effects" off): everything
      calms down instantly, including the fluid background and the EQ bars. */
+  @keyframes skeletonShimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+  }
+  .skeleton-box {
+    background: linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--text-primary) 6%, transparent) 25%,
+      color-mix(in srgb, var(--text-primary) 13%, transparent) 50%,
+      color-mix(in srgb, var(--text-primary) 6%, transparent) 75%
+    );
+    background-size: 200% 100%;
+    animation: skeletonShimmer 1.45s ease-in-out infinite;
+    border-radius: 8px;
+  }
+  .skeleton-line { height: 12px; border-radius: 999px; }
+  .skeleton-line.sm { height: 10px; }
+  .skeleton-line.lg { height: 15px; }
+
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
       animation-duration: 0.01ms !important;

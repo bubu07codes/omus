@@ -133,7 +133,36 @@ export function ManualLyricsModal({
                 </button>
               </div>
 
-              {results.length > 0 ? (
+              {isSearching ? (
+                <div
+                  style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
+                  aria-busy="true"
+                  aria-label="Searching lyrics"
+                >
+                  {Array.from({ length: 4 }).map((_, idx) => (
+                    <div
+                      key={idx}
+                      className="pl-track"
+                      style={{ padding: '10px 14px', borderRadius: 10, pointerEvents: 'none' }}
+                    >
+                      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <div
+                          className="skeleton-box skeleton-line"
+                          style={{ width: `${46 + (idx % 3) * 14}%` }}
+                        />
+                        <div
+                          className="skeleton-box skeleton-line sm"
+                          style={{ width: `${30 + (idx % 2) * 12}%` }}
+                        />
+                      </div>
+                      <div
+                        className="skeleton-box"
+                        style={{ width: 54, height: 26, borderRadius: 6 }}
+                      />
+                    </div>
+                  ))}
+                </div>
+              ) : results.length > 0 ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   {results.map((r) => (
                     <div
@@ -170,13 +199,11 @@ export function ManualLyricsModal({
                 </div>
               ) : (
                 <div className="pl-empty" style={{ border: 'none', padding: 20 }}>
-                  {isSearching
-                    ? 'Searching...'
-                    : searchError
-                      ? searchError
-                      : hasSearched
-                        ? 'No lyrics found. Try editing the search above.'
-                        : 'Type artist or title above and click Search.'}
+                  {searchError
+                    ? searchError
+                    : hasSearched
+                      ? 'No lyrics found. Try editing the search above.'
+                      : 'Type artist or title above and click Search.'}
                 </div>
               )}
             </>

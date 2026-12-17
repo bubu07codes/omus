@@ -5536,6 +5536,24 @@ export default function App() {
                           ? 'Click below to search and download synchronized LRC lyrics for this song.'
                           : 'Select a song to display lyrics.'}
                       </p>
+                      {currentTrack && isFetchingCurrentLyrics && (
+                        <div
+                          style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            gap: 10,
+                            marginBottom: 18
+                          }}
+                          aria-busy="true"
+                          aria-label="Searching lyrics"
+                        >
+                          <div className="skeleton-box skeleton-line lg" style={{ width: 220 }} />
+                          <div className="skeleton-box skeleton-line lg" style={{ width: 270 }} />
+                          <div className="skeleton-box skeleton-line lg" style={{ width: 190 }} />
+                          <div className="skeleton-box skeleton-line" style={{ width: 240 }} />
+                        </div>
+                      )}
                       {currentTrack && (
                         <div
                           style={{

@@ -828,12 +828,33 @@ export function DiscoverView({
           </div>
 
           {isLoadingPlaylist ? (
-            <div className="discover-empty">
-              <Loader2
-                size={24}
-                style={{ animation: 'spin 1s linear infinite', marginBottom: 10 }}
-              />
-              <div>Loading tracks…</div>
+            <div className="discover-list" aria-busy="true" aria-label="Loading tracks">
+              {Array.from({ length: 6 }).map((_, idx) => (
+                <div key={idx} className="discover-row" style={{ pointerEvents: 'none' }}>
+                  <div
+                    className="skeleton-box"
+                    style={{ width: 20, height: 12, borderRadius: 4 }}
+                  />
+                  <div className="discover-row-art skeleton-box" />
+                  <div
+                    className="discover-row-main"
+                    style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
+                  >
+                    <div
+                      className="skeleton-box skeleton-line lg"
+                      style={{ width: `${52 + (idx % 3) * 14}%` }}
+                    />
+                    <div
+                      className="skeleton-box skeleton-line sm"
+                      style={{ width: `${30 + (idx % 2) * 12}%` }}
+                    />
+                  </div>
+                  <div
+                    className="skeleton-box"
+                    style={{ width: 76, height: 28, borderRadius: 8 }}
+                  />
+                </div>
+              ))}
             </div>
           ) : playlistTracks.length === 0 ? (
             <div className="discover-empty">No playable tracks found in this playlist.</div>
@@ -949,12 +970,68 @@ export function DiscoverView({
         !selectedPlaylist &&
         !error &&
         isLoading &&
-        items.length === 0 && (
-          <div className="discover-empty">
-            <Loader2 size={24} style={{ animation: 'spin 1s linear infinite', marginBottom: 10 }} />
-            <div>Searching {SOURCE_LABELS[source]}…</div>
+        (layout === 'grid' ? (
+          <div
+            className="discover-grid"
+            aria-busy="true"
+            aria-label={`Searching ${SOURCE_LABELS[source]}`}
+          >
+            {Array.from({ length: 8 }).map((_, idx) => (
+              <div key={idx} className="discover-card" style={{ pointerEvents: 'none' }}>
+                <div className="discover-art skeleton-box" />
+                <div
+                  className="discover-meta"
+                  style={{ display: 'flex', flexDirection: 'column', gap: 7, marginTop: 10 }}
+                >
+                  <div
+                    className="skeleton-box skeleton-line lg"
+                    style={{ width: `${66 + (idx % 3) * 10}%` }}
+                  />
+                  <div
+                    className="skeleton-box skeleton-line sm"
+                    style={{ width: `${42 + (idx % 2) * 16}%` }}
+                  />
+                </div>
+                <div className="discover-foot">
+                  <div
+                    className="skeleton-box"
+                    style={{ width: 46, height: 20, borderRadius: 6 }}
+                  />
+                  <div
+                    className="skeleton-box"
+                    style={{ width: 78, height: 28, borderRadius: 8 }}
+                  />
+                </div>
+              </div>
+            ))}
           </div>
-        )}
+        ) : (
+          <div
+            className="discover-list"
+            aria-busy="true"
+            aria-label={`Searching ${SOURCE_LABELS[source]}`}
+          >
+            {Array.from({ length: 8 }).map((_, idx) => (
+              <div key={idx} className="discover-row" style={{ pointerEvents: 'none' }}>
+                <div className="discover-row-art skeleton-box" />
+                <div
+                  className="discover-row-main"
+                  style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
+                >
+                  <div
+                    className="skeleton-box skeleton-line lg"
+                    style={{ width: `${48 + (idx % 3) * 14}%` }}
+                  />
+                  <div
+                    className="skeleton-box skeleton-line sm"
+                    style={{ width: `${28 + (idx % 2) * 12}%` }}
+                  />
+                </div>
+                <div className="skeleton-box" style={{ width: 80, height: 28, borderRadius: 8 }} />
+              </div>
+            ))}
+          </div>
+        ))}
 
       {discoverAccepted &&
         !needsYtDlpSetup &&
@@ -986,131 +1063,137 @@ export function DiscoverView({
           </div>
         )}
 
-      {!needsYtDlpSetup && !selectedPlaylist && items.length > 0 && layout === 'grid' && (
-        <div className="discover-grid">
-          {items.map((item) => {
-            const isPl = item.kind === 'playlist'
-            const existing = !isPl ? libraryByKey.get(normalizeKey(item.title, item.artist)) : null
-            const prog = activeDownloads[item.id]?.progress
-            const isPreviewing = previewId === item.id
-            return (
-              <div key={`${item.source}:${item.id}`} className="discover-card">
-                <div
-                  className="discover-art"
-                  style={isPl || existing ? { cursor: 'pointer' } : undefined}
-                  onClick={
-                    isPl
-                      ? () => void handleOpenPlaylist(item)
-                      : existing
-                        ? () => onPlayTrack(existing)
-                        : undefined
-                  }
-                  title={isPl ? 'View playlist tracks' : existing ? 'Play track' : undefined}
-                >
-                  {item.artworkUrl ? (
-                    <img src={item.artworkUrl} alt="" loading="lazy" />
-                  ) : isPl ? (
-                    <ListMusic size={34} />
-                  ) : (
-                    <Music size={34} />
+      {!needsYtDlpSetup &&
+        !selectedPlaylist &&
+        !isLoading &&
+        items.length > 0 &&
+        layout === 'grid' && (
+          <div className="discover-grid">
+            {items.map((item) => {
+              const isPl = item.kind === 'playlist'
+              const existing = !isPl
+                ? libraryByKey.get(normalizeKey(item.title, item.artist))
+                : null
+              const prog = activeDownloads[item.id]?.progress
+              const isPreviewing = previewId === item.id
+              return (
+                <div key={`${item.source}:${item.id}`} className="discover-card">
+                  <div
+                    className="discover-art"
+                    style={isPl || existing ? { cursor: 'pointer' } : undefined}
+                    onClick={
+                      isPl
+                        ? () => void handleOpenPlaylist(item)
+                        : existing
+                          ? () => onPlayTrack(existing)
+                          : undefined
+                    }
+                    title={isPl ? 'View playlist tracks' : existing ? 'Play track' : undefined}
+                  >
+                    {item.artworkUrl ? (
+                      <img src={item.artworkUrl} alt="" loading="lazy" />
+                    ) : isPl ? (
+                      <ListMusic size={34} />
+                    ) : (
+                      <Music size={34} />
+                    )}
+                    {existing && (
+                      <span className="discover-owned-pill" title="In your library">
+                        <Check size={11} />
+                      </span>
+                    )}
+                  </div>
+                  <div className="discover-meta">
+                    <div className="discover-title" title={item.title}>
+                      {item.title}
+                    </div>
+                    <div className="discover-artist" title={item.artist}>
+                      {item.artist}
+                    </div>
+                  </div>
+                  {prog && (
+                    <div className="discover-progress-track">
+                      <div
+                        className="discover-progress-fill"
+                        style={{ width: `${prog.stage === 'resolving' ? 12 : prog.percent}%` }}
+                      />
+                    </div>
                   )}
-                  {existing && (
-                    <span className="discover-owned-pill" title="In your library">
-                      <Check size={11} />
+                  <div className="discover-foot">
+                    <span className="discover-badge">
+                      {isPl
+                        ? item.trackCount
+                          ? `${item.trackCount} songs`
+                          : 'Playlist'
+                        : item.duration > 0
+                          ? formatDuration(item.duration)
+                          : item.genre || item.source}
                     </span>
-                  )}
-                </div>
-                <div className="discover-meta">
-                  <div className="discover-title" title={item.title}>
-                    {item.title}
-                  </div>
-                  <div className="discover-artist" title={item.artist}>
-                    {item.artist}
-                  </div>
-                </div>
-                {prog && (
-                  <div className="discover-progress-track">
-                    <div
-                      className="discover-progress-fill"
-                      style={{ width: `${prog.stage === 'resolving' ? 12 : prog.percent}%` }}
-                    />
-                  </div>
-                )}
-                <div className="discover-foot">
-                  <span className="discover-badge">
-                    {isPl
-                      ? item.trackCount
-                        ? `${item.trackCount} songs`
-                        : 'Playlist'
-                      : item.duration > 0
-                        ? formatDuration(item.duration)
-                        : item.genre || item.source}
-                  </span>
-                  {isPl ? (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-xs"
-                      onClick={() => void handleOpenPlaylist(item)}
-                    >
-                      <ListMusic size={12} />
-                      View
-                    </button>
-                  ) : existing ? (
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-xs"
-                      onClick={() => onPlayTrack(existing)}
-                    >
-                      <Play size={12} fill="currentColor" />
-                      Play
-                    </button>
-                  ) : prog ? (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-xs"
-                      onClick={() => onCancelDownload(item.id)}
-                      title="Click to cancel download"
-                    >
-                      <Loader2 size={12} style={{ animation: 'spin 1s linear infinite' }} />
-                      {renderProgressLabel(prog)}
-                      <X size={11} />
-                    </button>
-                  ) : (
-                    <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
-                      {item.canPreview !== false && (
-                        <button
-                          type="button"
-                          className="icon-btn xs"
-                          title={
-                            isPreviewing ? `Stop preview (${previewRemaining}s)` : '15s preview'
-                          }
-                          onClick={() => void handleTogglePreview(item)}
-                        >
-                          {previewLoadingId === item.id ? (
-                            <Loader2 size={11} style={{ animation: 'spin 1s linear infinite' }} />
-                          ) : isPreviewing ? (
-                            <Pause size={11} />
-                          ) : (
-                            <Play size={11} fill="currentColor" />
-                          )}
-                        </button>
-                      )}
+                    {isPl ? (
                       <button
                         type="button"
                         className="btn btn-ghost btn-xs"
-                        onClick={() => void handleDownload(item)}
+                        onClick={() => void handleOpenPlaylist(item)}
                       >
-                        <Download size={12} />
-                        {isPreviewing ? `${previewRemaining}s` : 'Download'}
+                        <ListMusic size={12} />
+                        View
                       </button>
-                    </div>
-                  )}
+                    ) : existing ? (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-xs"
+                        onClick={() => onPlayTrack(existing)}
+                      >
+                        <Play size={12} fill="currentColor" />
+                        Play
+                      </button>
+                    ) : prog ? (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-xs"
+                        onClick={() => onCancelDownload(item.id)}
+                        title="Click to cancel download"
+                      >
+                        <Loader2 size={12} style={{ animation: 'spin 1s linear infinite' }} />
+                        {renderProgressLabel(prog)}
+                        <X size={11} />
+                      </button>
+                    ) : (
+                      <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+                        {item.canPreview !== false && (
+                          <button
+                            type="button"
+                            className="icon-btn xs"
+                            title={
+                              isPreviewing ? `Stop preview (${previewRemaining}s)` : '15s preview'
+                            }
+                            onClick={() => void handleTogglePreview(item)}
+                          >
+                            {previewLoadingId === item.id ? (
+                              <Loader2 size={11} style={{ animation: 'spin 1s linear infinite' }} />
+                            ) : isPreviewing ? (
+                              <Pause size={11} />
+                            ) : (
+                              <Play size={11} fill="currentColor" />
+                            )}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-xs"
+                          onClick={() => void handleDownload(item)}
+                        >
+                          <Download size={12} />
+                          {isPreviewing ? `${previewRemaining}s` : 'Download'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            )
-          })}
-        </div>
-      )}
+              )
+            })}
+          </div>
+        )}
 
       {!needsYtDlpSetup && !selectedPlaylist && items.length > 0 && layout === 'list' && (
         <div className="discover-list">
