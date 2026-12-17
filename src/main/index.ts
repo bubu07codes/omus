@@ -1626,9 +1626,12 @@ app.whenReady().then(async () => {
           })
         }
         const chunkSize = end - start + 1
-        const body = Readable.toWeb(
-          createReadStream(filePath, { start, end })
-        ) as unknown as BodyInit
+        const stream = createReadStream(filePath, { start, end })
+        stream.on('error', () => stream.destroy())
+        if ('signal' in request && request.signal) {
+          request.signal.addEventListener('abort', () => stream.destroy(), { once: true })
+        }
+        const body = Readable.toWeb(stream) as unknown as BodyInit
         return new Response(body, {
           status: 206,
           headers: {
@@ -1639,7 +1642,12 @@ app.whenReady().then(async () => {
         })
       }
 
-      const body = Readable.toWeb(createReadStream(filePath)) as unknown as BodyInit
+      const stream = createReadStream(filePath)
+      stream.on('error', () => stream.destroy())
+      if ('signal' in request && request.signal) {
+        request.signal.addEventListener('abort', () => stream.destroy(), { once: true })
+      }
+      const body = Readable.toWeb(stream) as unknown as BodyInit
       return new Response(body, {
         status: 200,
         headers: { ...baseHeaders, 'Content-Length': String(size) }

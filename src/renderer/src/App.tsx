@@ -1404,6 +1404,9 @@ export default function App() {
     }
     if (shuffleOn && queue.length > 1) {
       shuffleHistoryRef.current.push(currentIndex)
+      if (shuffleHistoryRef.current.length > 200) {
+        shuffleHistoryRef.current.splice(0, shuffleHistoryRef.current.length - 200)
+      }
       let nextIdx = Math.floor(Math.random() * queue.length)
       while (nextIdx === currentIndex) nextIdx = Math.floor(Math.random() * queue.length)
       loadAndPlayIndex(nextIdx)
@@ -1425,6 +1428,9 @@ export default function App() {
     }
     if (shuffleOn && queue.length > 1) {
       shuffleHistoryRef.current.push(currentIndex)
+      if (shuffleHistoryRef.current.length > 200) {
+        shuffleHistoryRef.current.splice(0, shuffleHistoryRef.current.length - 200)
+      }
       let nextIdx = Math.floor(Math.random() * queue.length)
       while (nextIdx === currentIndex) nextIdx = Math.floor(Math.random() * queue.length)
       loadAndPlayIndex(nextIdx)
@@ -2014,6 +2020,16 @@ export default function App() {
   const completeOnboarding = useCallback(() => {
     setShowOnboarding(false)
     setOnboardingDone(true)
+  }, [])
+
+  // Pause ambient CSS animations when the window is hidden or minimized
+  useEffect(() => {
+    const syncVisibility = (): void => {
+      document.documentElement.dataset.windowHidden = document.hidden ? 'true' : 'false'
+    }
+    syncVisibility()
+    document.addEventListener('visibilitychange', syncVisibility)
+    return () => document.removeEventListener('visibilitychange', syncVisibility)
   }, [])
 
   // Save position every 5 seconds during playback
