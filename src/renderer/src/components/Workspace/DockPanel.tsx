@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useRef } from 'react'
 import {
   Heart,
   ListMusic,
@@ -37,6 +37,7 @@ interface DockPanelProps {
   currentIndex: number | null
   likedTracks: Track[]
   isCurrentLiked: boolean
+  albumColor?: string | null
   visualizerMode: VisualizerMode
   analyserNode: AnalyserNode | null
   // Lyrics state
@@ -82,6 +83,7 @@ export function DockPanel({
   currentIndex,
   likedTracks,
   isCurrentLiked,
+  albumColor = null,
   visualizerMode,
   analyserNode,
   parsedLyrics,
@@ -104,60 +106,6 @@ export function DockPanel({
   onOpenFullscreen
 }: DockPanelProps): React.ReactElement {
   const dockLyricsListRef = useRef<HTMLDivElement | null>(null)
-  const [albumTint, setAlbumTint] = useState<{ cover: string; color: string } | null>(null)
-  const albumColor =
-    currentTrack?.cover && albumTint?.cover === currentTrack.cover ? albumTint.color : null
-
-  useEffect(() => {
-    const cover = currentTrack?.cover
-    if (!cover) return
-    let cancelled = false
-    const img = new Image()
-    img.crossOrigin = 'anonymous'
-    img.onload = () => {
-      if (cancelled) return
-      try {
-        const canvas = document.createElement('canvas')
-        canvas.width = 16
-        canvas.height = 16
-        const ctx = canvas.getContext('2d')
-        if (!ctx) return
-        ctx.drawImage(img, 0, 0, 16, 16)
-        const data = ctx.getImageData(0, 0, 16, 16).data
-        let bestScore = -1
-        let bestR = 120
-        let bestG = 120
-        let bestB = 140
-        for (let i = 0; i < data.length; i += 4) {
-          const r = data[i]
-          const g = data[i + 1]
-          const b = data[i + 2]
-          const max = Math.max(r, g, b)
-          const min = Math.min(r, g, b)
-          const sat = max === 0 ? 0 : (max - min) / max
-          const lum = (r + g + b) / 3
-          // Prefer vibrant mid-bright colors over near-black or near-white pixels
-          if (lum < 28 || lum > 235) continue
-          const score = sat * 2 + (1 - Math.abs(lum - 130) / 130) * 0.5
-          if (score > bestScore) {
-            bestScore = score
-            bestR = r
-            bestG = g
-            bestB = b
-          }
-        }
-        if (bestScore >= 0) {
-          setAlbumTint({ cover, color: `rgb(${bestR}, ${bestG}, ${bestB})` })
-        }
-      } catch {
-        /* ignore decode errors */
-      }
-    }
-    img.src = cover
-    return () => {
-      cancelled = true
-    }
-  }, [currentTrack?.cover])
 
   useEffect(() => {
     if (panel !== 'lyrics') return

@@ -129,6 +129,7 @@ import {
 } from './components/Workspace/WorkspaceTabs'
 import { DockPanel } from './components/Workspace/DockPanel'
 import { volumeToSliderPos, sliderPosToVolume } from './utils/volume'
+import { useCoverAccentColor } from './utils/coverColor'
 
 // The custom frameless title bar is only shown on Windows (where the native
 // frame is removed); TITLEBAR_H is the reserved strip height in pixels.
@@ -3301,15 +3302,14 @@ export default function App() {
     ? [homeHeroTrack, ...homeRecentAdded.filter((t) => t.id !== homeHeroTrack.id)]
     : []
 
-  // Greeting flips by time of day to keep Home feeling alive.
-  const homeGreeting =
-    new Date().getHours() < 5
-      ? 'Up late'
-      : new Date().getHours() < 12
-        ? 'Good morning'
-        : new Date().getHours() < 18
-          ? 'Good afternoon'
-          : 'Good evening'
+  // Deduplicate Recently played on Home so the track shown in Continue Listening
+  // / Now Playing doesn't immediately repeat at the top of the list right below it.
+  const homeRecentlyPlayedDisplay = useMemo(
+    () => homeRecentlyPlayed.filter((t) => t.id !== homeHeroTrack?.id && t.id !== currentTrack?.id),
+    [homeRecentlyPlayed, homeHeroTrack?.id, currentTrack?.id]
+  )
+
+  const artAccent = useCoverAccentColor(currentTrack?.cover)
 
   // Quick Action handlers for Home Screen
   const handleShuffleAll = useCallback(() => {
@@ -3447,6 +3447,8 @@ export default function App() {
     '--text-primary': currentTheme.textPrimary,
     '--text-secondary': currentTheme.textSecondary,
     '--accent': currentTheme.accent,
+    '--art-accent': artAccent || currentTheme.accent,
+    '--art-tint': artAccent ? `color-mix(in srgb, ${artAccent} 14%, transparent)` : 'transparent',
     '--transition': uiTransition,
     '--font': activeFontFamily,
     '--titlebar-h': `${TITLEBAR_H}px`
@@ -3459,7 +3461,7 @@ export default function App() {
   // it (see GLOBAL_CSS). The hero itself is always full-width, so its presence
   // never affects the pairing.
   const homeCondTileCount =
-    (homeRecentlyPlayed.length > 0 ? 1 : 0) +
+    (homeRecentlyPlayedDisplay.length > 0 ? 1 : 0) +
     (homeMostPlayed.length > 0 ? 1 : 0) +
     (playlists.length > 0 ? 1 : 0)
   const homeOddTiles = (3 + homeCondTileCount) % 2 === 1
@@ -3939,12 +3941,13 @@ export default function App() {
                   <>
                     <div className="home-header">
                       <div className="home-header-left">
-                        <p className="eyebrow" style={{ marginBottom: 4 }}>
-                          HOME
-                        </p>
-                        <h1 className="home-greeting">{homeGreeting}</h1>
+                        <h1 className="home-greeting">Home</h1>
                         <p className="home-subtitle">
-                          <span>Your library, ready when you are.</span>
+                          <span>
+                            {library.length} {library.length === 1 ? 'track' : 'tracks'} ·{' '}
+                            {homeAlbums.length} {homeAlbums.length === 1 ? 'album' : 'albums'} ·{' '}
+                            {playlists.length} {playlists.length === 1 ? 'playlist' : 'playlists'}
+                          </span>
                         </p>
                       </div>
                       <div className="home-header-actions">
@@ -4065,7 +4068,7 @@ export default function App() {
                       )}
 
                       {/* RECENTLY PLAYED */}
-                      {homeRecentlyPlayed.length > 0 && (
+                      {homeRecentlyPlayedDisplay.length > 0 && (
                         <section className="home-tile tile-recent">
                           <div className="tile-head">
                             <Clock3 size={15} />
@@ -4079,17 +4082,17 @@ export default function App() {
                             </button>
                           </div>
                           <div className="tile-list">
-                            {homeRecentlyPlayed.slice(0, 5).map((t, i) => {
+                            {homeRecentlyPlayedDisplay.slice(0, 5).map((t, i) => {
                               const isCurPlaying = currentTrack?.id === t.id && isPlaying
                               return (
                                 <div
                                   key={t.id}
                                   className="tile-row"
                                   data-active={currentTrack?.id === t.id}
-                                  onClick={() => loadAndPlayIndex(i, homeRecentlyPlayed)}
+                                  onClick={() => loadAndPlayIndex(i, homeRecentlyPlayedDisplay)}
                                   onContextMenu={(e) =>
                                     openTrackMenu(e, t, () =>
-                                      loadAndPlayIndex(i, homeRecentlyPlayed)
+                                      loadAndPlayIndex(i, homeRecentlyPlayedDisplay)
                                     )
                                   }
                                   title={`${t.title} — ${t.artist || 'Unknown Artist'}`}
@@ -4138,7 +4141,7 @@ export default function App() {
                           </button>
                         </div>
                         <div className="tile-new-grid">
-                          {homeRecentAdded.slice(0, 6).map((t, idx) => {
+                          {homeRecentAdded.slice(0, 3).map((t, idx) => {
                             const isCurPlaying = currentTrack?.id === t.id && isPlaying
                             return (
                               <div
@@ -7064,6 +7067,7 @@ export default function App() {
               currentIndex={currentIndex}
               likedTracks={homeLikedTracks}
               isCurrentLiked={Boolean(currentTrack && likedTrackIds.includes(currentTrack.id))}
+              albumColor={artAccent}
               visualizerMode={visualizerMode}
               analyserNode={analyserNode}
               parsedLyrics={parsedLyrics}

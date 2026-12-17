@@ -104,8 +104,8 @@ app.on('second-instance', () => {
 
 const NORMAL_MIN_W = 860
 const NORMAL_MIN_H = 600
-const MINI_DEFAULT_W = 360
-const MINI_DEFAULT_H = 106
+const MINI_DEFAULT_W = 368
+const MINI_DEFAULT_H = 124
 let miniModeActive = false
 let normalBounds: Electron.Rectangle | null = null
 let wasMaximizedBeforeMini = false
@@ -1475,14 +1475,14 @@ function enterMiniMode(win: BrowserWindow): void {
   const x = workArea.x + workArea.width - MINI_DEFAULT_W - 12
   const y = workArea.y + workArea.height - MINI_DEFAULT_H - 12
 
+  miniModeActive = true
   win.setMinimumSize(260, 76)
   win.setAlwaysOnTop(true, 'floating')
-  win.setResizable(false)
   win.setMaximizable(false)
   win.setFullScreenable(false)
   win.setBounds({ x, y, width: MINI_DEFAULT_W, height: MINI_DEFAULT_H }, false)
+  win.setResizable(false)
   win.webContents.send('window:mini-mode', true)
-  miniModeActive = true
 }
 
 function exitMiniMode(win: BrowserWindow): void {
@@ -1523,7 +1523,9 @@ ipcMain.handle('window:set-mini-size', (event, width: number, height: number) =>
   const rawY = bounds.y + bounds.height - h
   const x = Math.max(workArea.x, Math.min(workArea.x + workArea.width - w, rawX))
   const y = Math.max(workArea.y, Math.min(workArea.y + workArea.height - h, rawY))
+  win.setResizable(true)
   win.setBounds({ x, y, width: w, height: h }, false)
+  win.setResizable(false)
 })
 
 ipcMain.handle('window:set-mini-opacity', (event, opacity: number) => {
