@@ -82,6 +82,7 @@ export function TitleBar({ onAbout, onSettings, center }: TitleBarProps): React.
           >
             <Settings size={14} strokeWidth={2.2} />
           </button>
+          <span className="title-bar-divider" aria-hidden="true" />
           <button
             type="button"
             className="title-bar-btn"

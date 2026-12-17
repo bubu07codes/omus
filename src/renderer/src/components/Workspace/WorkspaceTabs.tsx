@@ -119,47 +119,49 @@ export function WorkspaceTabs({
         </button>
       </div>
 
-      <div className="ws-dock-shortcuts">
-        <button
-          type="button"
-          className="ws-dock-chip"
-          data-active={dockOpen && dockPanel === 'nowplaying'}
-          onClick={() => onToggleDock('nowplaying')}
-          title="Now Playing"
-          aria-label="Now Playing"
-        >
-          <Disc3 size={14} />
-        </button>
-        <button
-          type="button"
-          className="ws-dock-chip"
-          data-active={dockOpen && dockPanel === 'queue'}
-          onClick={() => onToggleDock('queue')}
-          title="Up Next queue"
-          aria-label="Up Next queue"
-        >
-          <ListMusic size={14} />
-        </button>
-        <button
-          type="button"
-          className="ws-dock-chip"
-          data-active={dockOpen && dockPanel === 'lyrics'}
-          onClick={() => onToggleDock('lyrics')}
-          title="Lyrics"
-          aria-label="Lyrics"
-        >
-          <Mic2 size={14} />
-        </button>
-        <button
-          type="button"
-          className="ws-dock-chip"
-          data-active={dockOpen && dockPanel === 'liked'}
-          onClick={() => onToggleDock('liked')}
-          title="Liked Songs"
-          aria-label="Liked Songs"
-        >
-          <Heart size={14} />
-        </button>
+      <div className="ws-dock-right">
+        <div className="ws-dock-shortcuts" role="group" aria-label="Side panels">
+          <button
+            type="button"
+            className="ws-dock-chip"
+            data-active={dockOpen && dockPanel === 'nowplaying'}
+            onClick={() => onToggleDock('nowplaying')}
+            title="Now Playing"
+            aria-label="Now Playing"
+          >
+            <Disc3 size={14} />
+          </button>
+          <button
+            type="button"
+            className="ws-dock-chip"
+            data-active={dockOpen && dockPanel === 'queue'}
+            onClick={() => onToggleDock('queue')}
+            title="Up Next queue"
+            aria-label="Up Next queue"
+          >
+            <ListMusic size={14} />
+          </button>
+          <button
+            type="button"
+            className="ws-dock-chip"
+            data-active={dockOpen && dockPanel === 'lyrics'}
+            onClick={() => onToggleDock('lyrics')}
+            title="Lyrics"
+            aria-label="Lyrics"
+          >
+            <Mic2 size={14} />
+          </button>
+          <button
+            type="button"
+            className="ws-dock-chip"
+            data-active={dockOpen && dockPanel === 'liked'}
+            onClick={() => onToggleDock('liked')}
+            title="Liked Songs"
+            aria-label="Liked Songs"
+          >
+            <Heart size={14} />
+          </button>
+        </div>
         <button
           type="button"
           className="ws-dock-toggle"
