@@ -4,6 +4,7 @@ export interface ContextMenuOption {
   label: string
   icon?: React.ReactNode
   danger?: boolean
+  keepOpen?: boolean
   onClick: () => void
 }
 
@@ -35,7 +36,7 @@ export function ContextMenu({
               className={`menu-opt${opt.danger ? ' danger' : ''}`}
               onClick={() => {
                 opt.onClick()
-                onClose()
+                if (!opt.keepOpen) onClose()
               }}
             >
               {opt.icon && (

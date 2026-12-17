@@ -3543,6 +3543,8 @@ export default function App() {
           fromPlaylist={contextMenu.fromPlaylist}
           onPlay={contextMenu.onPlay}
           handlers={trackMenuHandlers}
+          playlists={playlists}
+          onAddToPlaylist={handleAddTrackToPlaylist}
           isLiked={likedTrackIds.includes(contextMenu.track.id)}
           onClose={() => setContextMenu(null)}
         />
@@ -4590,7 +4592,6 @@ export default function App() {
                               {librarySort.key === key && (librarySort.dir === 'asc' ? ' ↑' : ' ↓')}
                             </span>
                           ))}
-                          <span>ADD TO PLAYLIST</span>
                           <span />
                           <span />
                         </tr>
@@ -4604,12 +4605,10 @@ export default function App() {
                             list={filteredLibrary}
                             isActive={currentTrack?.id === track.id}
                             isPlaying={isPlaying}
-                            playlists={playlists}
                             onLoad={loadAndPlayIndex}
                             onContextMenu={handleRowContextMenu}
                             onTagEdit={setTagEditorTrack}
                             onDelete={handleDeleteTrack}
-                            onAddTrack={handleAddTrackToPlaylist}
                           />
                         ))}
                       </tbody>

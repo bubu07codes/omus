@@ -289,6 +289,7 @@ export const GLOBAL_CSS = `
   .content {
     flex: 1; overflow-y: auto; overflow-anchor: none; padding: 24px 26px 32px;
     min-width: 0; position: relative; z-index: 10;
+    container-type: inline-size; container-name: content;
     border-radius: 12px;
     background: var(--surface-canvas);
     border: 1px solid var(--hairline);
@@ -326,8 +327,8 @@ export const GLOBAL_CSS = `
 
   /* Track Table */
   .track-table { width: 100%; border-collapse: collapse; }
-  .track-head-row { display: grid; grid-template-columns: 32px minmax(0, 2.2fr) minmax(0, 1.3fr) minmax(0, 1.2fr) 56px 136px 28px 28px; column-gap: 14px; padding: 0 14px 10px; color: var(--text-secondary); font-size: 11.5px; font-weight: 800; letter-spacing: 0.6px; border-bottom: 1px solid rgba(128,128,128,0.12); text-transform: uppercase; }
-  .track-row { display: grid; grid-template-columns: 32px minmax(0, 2.2fr) minmax(0, 1.3fr) minmax(0, 1.2fr) 56px 136px 28px 28px; column-gap: 14px; align-items: center; padding: 8px 14px; border-radius: 10px; cursor: pointer; font-size: 13.5px; transition: var(--transition); margin-bottom: 2px; }
+  .track-head-row { display: grid; grid-template-columns: 32px minmax(0, 2.4fr) minmax(0, 1.3fr) minmax(0, 1.2fr) 56px 28px 28px; column-gap: 14px; padding: 0 14px 10px; color: var(--text-secondary); font-size: 11.5px; font-weight: 800; letter-spacing: 0.6px; border-bottom: 1px solid rgba(128,128,128,0.12); text-transform: uppercase; }
+  .track-row { display: grid; grid-template-columns: 32px minmax(0, 2.4fr) minmax(0, 1.3fr) minmax(0, 1.2fr) 56px 28px 28px; column-gap: 14px; align-items: center; padding: 8px 14px; border-radius: 10px; cursor: pointer; font-size: 13.5px; transition: var(--transition); margin-bottom: 2px; }
   .track-row:hover { background: rgba(128,128,128,0.08); }
   .track-row[data-active="true"] { background: color-mix(in srgb, var(--art-accent, var(--accent)) 10%, var(--glass-bg-strong)); box-shadow: inset 3px 0 0 var(--art-accent, var(--accent)), 0 0 0 1px var(--hairline); }
   .track-row .idx { color: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; font-weight: 700; }
@@ -359,14 +360,24 @@ export const GLOBAL_CSS = `
   /* The per-row "Add to playlist" select is a utility control, not content —
      keep it visually quiet at rest so rows read as clean title/artist/album
      lines, and reveal it as a proper chip while the row is hovered. */
+  .track-row select.field,
+  .track-row > :nth-child(6) {
+    opacity: 0; pointer-events: none;
+    transition: opacity 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+  }
   .track-row select.field {
     background: transparent; border-color: rgba(128,128,128,0.18);
-    color: var(--text-secondary); opacity: 0; pointer-events: none; border-radius: 8px;
-    transition: opacity 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+    color: var(--text-secondary); border-radius: 8px;
+  }
+  .track-row:hover select.field,
+  .track-row select.field:focus,
+  .track-row:hover > :nth-child(6),
+  .track-row:focus-within > :nth-child(6) {
+    opacity: 1; pointer-events: auto;
   }
   .track-row:hover select.field,
   .track-row select.field:focus {
-    opacity: 1; pointer-events: auto; border-color: rgba(128,128,128,0.34); color: var(--text-primary);
+    border-color: rgba(128,128,128,0.34); color: var(--text-primary);
   }
 
   /* Grouped library view — albums as rich, reorderable cards.
@@ -2932,16 +2943,38 @@ export const GLOBAL_CSS = `
     .dock-panel { display: flex; }
   }
 
-  /* Library / playlist tables: drop the lowest-value columns first. */
+  /* Library / playlist tables: drop the lowest-value columns first,
+     reacting both to narrow windows and narrow split-pane .content widths. */
   @media (max-width: 1000px) {
     .track-head-row, .track-row {
-      grid-template-columns: 32px minmax(0, 2.2fr) minmax(0, 1.3fr) 56px 28px 28px;
+      grid-template-columns: 28px minmax(0, 2.4fr) minmax(0, 1.1fr) 48px 26px 26px;
       column-gap: 10px;
     }
-    .track-head-row > :nth-child(4), .track-row > :nth-child(4),
-    .track-head-row > :nth-child(6), .track-row > :nth-child(6) { display: none; }
+    .track-head-row > :nth-child(4), .track-row > :nth-child(4) { display: none; }
     .pl-track-head, .pl-track-row { grid-template-columns: 26px minmax(0, 2.2fr) minmax(0, 1.4fr) 60px 32px; }
     .pl-track-head > :nth-child(4), .pl-track-row > :nth-child(4) { display: none; }
+  }
+  @container content (max-width: 820px) {
+    .track-head-row, .track-row {
+      grid-template-columns: 28px minmax(0, 2.4fr) minmax(0, 1.1fr) 48px 26px 26px;
+      column-gap: 10px;
+    }
+    .track-head-row > :nth-child(4), .track-row > :nth-child(4) { display: none; }
+    .pl-track-head, .pl-track-row { grid-template-columns: 26px minmax(0, 2.2fr) minmax(0, 1.4fr) 60px 32px; }
+    .pl-track-head > :nth-child(4), .pl-track-row > :nth-child(4) { display: none; }
+  }
+  @container content (max-width: 560px) {
+    .track-head-row, .track-row {
+      grid-template-columns: minmax(0, 1fr) 44px 26px 26px;
+      column-gap: 8px;
+      padding-left: 10px;
+      padding-right: 10px;
+    }
+    .track-head-row > :nth-child(1), .track-row > :nth-child(1),
+    .track-head-row > :nth-child(3), .track-row > :nth-child(3) { display: none; }
+    .pl-track-head, .pl-track-row { grid-template-columns: minmax(0, 1fr) 50px 28px; column-gap: 8px; }
+    .pl-track-head > :nth-child(1), .pl-track-row > :nth-child(1),
+    .pl-track-head > :nth-child(3), .pl-track-row > :nth-child(3) { display: none; }
   }
 
   /* Left rail locks to icon-only; settings nav turns into a horizontal strip. */
