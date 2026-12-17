@@ -1550,6 +1550,10 @@ ipcMain.on('discord:clear', () => {
 // APP LIFECYCLE
 // ----------------------------------------------------
 
+// Cap Chromium's HTTP/media disk cache in AppData so previews & covers don't bloat it.
+app.commandLine.appendSwitch('disk-cache-size', String(50 * 1024 * 1024))
+app.commandLine.appendSwitch('media-cache-size', String(25 * 1024 * 1024))
+
 app.whenReady().then(async () => {
   // A second launch lost the single-instance lock — never open a window.
   if (!gotSingleInstanceLock) return
