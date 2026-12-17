@@ -263,7 +263,40 @@ export function TagEditorModal({
                   {isSearchingCover ? <RefreshCw size={13} className="animate-spin" /> : 'Search'}
                 </button>
               </div>
-              {coverResults.length > 0 ? (
+              {isSearchingCover ? (
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                    gap: 10
+                  }}
+                  aria-busy="true"
+                  aria-label="Searching album covers"
+                >
+                  {Array.from({ length: 4 }).map((_, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        border: '1px solid rgba(128,128,128,0.14)',
+                        borderRadius: 10,
+                        overflow: 'hidden',
+                        background: 'var(--card-bg)'
+                      }}
+                    >
+                      <div
+                        className="skeleton-box"
+                        style={{ width: '100%', aspectRatio: '1 / 1', borderRadius: 0 }}
+                      />
+                      <div style={{ padding: '7px' }}>
+                        <div
+                          className="skeleton-box skeleton-line sm"
+                          style={{ width: `${65 + (idx % 2) * 20}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : coverResults.length > 0 ? (
                 <div
                   style={{
                     display: 'grid',
@@ -329,11 +362,9 @@ export function TagEditorModal({
                     padding: 10
                   }}
                 >
-                  {isSearchingCover
-                    ? 'Searching album covers...'
-                    : coverSearchDone
-                      ? 'No album covers found. Try a different search.'
-                      : 'Click Search to find album covers online.'}
+                  {coverSearchDone
+                    ? 'No album covers found. Try a different search.'
+                    : 'Click Search to find album covers online.'}
                 </div>
               )}
             </div>

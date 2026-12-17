@@ -158,6 +158,7 @@ function createWindow(): void {
     minWidth: 860,
     minHeight: 600,
     backgroundColor: '#080808',
+    show: false,
     autoHideMenuBar: true,
     title: 'omus',
     icon: iconPath,
@@ -171,6 +172,9 @@ function createWindow(): void {
   mainWindow.setTitle('omus')
 
   const win = mainWindow
+  win.once('ready-to-show', () => {
+    if (!win.isDestroyed()) win.show()
+  })
   const sendMaxState = (): void => {
     if (!win.isDestroyed()) win.webContents.send('window:maximized', win.isMaximized())
   }
