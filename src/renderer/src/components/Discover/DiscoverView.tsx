@@ -65,6 +65,7 @@ export function DiscoverView({
   const [layout, setLayout] = useState<'grid' | 'list'>('grid')
   const [ytDlpInstalled, setYtDlpInstalled] = useState<boolean | null>(null)
   const [isInstallingYtDlp, setIsInstallingYtDlp] = useState(false)
+  const [ytDlpAgreed, setYtDlpAgreed] = useState(false)
   const [items, setItems] = useState<DiscoverItem[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -431,12 +432,14 @@ export function DiscoverView({
             color: 'var(--text-secondary)'
           }}
         >
-          <strong style={{ color: 'var(--text-primary)' }}>Legal Notice:</strong> Discover searches
-          public third-party sources. omus does not host or distribute any files —{' '}
+          <strong style={{ color: 'var(--text-primary)' }}>Legal Notice:</strong> Discover only
+          makes public API calls to third-party providers on your behalf — omus itself does not
+          host, store, or distribute any media.{' '}
           <strong style={{ color: 'var(--text-primary)' }}>
-            you are fully responsible for what you see, search, or download
+            You are solely responsible for what you search, preview, or download
           </strong>{' '}
-          and for following your local copyright laws.
+          and for following your local copyright laws and provider terms. Using YouTube as a
+          provider requires installing the third-party <strong>yt-dlp</strong> add-on.
         </div>
       </div>
 
@@ -686,19 +689,59 @@ export function DiscoverView({
       {showGuide && guideCard}
 
       {!showGuide && needsYtDlpSetup && (
-        <div className="discover-empty" style={{ gap: 10 }}>
+        <div className="discover-empty" style={{ gap: 12 }}>
           <Disc3 size={28} style={{ color: 'var(--accent)' }} />
           <div style={{ fontWeight: 800, color: 'var(--text-primary)', fontSize: 15 }}>
-            Enable YouTube Search
+            Enable YouTube Provider (Third-Party Add-on)
           </div>
-          <div style={{ maxWidth: 440, lineHeight: 1.5, fontSize: 13 }}>
-            Search and download songs, albums, and playlists with clean metadata, cover art, and
-            synced lyrics. <br /> Click the button bellow to start.
+          <div style={{ maxWidth: 460, lineHeight: 1.55, fontSize: 13 }}>
+            Using YouTube in Discover will download and install the third-party{' '}
+            <strong style={{ color: 'var(--text-primary)' }}>yt-dlp</strong> add-on locally on your
+            device. omus only triggers API/tool calls on your behalf and is not responsible for
+            third-party content or how you use it.
           </div>
           <button
             type="button"
+            onClick={() => setYtDlpAgreed((v) => !v)}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '9px',
+              backgroundColor: 'transparent',
+              border: 'none',
+              padding: '4px 0',
+              cursor: 'pointer',
+              fontFamily: 'var(--font)',
+              fontSize: '12.5px',
+              fontWeight: 700,
+              color: 'var(--text-primary)'
+            }}
+          >
+            <span
+              style={{
+                width: '18px',
+                height: '18px',
+                borderRadius: '5px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+                backgroundColor: ytDlpAgreed ? 'var(--accent)' : 'transparent',
+                color: ytDlpAgreed ? 'var(--btn-primary-fg, #111827)' : 'transparent',
+                border: ytDlpAgreed
+                  ? '1px solid var(--accent)'
+                  : '1px solid color-mix(in srgb, var(--text-primary) 32%, transparent)',
+                transition: 'var(--transition)'
+              }}
+            >
+              <Check size={12} strokeWidth={3} />
+            </span>
+            <span>I agree to install yt-dlp and accept full responsibility</span>
+          </button>
+          <button
+            type="button"
             className="btn btn-primary btn-sm"
-            disabled={isInstallingYtDlp}
+            disabled={!ytDlpAgreed || isInstallingYtDlp}
             onClick={() => void handleInstallYtDlp()}
           >
             {isInstallingYtDlp ? (
@@ -709,7 +752,7 @@ export function DiscoverView({
             ) : (
               <>
                 <Download size={14} />
-                Enable YouTube
+                Agree &amp; Enable YouTube
               </>
             )}
           </button>

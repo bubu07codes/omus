@@ -2925,4 +2925,13 @@ export const GLOBAL_CSS = `
     .dl-queue-widget { bottom: 76px; }
     .onb-body { min-height: 0; }
   }
+
+  [data-window-hidden="true"] .fluid-orb,
+  [data-window-hidden="true"] .fluid-wave,
+  [data-window-hidden="true"] .fluid-prism,
+  [data-window-hidden="true"] .fluid-nebula,
+  [data-window-hidden="true"] .eq span,
+  [data-window-hidden="true"] .mini-eq span {
+    animation-play-state: paused !important;
+  }
 `

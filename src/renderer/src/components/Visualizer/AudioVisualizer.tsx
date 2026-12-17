@@ -82,7 +82,6 @@ export const AudioVisualizer = memo(function AudioVisualizer({
           ctx.roundRect(x, y, barWidth, h, 2)
           ctx.fill()
         }
-        animFrameRef.current = requestAnimationFrame(render)
         return
       }
 
@@ -158,12 +157,30 @@ export const AudioVisualizer = memo(function AudioVisualizer({
         ctx.stroke()
       }
 
-      animFrameRef.current = requestAnimationFrame(render)
+      if (!document.hidden) {
+        animFrameRef.current = requestAnimationFrame(render)
+      }
     }
 
-    render()
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (animFrameRef.current) {
+          cancelAnimationFrame(animFrameRef.current)
+          animFrameRef.current = null
+        }
+      } else if (isPlaying && analyserNode) {
+        if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current)
+        animFrameRef.current = requestAnimationFrame(render)
+      }
+    }
+
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    if (!document.hidden || !isPlaying || !analyserNode) {
+      render()
+    }
 
     return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange)
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current)
     }
   }, [analyserNode, isPlaying, mode, accentColor, resolveAccentColor, width, height, barCount])

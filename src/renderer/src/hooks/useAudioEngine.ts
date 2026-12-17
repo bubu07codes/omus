@@ -86,6 +86,7 @@ export function useAudioEngine(
   const eqFiltersRef = useRef<BiquadFilterNode[]>([])
   const pannerNodeRef = useRef<StereoPannerNode | null>(null)
   const balanceRef = useRef<number>(0)
+  const idleSuspendTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const [isPlaying, setIsPlaying] = useState<boolean>(false)
   const [currentTime, setCurrentTime] = useState<number>(0)
@@ -189,14 +190,33 @@ export function useAudioEngine(
     gainNodeRef.current = masterGain
 
     // Audio Element Event Listeners
-    audioEl.addEventListener('play', () => setIsPlaying(true))
-    audioEl.addEventListener('pause', () => setIsPlaying(false))
+    audioEl.addEventListener('play', () => {
+      if (idleSuspendTimerRef.current) {
+        clearTimeout(idleSuspendTimerRef.current)
+        idleSuspendTimerRef.current = null
+      }
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {})
+      }
+      setIsPlaying(true)
+    })
+    audioEl.addEventListener('pause', () => {
+      setIsPlaying(false)
+      if (idleSuspendTimerRef.current) clearTimeout(idleSuspendTimerRef.current)
+      idleSuspendTimerRef.current = setTimeout(() => {
+        if (audioEl.paused && ctx.state === 'running') {
+          ctx.suspend().catch(() => {})
+        }
+      }, 15000)
+    })
     audioEl.addEventListener('ended', () => {
       setIsPlaying(false)
       onTrackEnded()
     })
     audioEl.addEventListener('timeupdate', () => {
-      setCurrentTime(audioEl.currentTime)
+      if (!document.hidden) {
+        setCurrentTime(audioEl.currentTime)
+      }
       // Fade-out the tail of the current track when a song transition is enabled,
       // so the end of the song eases out before the next one fades in.
       const t = transitionRef.current
@@ -611,10 +631,22 @@ export function useAudioEngine(
     })
   }, [togglePlay, seekRelative, seek, onPrevTrack, onNextTrack])
 
+  // Sync UI currentTime when returning to foreground
+  useEffect(() => {
+    const onVisibilityChange = (): void => {
+      if (!document.hidden && audioElRef.current) {
+        setCurrentTime(audioElRef.current.currentTime)
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange)
+  }, [])
+
   // Cleanup on unmount
   useEffect(() => {
     return () => {
       if (sleepTimerIntervalRef.current) clearInterval(sleepTimerIntervalRef.current)
+      if (idleSuspendTimerRef.current) clearTimeout(idleSuspendTimerRef.current)
       if (audioElRef.current) {
         audioElRef.current.pause()
         audioElRef.current.src = ''
