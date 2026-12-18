@@ -7,471 +7,308 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
       rel="stylesheet"
     />
-    <style>
-      :root {
-        --bg: #070709;
-        --border: #1e1e24;
-        --text: #f4f4f5;
-        --muted: #a1a1aa;
-        --font-sans: 'Plus Jakarta Sans', -apple-system, sans-serif;
-        --font-mono: 'JetBrains Mono', monospace;
-      }
-
-      * {
-        margin: 0;
-        padding: 0;
-        box-sizing: border-box;
-      }
-
-      body {
-        background: var(--bg);
-        color: var(--text);
-        font-family: var(--font-sans);
-        line-height: 1.5;
-        -webkit-font-smoothing: antialiased;
-        overflow-x: hidden;
-        position: relative;
-      }
-
-      /* Animated Ambient Fluid Background Orbs */
-      .bg-glow {
-        position: fixed;
-        top: 0;
-        left: 0;
-        width: 100vw;
-        height: 100vh;
-        z-index: -1;
-        overflow: hidden;
-        pointer-events: none;
-      }
-
-      .orb {
-        position: absolute;
-        border-radius: 50%;
-        filter: blur(120px);
-        opacity: 0.22;
-        animation: floatFluid 18s ease-in-out infinite alternate;
-      }
-
-      .orb-1 {
-        width: 500px;
-        height: 500px;
-        background: radial-gradient(circle, #6366f1 0%, rgba(99, 102, 241, 0) 70%);
-        top: -10%;
-        left: -10%;
-      }
-
-      .orb-2 {
-        width: 600px;
-        height: 600px;
-        background: radial-gradient(circle, #a855f7 0%, rgba(168, 85, 247, 0) 70%);
-        bottom: 10%;
-        right: -15%;
-        animation-delay: -5s;
-        animation-duration: 22s;
-      }
-
-      .orb-3 {
-        width: 450px;
-        height: 450px;
-        background: radial-gradient(circle, #3b82f6 0%, rgba(59, 130, 246, 0) 70%);
-        top: 40%;
-        left: 30%;
-        animation-delay: -10s;
-        animation-duration: 25s;
-      }
-
-      @keyframes floatFluid {
-        0% {
-          transform: translate(0, 0) scale(1);
-        }
-        50% {
-          transform: translate(60px, 80px) scale(1.15);
-        }
-        100% {
-          transform: translate(-40px, 40px) scale(0.9);
-        }
-      }
-
-      .container {
-        max-width: 1100px;
-        margin: 0 auto;
-        padding: 0 24px;
-      }
-
-      header {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 48px 0 24px;
-        position: relative;
-      }
-
-      .brand {
-        display: flex;
-        justify-content: center;
-        align-items: center;
-        text-decoration: none;
-      }
-
-      .brand-icon {
-        height: 90px;
-        width: auto;
-        object-fit: contain;
-        transition: transform 0.3s ease;
-        filter: drop-shadow(0 0 25px rgba(255, 255, 255, 0.15));
-      }
-
-      .brand-icon:hover {
-        transform: scale(1.04);
-      }
-
-      nav {
-        position: absolute;
-        right: 0;
-        display: flex;
-        gap: 24px;
-      }
-
-      nav a {
-        color: var(--muted);
-        text-decoration: none;
-        font-size: 14px;
-        font-weight: 600;
-        transition: color 0.15s ease;
-      }
-      nav a:hover {
-        color: var(--text);
-      }
-
-      /* Hero Section */
-      .hero {
-        padding: 48px 0 40px;
-        display: flex;
-        justify-content: space-between;
-        align-items: flex-end;
-        gap: 32px;
-      }
-
-      .hero-text h1 {
-        font-size: clamp(32px, 5vw, 60px);
-        font-weight: 800;
-        letter-spacing: -1.8px;
-        line-height: 1.08;
-        margin-bottom: 16px;
-        background: linear-gradient(180deg, #ffffff 0%, #a1a1aa 100%);
-        -webkit-background-clip: text;
-        -webkit-text-fill-color: transparent;
-      }
-
-      .hero-text p {
-        color: var(--muted);
-        font-size: 18px;
-        max-width: 520px;
-      }
-
-      .cta-group {
-        display: flex;
-        gap: 12px;
-        flex-wrap: wrap;
-      }
-
-      .btn {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        gap: 8px;
-        padding: 12px 24px;
-        border-radius: 10px;
-        font-size: 14px;
-        font-weight: 700;
-        text-decoration: none;
-        transition: all 0.2s ease;
-        cursor: pointer;
-        border: none;
-      }
-
-      .btn-primary {
-        background: var(--text);
-        color: var(--bg);
-        box-shadow: 0 4px 20px rgba(255, 255, 255, 0.15);
-      }
-      .btn-primary:hover {
-        opacity: 0.9;
-        transform: translateY(-2px);
-        box-shadow: 0 6px 24px rgba(255, 255, 255, 0.25);
-      }
-
-      .btn-secondary {
-        background: rgba(255, 255, 255, 0.03);
-        color: var(--text);
-        border: 1px solid var(--border);
-        backdrop-filter: blur(10px);
-      }
-      .btn-secondary:hover {
-        background: rgba(255, 255, 255, 0.08);
-        transform: translateY(-2px);
-      }
-
-      /* Interactive Floating Layout Stage */
-      .showcase-stage {
-        display: flex;
-        flex-direction: column;
-        gap: 24px;
-        margin: 40px 0 100px;
-        perspective: 1200px;
-      }
-
-      .top-row {
-        display: flex;
-        gap: 24px;
-        width: 100%;
-      }
-
-      .float-slot {
-        position: relative;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
-      }
-
-      .float-slot img {
-        width: 100%;
-        height: auto;
-        object-fit: contain;
-        display: block;
-        filter: drop-shadow(0 30px 50px rgba(0, 0, 0, 0.85));
-        border-radius: 14px;
-      }
-
-      /* Top 2 Items */
-      .top-row .float-slot:first-child {
-        flex: 2;
-      }
-      .top-row .float-slot:last-child {
-        flex: 1;
-      }
-
-      .rotate-left {
-        animation: floatRotateLeft 7s ease-in-out infinite;
-      }
-
-      .rotate-right {
-        animation: floatRotateRight 8s ease-in-out infinite;
-      }
-
-      /* Bottom Main Showcase */
-      .main-showcase {
-        width: 100%;
-        margin-top: -20px;
-        z-index: 2;
-        animation: floatMain 9s ease-in-out infinite;
-      }
-
-      /* Smooth Floating Sequences */
-      @keyframes floatRotateLeft {
-        0% {
-          transform: translateY(0px) rotate(-3.5deg) rotateX(3deg);
-        }
-        50% {
-          transform: translateY(-16px) rotate(-1.5deg) rotateX(1deg);
-        }
-        100% {
-          transform: translateY(0px) rotate(-3.5deg) rotateX(3deg);
-        }
-      }
-
-      @keyframes floatRotateRight {
-        0% {
-          transform: translateY(0px) rotate(4deg) rotateX(3deg);
-        }
-        50% {
-          transform: translateY(-18px) rotate(2deg) rotateX(1deg);
-        }
-        100% {
-          transform: translateY(0px) rotate(4deg) rotateX(3deg);
-        }
-      }
-
-      @keyframes floatMain {
-        0% {
-          transform: translateY(0px) scale(1);
-        }
-        50% {
-          transform: translateY(-12px) scale(1.01);
-        }
-        100% {
-          transform: translateY(0px) scale(1);
-        }
-      }
-
-      footer {
-        border-top: 1px solid var(--border);
-        padding: 32px 0;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        font-size: 13px;
-        color: var(--muted);
-      }
-
-      footer a {
-        color: var(--muted);
-        text-decoration: none;
-      }
-      footer a:hover {
-        color: var(--text);
-      }
-
-      /* Responsive Media Queries */
-      @media (max-width: 900px) {
-        header {
-          flex-direction: column;
-          gap: 16px;
-          padding: 32px 0 16px;
-        }
-        nav {
-          position: static;
-        }
-        .top-row {
-          flex-direction: column;
-        }
-        .main-showcase {
-          margin-top: 0;
-        }
-        .rotate-left,
-        .rotate-right {
-          animation: floatMain 6s ease-in-out infinite;
-        }
-      }
-
-      @media (max-width: 768px) {
-        .container {
-          padding: 0 16px;
-        }
-        .hero {
-          flex-direction: column;
-          align-items: flex-start;
-          padding: 24px 0 32px;
-          gap: 24px;
-        }
-        .cta-group {
-          width: 100%;
-          flex-direction: column;
-        }
-        .btn {
-          width: 100%;
-        }
-        .hero-text p {
-          font-size: 16px;
-        }
-        .brand-icon {
-          height: 70px;
-        }
-        .showcase-stage {
-          margin: 24px 0 60px;
-          gap: 16px;
-        }
-        footer {
-          flex-direction: column;
-          gap: 16px;
-          text-align: center;
-        }
-      }
-
-      @media (max-width: 480px) {
-        .orb-1,
-        .orb-2,
-        .orb-3 {
-          width: 300px;
-          height: 300px;
-          filter: blur(80px);
-        }
-      }
-    </style>
+    <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
-    <!-- Fluid Background Canvas Orbs -->
-    <div class="bg-glow">
-      <div class="orb orb-1"></div>
-      <div class="orb orb-2"></div>
-      <div class="orb orb-3"></div>
-    </div>
-
     <div class="container">
       <header>
-        <a href="#" class="brand">
+        <a href="#" class="brand" aria-label="omus home">
           <img
             src="https://raw.githubusercontent.com/bubu07codes/omus/refs/heads/master/src/renderer/public/logo.svg"
             alt="omus"
             class="brand-icon"
-            onerror="this.style.display = 'none'"
           />
         </a>
+        <nav>
+          <a href="#features">Features</a>
+          <a href="#compare">Compare</a>
+          <a href="#faq">FAQ</a>
+          <a href="https://github.com/bubu07codes/omus" target="_blank" rel="noopener noreferrer">
+            GitHub
+          </a>
+        </nav>
       </header>
 
-      <section class="hero">
-        <div class="hero-text">
-          <h1>Stream music offline.<br />Simply.</h1>
-          <p>
-            A fast and fun local music streaming desktop app.
-            <span style="display: block">No tracking, no bloat, no heavy usage.</span>
-          </p>
-        </div>
-        <div class="cta-group">
-          <a
-            class="btn btn-primary"
-            href="https://github.com/bubu07codes/omus/releases/latest/download/install-omus.exe"
-          >
-            Download for Windows
-          </a>
-          <a class="btn btn-secondary" href="https://github.com/bubu07codes/omus" target="_blank">
-            Source Code
-          </a>
-        </div>
-      </section>
-
-      <section id="features" class="showcase-stage">
-        <div class="top-row">
-          <div class="float-slot rotate-left">
-            <img
-              src="https://raw.githubusercontent.com/bubu07codes/omus/master/github-assets/appgif1.3.0.gif"
-              alt="omus lyrics demo"
-            />
+      <main>
+        <section class="hero reveal">
+          <div class="hero-text">
+            <h1>Stream music offline.<br />Simply.</h1>
+            <p>
+              A fast local music player for desktop. No tracking, no bloat, no heavy usage.
+            </p>
           </div>
-
-          <div class="float-slot rotate-right">
-            <img
-              src="https://raw.githubusercontent.com/bubu07codes/omus/master/github-assets/fullscreen-mini-showcase-v1.3.0.gif"
-              alt="omus fullscreen mini demo"
-              onerror="this.style.display = 'none'"
-            />
+          <div class="hero-actions">
+            <div class="cta-group">
+              <a
+                class="btn btn-primary"
+                href="https://github.com/bubu07codes/omus/releases/latest/download/install-omus.exe"
+              >
+                Download for Windows
+              </a>
+              <a
+                class="btn btn-secondary"
+                href="https://github.com/bubu07codes/omus"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Source Code
+              </a>
+            </div>
           </div>
-        </div>
+        </section>
 
-        <div class="float-slot main-showcase">
+        <section class="showcase">
+          <div class="showcase-top">
+            <button type="button" class="media-card reveal" data-zoom>
+              <img
+                src="https://raw.githubusercontent.com/bubu07codes/omus/master/github-assets/appgif1.3.0.gif"
+                alt="omus synced lyrics view"
+              />
+            </button>
+            <button type="button" class="media-card reveal" data-delay="100" data-zoom>
+              <img
+                src="https://raw.githubusercontent.com/bubu07codes/omus/master/github-assets/fullscreen-mini-showcase-v1.3.0.gif"
+                alt="omus fullscreen and mini player"
+              />
+            </button>
+          </div>
+          <button type="button" class="media-card media-main reveal" data-delay="120" data-zoom>
+            <img
+              src="https://raw.githubusercontent.com/bubu07codes/omus/master/github-assets/showcase1.9.0.webp"
+              alt="omus desktop interface"
+            />
+          </button>
+        </section>
+
+        <section id="features" class="section">
+          <div class="section-head reveal">
+            <h2>Everything you need. Nothing you don't.</h2>
+            <p>Built around your local library so playback stays instant.</p>
+          </div>
+          <div class="feature-grid">
+            <div class="feature-item reveal" data-delay="0">
+              <h3>Synced lyrics</h3>
+              <p>Real-time lyrics via LRCLIB, available in the main view and fullscreen mode.</p>
+            </div>
+            <div class="feature-item reveal" data-delay="60">
+              <h3>Audio &amp; video</h3>
+              <p>Play your local audio and video files directly from disk with zero conversion.</p>
+            </div>
+            <div class="feature-item reveal" data-delay="120">
+              <h3>Equalizer &amp; crossfade</h3>
+              <p>Tune your sound with a built-in equalizer and smooth transitions between tracks.</p>
+            </div>
+            <div class="feature-item reveal" data-delay="0">
+              <h3>Instant search</h3>
+              <p>Hit <kbd>Ctrl</kbd> <kbd>K</kbd> to jump to any track, artist, album, or playlist.</p>
+            </div>
+            <div class="feature-item reveal" data-delay="60">
+              <h3>Fullscreen &amp; themes</h3>
+              <p>Switch between full desktop, mini player, fullscreen lyrics, and custom themes.</p>
+            </div>
+            <div class="feature-item reveal" data-delay="120">
+              <h3>Discord Rich Presence</h3>
+              <p>Show what you are listening to on Discord, or turn it off in one click.</p>
+            </div>
+          </div>
+        </section>
+
+        <section id="compare" class="section">
+          <div class="section-head reveal">
+            <h2>Simple, unlike the rest.</h2>
+            <p>Most music apps got bloated with feeds, upsells, and background tracking.</p>
+          </div>
+          <div class="compare-table reveal">
+            <div class="compare-row compare-header">
+              <span></span>
+              <span class="col-omus">omus</span>
+              <span class="col-other">Other players</span>
+            </div>
+            <div class="compare-row">
+              <span class="row-label">Account required</span>
+              <span class="col-omus">No</span>
+              <span class="col-other">Yes</span>
+            </div>
+            <div class="compare-row">
+              <span class="row-label">Works 100% offline</span>
+              <span class="col-omus">Always</span>
+              <span class="col-other">Limited or paid</span>
+            </div>
+            <div class="compare-row">
+              <span class="row-label">Ads &amp; upsells</span>
+              <span class="col-omus">None</span>
+              <span class="col-other">Everywhere</span>
+            </div>
+            <div class="compare-row">
+              <span class="row-label">Tracking &amp; telemetry</span>
+              <span class="col-omus">Zero</span>
+              <span class="col-other">Always on</span>
+            </div>
+            <div class="compare-row">
+              <span class="row-label">Price</span>
+              <span class="col-omus">Free &amp; open source</span>
+              <span class="col-other">Monthly subscription</span>
+            </div>
+          </div>
+        </section>
+
+        <section id="faq" class="section">
+          <div class="section-head reveal">
+            <h2>Frequently asked questions</h2>
+            <p>Quick answers before you download.</p>
+          </div>
+          <div class="faq-list">
+            <div class="faq-item reveal" data-delay="0">
+              <button type="button" class="faq-trigger" aria-expanded="false">
+                <span>Is omus completely free?</span>
+                <span class="faq-icon" aria-hidden="true">+</span>
+              </button>
+              <div class="faq-panel">
+                <p>Yes. omus is free and open source with no subscriptions, ads, or locked features.</p>
+              </div>
+            </div>
+            <div class="faq-item reveal" data-delay="50">
+              <button type="button" class="faq-trigger" aria-expanded="false">
+                <span>Does it work without an internet connection?</span>
+                <span class="faq-icon" aria-hidden="true">+</span>
+              </button>
+              <div class="faq-panel">
+                <p>Playback is 100% offline from your local files. Internet is only used if you fetch synced lyrics via LRCLIB or use Discord Rich Presence.</p>
+              </div>
+            </div>
+            <div class="faq-item reveal" data-delay="100">
+              <button type="button" class="faq-trigger" aria-expanded="false">
+                <span>What file formats are supported?</span>
+                <span class="faq-icon" aria-hidden="true">+</span>
+              </button>
+              <div class="faq-panel">
+                <p>Common local audio and video formats like MP3, FLAC, WAV, OGG, M4A, and MP4 play directly from your folders.</p>
+              </div>
+            </div>
+            <div class="faq-item reveal" data-delay="150">
+              <button type="button" class="faq-trigger" aria-expanded="false">
+                <span>Does omus collect any data?</span>
+                <span class="faq-icon" aria-hidden="true">+</span>
+              </button>
+              <div class="faq-panel">
+                <p>No tracking, no analytics, and no account required. Everything stays on your machine.</p>
+              </div>
+            </div>
+            <div class="faq-item reveal" data-delay="200">
+              <button type="button" class="faq-trigger" aria-expanded="false">
+                <span>Where can I report bugs or suggest features?</span>
+                <span class="faq-icon" aria-hidden="true">+</span>
+              </button>
+              <div class="faq-panel">
+                <p>Open an issue or pull request directly on the GitHub repository.</p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="bottom-cta reveal">
+          <div class="bottom-cta-text">
+            <h2>Try omus</h2>
+            <p>Free, open source, and ready in seconds.</p>
+          </div>
+          <div class="cta-group">
+            <a
+              class="btn btn-primary"
+              href="https://github.com/bubu07codes/omus/releases/latest/download/install-omus.exe"
+            >
+              Download for Windows
+            </a>
+            <a
+              class="btn btn-secondary"
+              href="https://github.com/bubu07codes/omus/releases"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              All Releases
+            </a>
+          </div>
+        </section>
+      </main>
+
+      <footer class="footer-card reveal">
+        <div class="footer-brand">
           <img
-            src="https://raw.githubusercontent.com/bubu07codes/omus/master/github-assets/showcase1.7.0.webp"
-            alt="omus full showcase"
-            onerror="this.style.display = 'none'"
+            src="https://raw.githubusercontent.com/bubu07codes/omus/refs/heads/master/src/renderer/public/logo.svg"
+            alt="omus"
+            class="footer-logo"
           />
         </div>
-      </section>
-
-      <footer>
-        <span>omus 2026</span>
-        <div>
-          <a href="https://github.com/bubu07codes/omus" target="_blank">Source Code</a>
-          <span style="margin: 0 8px">·</span>
-          <a href="https://github.com/bubu07codes/omus/blob/master/LICENSE" target="_blank"
-            >License</a
-          >
+        <div class="footer-right">
+          <div class="footer-nav">
+            <a href="#features">Features</a>
+            <a href="#compare">Compare</a>
+            <a href="#faq">FAQ</a>
+            <a
+              href="https://github.com/bubu07codes/omus/releases"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Releases
+            </a>
+            <a
+              href="https://github.com/bubu07codes/omus/blob/master/LICENSE"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              License
+            </a>
+          </div>
+          <div class="footer-icons">
+            <a
+              href="https://github.com/bubu07codes/omus"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="GitHub"
+              title="GitHub"
+            >
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path
+                  d="M12 .5A11.5 11.5 0 0 0 .5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56v-2.16c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.29 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.09 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.06.78 2.13v3.16c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12 11.5 11.5 0 0 0 12 .5Z"
+                />
+              </svg>
+            </a>
+            <a
+              href="https://github.com/bubu07codes/omus/releases/latest/download/install-omus.exe"
+              aria-label="Download"
+              title="Download for Windows"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3v12" />
+                <path d="m7 10 5 5 5-5" />
+                <path d="M5 21h14" />
+              </svg>
+            </a>
+            <a
+              href="https://github.com/bubu07codes/omus/issues"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Issues"
+              title="Report an issue"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" />
+                <line x1="12" y1="8" x2="12" y2="12" />
+                <line x1="12" y1="16" x2="12.01" y2="16" />
+              </svg>
+            </a>
+          </div>
+          <span class="footer-copy">© 2026 omus. Open source software.</span>
         </div>
       </footer>
     </div>
+
+    <div class="lightbox" id="lightbox" aria-hidden="true">
+      <img src="" alt="" id="lightbox-img" />
+    </div>
+
+    <script src="script.js"></script>
   </body>
 </html>
