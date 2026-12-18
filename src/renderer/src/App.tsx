@@ -148,6 +148,8 @@ const TITLEBAR_H = IS_WINDOWS ? 40 : 0
 
 interface SavedSettings {
   themeId?: string
+  accentMode?: 'auto' | 'theme' | 'custom'
+  customAccentColor?: string
   customCss?: string
   fontName?: string
   animId?: string
@@ -783,6 +785,8 @@ export default function App() {
 
   // ---- Theme & Appearance ----
   const [currentTheme, setCurrentTheme] = useState<Theme>(PRESET_THEMES[0])
+  const [accentMode, setAccentMode] = useState<'auto' | 'theme' | 'custom'>('auto')
+  const [customAccentColor, setCustomAccentColor] = useState<string>('#ffffff')
   const [customCssInput, setCustomCssInput] = useState('')
   const [currentFont, setCurrentFont] = useState<string>('Original')
   const [animId, setAnimId] = useState<string>('playful')
@@ -1508,6 +1512,17 @@ export default function App() {
           if (saved) {
             const theme = PRESET_THEMES.find((t) => t.id === saved.themeId)
             if (theme) setCurrentTheme({ ...theme, customCss: saved.customCss || '' })
+            if (
+              saved.accentMode === 'auto' ||
+              saved.accentMode === 'theme' ||
+              saved.accentMode === 'custom'
+            )
+              setAccentMode(saved.accentMode)
+            if (
+              typeof saved.customAccentColor === 'string' &&
+              /^#[0-9a-f]{3,8}$/i.test(saved.customAccentColor)
+            )
+              setCustomAccentColor(saved.customAccentColor)
             if (saved.customCss) setCustomCssInput(saved.customCss)
             if (saved.fontName) setCurrentFont(saved.fontName)
             if (saved.animId) setAnimId(saved.animId)
@@ -1795,6 +1810,8 @@ export default function App() {
   const buildSettings = useCallback(
     () => ({
       themeId: currentTheme.id,
+      accentMode,
+      customAccentColor,
       customCss: currentTheme.customCss || '',
       fontName: currentFont,
       animId,
@@ -1855,6 +1872,8 @@ export default function App() {
     }),
     [
       currentTheme,
+      accentMode,
+      customAccentColor,
       currentFont,
       animId,
       libraryLayout,
@@ -1946,6 +1965,8 @@ export default function App() {
     return () => clearTimeout(handle)
   }, [
     currentTheme,
+    accentMode,
+    customAccentColor,
     currentFont,
     animId,
     libraryLayout,
@@ -3003,6 +3024,8 @@ export default function App() {
   // ---- Reset Settings ----
   const handleResetSettings = () => {
     setCurrentTheme(PRESET_THEMES[0])
+    setAccentMode('auto')
+    setCustomAccentColor('#ffffff')
     setCustomCssInput('')
     setCurrentFont('Original')
     setAnimId('modern')
@@ -3309,7 +3332,7 @@ export default function App() {
     [homeRecentlyPlayed, homeHeroTrack?.id, currentTrack?.id]
   )
 
-  const artAccent = useCoverAccentColor(currentTrack?.cover)
+  const artAccent = useCoverAccentColor(accentMode === 'auto' ? currentTrack?.cover : undefined)
 
   // Quick Action handlers for Home Screen
   const handleShuffleAll = useCallback(() => {
@@ -3440,15 +3463,29 @@ export default function App() {
   const fluidAnimDuration =
     fluidBgSpeed === 'dynamic' ? '14s' : fluidBgSpeed === 'calm' ? '34s' : '22s'
 
+  const resolvedAccent = accentMode === 'custom' ? customAccentColor : currentTheme.accent
+  const resolvedArtAccent =
+    accentMode === 'auto'
+      ? artAccent || currentTheme.accent
+      : accentMode === 'custom'
+        ? customAccentColor
+        : currentTheme.accent
+  const resolvedArtTint =
+    accentMode === 'auto' && artAccent
+      ? `color-mix(in srgb, ${artAccent} 14%, transparent)`
+      : accentMode === 'custom'
+        ? `color-mix(in srgb, ${customAccentColor} 14%, transparent)`
+        : 'transparent'
+
   const rootStyle = {
     '--bg': currentTheme.bg,
     '--sidebar-bg': currentTheme.sidebarBg,
     '--card-bg': currentTheme.cardBg,
     '--text-primary': currentTheme.textPrimary,
     '--text-secondary': currentTheme.textSecondary,
-    '--accent': currentTheme.accent,
-    '--art-accent': artAccent || currentTheme.accent,
-    '--art-tint': artAccent ? `color-mix(in srgb, ${artAccent} 14%, transparent)` : 'transparent',
+    '--accent': resolvedAccent,
+    '--art-accent': resolvedArtAccent,
+    '--art-tint': resolvedArtTint,
     '--transition': uiTransition,
     '--font': activeFontFamily,
     '--titlebar-h': `${TITLEBAR_H}px`
@@ -6362,6 +6399,112 @@ export default function App() {
                           </button>
                         ))}
                       </div>
+                    </div>
+                    <div className="settings-section">
+                      <label className="lbl-caps" style={{ fontSize: 12, marginBottom: 4 }}>
+                        Accent Color
+                      </label>
+                      <span
+                        style={{
+                          fontSize: 11,
+                          color: 'var(--text-secondary)',
+                          display: 'block',
+                          marginBottom: 12
+                        }}
+                      >
+                        Match the playing track&apos;s cover art, keep your theme&apos;s default, or
+                        pick a custom color.
+                      </span>
+                      <div className="seg" style={{ maxWidth: 420 }}>
+                        {(
+                          [
+                            { id: 'auto', label: 'Auto (Cover)' },
+                            { id: 'theme', label: 'Theme Default' },
+                            { id: 'custom', label: 'Custom' }
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            data-active={accentMode === opt.id}
+                            onClick={() => setAccentMode(opt.id)}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                      {accentMode === 'custom' && (
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            flexWrap: 'wrap',
+                            gap: 10,
+                            marginTop: 14
+                          }}
+                        >
+                          {[
+                            '#ffffff',
+                            '#a78bfa',
+                            '#38bdf8',
+                            '#34d399',
+                            '#fb7185',
+                            '#fbbf24',
+                            '#fb923c'
+                          ].map((hex) => (
+                            <button
+                              key={hex}
+                              type="button"
+                              title={hex}
+                              onClick={() => setCustomAccentColor(hex)}
+                              style={{
+                                width: 26,
+                                height: 26,
+                                borderRadius: '50%',
+                                background: hex,
+                                border:
+                                  customAccentColor.toLowerCase() === hex
+                                    ? '2px solid var(--text-primary)'
+                                    : '1px solid rgba(255,255,255,0.22)',
+                                boxShadow:
+                                  customAccentColor.toLowerCase() === hex
+                                    ? '0 0 0 2px var(--bg)'
+                                    : 'none',
+                                cursor: 'pointer',
+                                padding: 0
+                              }}
+                            />
+                          ))}
+                          <label
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 8,
+                              padding: '4px 10px',
+                              borderRadius: 999,
+                              background: 'var(--glass-bg)',
+                              border: '1px solid var(--hairline)',
+                              fontSize: 12,
+                              fontWeight: 600,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            <input
+                              type="color"
+                              value={customAccentColor}
+                              onChange={(e) => setCustomAccentColor(e.target.value)}
+                              style={{
+                                width: 18,
+                                height: 18,
+                                border: 'none',
+                                padding: 0,
+                                background: 'transparent',
+                                cursor: 'pointer'
+                              }}
+                            />
+                            <span>{customAccentColor.toUpperCase()}</span>
+                          </label>
+                        </div>
+                      )}
                     </div>
                     <div className="settings-section">
                       <div
