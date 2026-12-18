@@ -21,7 +21,7 @@
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/bubu07codes/omus/master/github-assets/appgif1.3.0.gif" width="47%" alt="omus preview 1" />
-  <img src="https://raw.githubusercontent.com/bubu07codes/omus/master/github-assets/showcase1.7.0.webp" width="50%" alt="omus preview 2" />
+  <img src="https://raw.githubusercontent.com/bubu07codes/omus/master/github-assets/showcase1.9.0.webp" width="50%" alt="omus preview 2" />
 </p>
 
 ---
