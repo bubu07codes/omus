@@ -68,7 +68,10 @@ import {
   PanelLeftOpen,
   PictureInPicture2,
   ChevronUp,
-  ChevronDown
+  ChevronDown,
+  Compass,
+  Disc3,
+  Settings
 } from 'lucide-react'
 import {
   Track,
@@ -490,7 +493,18 @@ export default function App() {
   const [railCollapsed, setRailCollapsed] = useState(false)
   const [railWidth, setRailWidth] = useState(70)
   const [railResizing, setRailResizing] = useState(false)
-  const DEFAULT_SIDEBAR_ORDER = ['home', 'library', 'playlists', 'lyrics', 'liked']
+  const DEFAULT_SIDEBAR_ORDER = [
+    'home',
+    'library',
+    'playlists',
+    'lyrics',
+    'liked',
+    'albums',
+    'discover',
+    'queue',
+    'settings'
+  ]
+  const DEFAULT_SIDEBAR_HIDDEN = ['albums', 'discover', 'queue', 'settings']
   const [sidebarOrder, setSidebarOrder] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem('omus-sidebar-order')
@@ -509,16 +523,24 @@ export default function App() {
   })
   const [sidebarHidden, setSidebarHidden] = useState<string[]>(() => {
     try {
+      const migrated = localStorage.getItem('omus-sidebar-v2') === '1'
       const raw = localStorage.getItem('omus-sidebar-hidden')
       if (raw) {
         const parsed = JSON.parse(raw)
-        if (Array.isArray(parsed))
-          return parsed.filter((id): id is string => typeof id === 'string')
+        if (Array.isArray(parsed)) {
+          const clean = parsed.filter((id): id is string => typeof id === 'string')
+          if (!migrated) {
+            localStorage.setItem('omus-sidebar-v2', '1')
+            return Array.from(new Set([...clean, ...DEFAULT_SIDEBAR_HIDDEN]))
+          }
+          return clean
+        }
       }
+      localStorage.setItem('omus-sidebar-v2', '1')
     } catch {
       /* ignore */
     }
-    return []
+    return [...DEFAULT_SIDEBAR_HIDDEN]
   })
   const [showSidebarPlaylists, setShowSidebarPlaylists] = useState<boolean>(() => {
     return localStorage.getItem('omus-show-sidebar-playlists') !== 'false'
@@ -3641,6 +3663,66 @@ export default function App() {
                   </button>
                 )
               }
+              if (id === 'albums') {
+                return (
+                  <button
+                    key="albums"
+                    className="rail-btn"
+                    data-active={view === 'library' && !likedOnly && libraryLayout === 'group'}
+                    onClick={() => {
+                      setLikedOnly(false)
+                      setLibraryLayout('group')
+                      navigateView('library')
+                    }}
+                    title="Albums"
+                  >
+                    <Disc3 size={19} />
+                    <span className="lbl">Albums</span>
+                  </button>
+                )
+              }
+              if (id === 'discover') {
+                return (
+                  <button
+                    key="discover"
+                    className="rail-btn"
+                    data-active={view === 'discover'}
+                    onClick={() => navigateView('discover')}
+                    title="Discover"
+                  >
+                    <Compass size={19} />
+                    <span className="lbl">Discover</span>
+                  </button>
+                )
+              }
+              if (id === 'queue') {
+                return (
+                  <button
+                    key="queue"
+                    className="rail-btn"
+                    data-active={view === 'queue'}
+                    onClick={() => navigateView('queue')}
+                    title="Queue"
+                  >
+                    <ListOrdered size={19} />
+                    <span className="lbl">Queue</span>
+                  </button>
+                )
+              }
+              if (id === 'settings') {
+                return (
+                  <button
+                    key="settings"
+                    className="rail-btn"
+                    data-active={view === 'settings'}
+                    onClick={() => navigateView('settings')}
+                    title="Settings"
+                  >
+                    <Settings size={19} />
+                    <span className="lbl">Settings</span>
+                  </button>
+                )
+              }
               const item = NAV_ITEMS.find((n) => n.id === id)
               if (!item) return null
               const { label, IconComp } = item
@@ -3648,9 +3730,20 @@ export default function App() {
                 <button
                   key={id}
                   className="rail-btn"
-                  data-active={id === 'library' ? view === 'library' && !likedOnly : view === id}
+                  data-active={
+                    id === 'library'
+                      ? view === 'library' &&
+                        !likedOnly &&
+                        (sidebarHidden.includes('albums') || libraryLayout !== 'group')
+                      : view === id
+                  }
                   onClick={() => {
-                    if (id === 'library') setLikedOnly(false)
+                    if (id === 'library') {
+                      setLikedOnly(false)
+                      if (libraryLayout === 'group' && !sidebarHidden.includes('albums')) {
+                        setLibraryLayout('table')
+                      }
+                    }
                     navigateView(item.id)
                   }}
                 >
@@ -6729,8 +6822,8 @@ export default function App() {
                             className="btn btn-ghost"
                             style={{ padding: '6px 12px', fontSize: 12 }}
                             onClick={() => {
-                              setSidebarOrder(['home', 'library', 'playlists', 'lyrics', 'liked'])
-                              setSidebarHidden([])
+                              setSidebarOrder([...DEFAULT_SIDEBAR_ORDER])
+                              setSidebarHidden([...DEFAULT_SIDEBAR_HIDDEN])
                             }}
                           >
                             Reset sidebar
@@ -6743,7 +6836,11 @@ export default function App() {
                               library: 'Library',
                               playlists: 'Playlists',
                               lyrics: 'Lyrics',
-                              liked: 'Liked'
+                              liked: 'Liked',
+                              albums: 'Albums',
+                              discover: 'Discover',
+                              queue: 'Queue',
+                              settings: 'Settings'
                             }
                             const isHidden = sidebarHidden.includes(id)
                             const isProtected = id === 'home'
