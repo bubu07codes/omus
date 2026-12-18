@@ -2299,7 +2299,7 @@ export const GLOBAL_CSS = `
     border: 1px solid rgba(255,255,255,0.14);
     box-shadow: inset 0 1px 0 rgba(255,255,255,0.14), 0 16px 40px rgba(0,0,0,0.6);
     display: flex; flex-direction: column; justify-content: space-between;
-    padding: 10px 12px 16px; gap: 8px;
+    padding: 12px 14px 16px; gap: 10px;
     overflow: hidden; user-select: none;
   }
   .mini-bg-blur {
@@ -2321,20 +2321,30 @@ export const GLOBAL_CSS = `
   }
 
   .mini-main {
-    display: flex; align-items: center; gap: 11px;
-    height: 46px; flex-shrink: 0; min-width: 0;
+    display: flex; align-items: center; gap: 12px;
+    height: 48px; flex-shrink: 0; min-width: 0;
     -webkit-app-region: drag; cursor: grab;
+    transition: gap 0.22s var(--spring-soft);
   }
   .mini-main:active { cursor: grabbing; }
+  .mini-player.blend:not(.show):not(.has-lyrics) {
+    gap: 0;
+  }
+  .mini-player.blend:not(.show):not(.has-lyrics) .mini-main {
+    flex: 1; height: auto; gap: 14px;
+  }
 
   .mini-art {
     -webkit-app-region: no-drag; cursor: pointer;
-    width: 46px; height: 46px; border-radius: 10px; overflow: hidden;
+    width: 48px; height: 48px; border-radius: 10px; overflow: hidden;
     flex-shrink: 0; position: relative;
     background: rgba(255,255,255,0.08);
     border: 1px solid rgba(255,255,255,0.16);
     box-shadow: 0 4px 14px rgba(0,0,0,0.4);
-    transition: transform 0.16s ease;
+    transition: width 0.24s var(--spring-soft), height 0.24s var(--spring-soft), border-radius 0.24s ease, transform 0.16s ease;
+  }
+  .mini-player.blend:not(.show):not(.has-lyrics) .mini-art {
+    width: 78px; height: 78px; border-radius: 12px;
   }
   .mini-art:hover { transform: scale(1.04); }
   .mini-art img { width: 100%; height: 100%; object-fit: cover; object-position: center; display: block; }
@@ -2360,22 +2370,33 @@ export const GLOBAL_CSS = `
 
   .mini-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; }
   .mini-title {
-    font-size: 14px; font-weight: 800; color: #fff; letter-spacing: -0.2px;
+    font-size: 14.5px; font-weight: 800; color: #fff; letter-spacing: -0.2px;
     line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    transition: font-size 0.22s var(--spring-soft);
   }
   .mini-artist {
     font-size: 12px; font-weight: 600; color: rgba(255,255,255,0.68);
     line-height: 1.25; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    transition: font-size 0.22s var(--spring-soft), margin-top 0.22s ease;
+  }
+  .mini-player.blend:not(.show):not(.has-lyrics) .mini-title {
+    font-size: 17px;
+    white-space: normal;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  }
+  .mini-player.blend:not(.show):not(.has-lyrics) .mini-artist {
+    font-size: 13.5px; margin-top: 4px;
   }
 
   .mini-bar {
     display: flex; align-items: center; justify-content: space-between;
-    height: 28px; flex-shrink: 0;
-    transition: opacity 0.2s ease, transform 0.2s ease;
+    height: 30px; flex-shrink: 0; overflow: hidden;
+    transition: height 0.22s var(--spring-soft), opacity 0.18s ease, transform 0.22s var(--spring-soft);
   }
   .mini-player.blend:not(.show) .mini-bar {
+    height: 0;
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(6px);
     pointer-events: none;
   }
   .mini-utility-row {
@@ -2431,21 +2452,29 @@ export const GLOBAL_CSS = `
 
   .mini-lyrics-box {
     flex: 1; min-height: 0;
-    display: flex; flex-direction: column; justify-content: center; gap: 4px;
-    padding: 8px 11px; border-radius: 10px;
+    display: flex; flex-direction: column; justify-content: center; gap: 5px;
+    padding: 10px 12px; border-radius: 10px;
     background: rgba(255,255,255,0.07);
     border: 1px solid rgba(255,255,255,0.1);
     overflow: hidden;
   }
   .mini-lyric-active {
-    font-size: 12.5px; font-weight: 800; color: #fff;
+    font-size: 13.5px; font-weight: 800; color: #fff;
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
-    overflow: hidden; line-height: 1.3;
+    overflow: hidden; line-height: 1.35;
+    transition: font-size 0.2s ease;
   }
   .mini-lyric-next {
-    font-size: 11px; font-weight: 600; color: rgba(255,255,255,0.58);
+    font-size: 11.5px; font-weight: 600; color: rgba(255,255,255,0.58);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    line-height: 1.25;
+    line-height: 1.3;
+  }
+  .mini-player.blend.has-lyrics:not(.show) .mini-lyric-active {
+    font-size: 14.5px;
+    -webkit-line-clamp: 3;
+  }
+  .mini-player.blend.has-lyrics:not(.show) .mini-lyric-next {
+    font-size: 12px;
   }
   .mini-lyric-empty {
     font-size: 11.5px; font-weight: 600; color: rgba(255,255,255,0.55);

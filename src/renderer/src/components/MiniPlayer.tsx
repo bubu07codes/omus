@@ -46,8 +46,8 @@ const readStoredBool = (key: string, fallback: boolean): boolean => {
 }
 
 /**
- * Sleek always-on-top corner mini-player (`368x116` compact bar, expanding to
- * `368x186` when live lyrics are enabled). Supports corner screen-blending
+ * Sleek always-on-top corner mini-player (`368x132` compact bar, expanding to
+ * `368x226` when live lyrics are enabled). Supports corner screen-blending
  * (soft resting opacity that brightens to 100% on hover) and edge-to-edge
  * progress scrubbing.
  */
@@ -91,7 +91,7 @@ export function MiniPlayer({
     } catch {
       /* empty */
     }
-    void window.api.setMiniSize?.(368, showLyrics ? 204 : 124)
+    void window.api.setMiniSize?.(368, showLyrics ? 226 : 132)
   }, [showLyrics])
 
   useEffect(() => {

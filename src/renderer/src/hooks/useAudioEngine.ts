@@ -87,6 +87,7 @@ export function useAudioEngine(
   const pannerNodeRef = useRef<StereoPannerNode | null>(null)
   const balanceRef = useRef<number>(0)
   const idleSuspendTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const playRequestIdRef = useRef<number>(0)
 
   const [isPlaying, setIsPlaying] = useState<boolean>(false)
   const [currentTime, setCurrentTime] = useState<number>(0)
@@ -258,23 +259,18 @@ export function useAudioEngine(
   // Play a track with streaming URL
   const playTrack = useCallback(
     async (track: Track, startTime = 0) => {
+      const reqId = ++playRequestIdRef.current
       initAudioGraph()
       const audioEl = audioElRef.current
       const ctx = audioCtxRef.current
       if (!audioEl || !ctx) return
 
-      // Ensure the graph uses the restored volume even if the graph was built
-      // before React re-rendered with the loaded settings.
-      const g0 = gainNodeRef.current
-      if (g0 && ctx) {
-        g0.gain.cancelScheduledValues(ctx.currentTime)
-        g0.gain.setValueAtTime(calculateGain(volumeRef.current), ctx.currentTime)
-      }
-      if (audioEl) audioEl.volume = volumeRef.current
-
       if (ctx.state === 'suspended') {
         await ctx.resume()
+        if (playRequestIdRef.current !== reqId) return
       }
+
+      if (audioEl) audioEl.volume = volumeRef.current
 
       setAudioError(null)
       setIsLoading(true)
@@ -290,7 +286,28 @@ export function useAudioEngine(
       const alreadyLoadedThis =
         audioEl.src === streamUrl && audioEl.readyState >= 1 && !audioEl.ended
 
+      const g0 = gainNodeRef.current
+      const targetGain = calculateGain(volumeRef.current)
+
       if (!alreadyLoadedThis) {
+        // Micro-fade-out current audio before swapping src to prevent a hard waveform cut (click/pop)
+        if (!audioEl.paused && g0) {
+          const now = ctx.currentTime
+          g0.gain.cancelScheduledValues(now)
+          g0.gain.setValueAtTime(g0.gain.value, now)
+          g0.gain.linearRampToValueAtTime(0, now + 0.012)
+          await new Promise((r) => setTimeout(r, 14))
+          if (playRequestIdRef.current !== reqId) return
+        }
+        audioEl.pause()
+
+        // Mute gain before starting the new track so it never pops at full volume on frame 1
+        if (g0) {
+          const now = ctx.currentTime
+          g0.gain.cancelScheduledValues(now)
+          g0.gain.setValueAtTime(0, now)
+        }
+
         audioEl.src = streamUrl
         if (startTime > 0) {
           audioEl.currentTime = startTime
@@ -302,8 +319,10 @@ export function useAudioEngine(
 
       try {
         await audioEl.play()
+        if (playRequestIdRef.current !== reqId) return
         setIsPlaying(true)
       } catch {
+        if (playRequestIdRef.current !== reqId) return
         // Retry once after canplay if the stream wasn't ready yet on first click
         try {
           await new Promise<void>((resolve, reject) => {
@@ -331,27 +350,29 @@ export function useAudioEngine(
             audioEl.addEventListener('canplay', onCanPlay)
             audioEl.addEventListener('error', onErr)
           })
+          if (playRequestIdRef.current !== reqId) return
           await audioEl.play()
+          if (playRequestIdRef.current !== reqId) return
           setIsPlaying(true)
         } catch {
           // Autoplay or decode failure handled by audio error listener
         }
       } finally {
-        setIsLoading(false)
+        if (playRequestIdRef.current === reqId) {
+          setIsLoading(false)
+        }
       }
 
-      // Fade-in the start of the track if a song transition is enabled.
-      const t = transitionRef.current
-      if (t.enabled && t.durationSec > 0 && gainNodeRef.current && audioCtxRef.current) {
-        const g = gainNodeRef.current
-        const c = audioCtxRef.current
-        const now = c.currentTime
-        g.gain.cancelScheduledValues(now)
-        g.gain.setValueAtTime(0, now)
-        g.gain.linearRampToValueAtTime(
-          calculateGain(volumeRef.current),
-          now + Math.min(t.durationSec, 4)
-        )
+      if (playRequestIdRef.current !== reqId) return
+
+      // Smoothly ramp gain in: either the configured song transition or a 15ms anti-click micro-fade.
+      if (g0 && ctx) {
+        const t = transitionRef.current
+        const fadeSec = t.enabled && t.durationSec > 0 ? Math.min(t.durationSec, 4) : 0.015
+        const now = ctx.currentTime
+        g0.gain.cancelScheduledValues(now)
+        g0.gain.setValueAtTime(0, now)
+        g0.gain.linearRampToValueAtTime(targetGain, now + fadeSec)
       }
 
       // Sync OS MediaSession (guarded — an invalid artwork URL or missing
