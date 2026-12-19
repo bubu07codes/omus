@@ -79,6 +79,69 @@ export const GLOBAL_CSS = `
     --spring: cubic-bezier(0.34, 1.38, 0.64, 1);
     --spring-soft: cubic-bezier(0.22, 1.12, 0.36, 1);
   }
+  .app-shell[data-theme-surface="solid"] {
+    --surface-card: var(--card-bg);
+    --glass-bg: var(--card-bg);
+    --glass-bg-strong: var(--card-bg);
+    --glass-chrome: var(--surface-frame);
+    --glass-sheen: transparent;
+  }
+  .app-shell[data-theme-surface="minimal"] {
+    --surface-card: color-mix(in srgb, var(--card-bg) 42%, transparent);
+    --glass-bg-strong: color-mix(in srgb, var(--card-bg) 68%, transparent);
+  }
+  .app-shell[data-theme-border="none"] {
+    --hairline: transparent;
+    --glass-edge: transparent;
+    --glass-rim: none;
+  }
+  .app-shell[data-theme-border="crisp"] {
+    --hairline: color-mix(in srgb, var(--text-primary) 16%, transparent);
+    --glass-edge: var(--hairline);
+  }
+  .app-shell[data-theme-bg-pattern="radial"] {
+    background:
+      radial-gradient(circle at 12% 0%, color-mix(in srgb, var(--art-accent, var(--accent)) 14%, transparent) 0%, transparent 52%),
+      var(--surface-frame);
+  }
+  .app-shell[data-theme-bg-pattern="diagonal"] {
+    background: linear-gradient(
+      135deg,
+      var(--bg) 0%,
+      var(--surface-frame) 55%,
+      color-mix(in srgb, var(--art-accent, var(--accent)) 10%, var(--card-bg)) 100%
+    );
+  }
+  .app-shell[data-theme-radius="sharp"] .rail,
+  .app-shell[data-theme-radius="sharp"] .content,
+  .app-shell[data-theme-radius="sharp"] .dock-panel,
+  .app-shell[data-theme-radius="sharp"] .settings-section,
+  .app-shell[data-theme-radius="sharp"] .album-card,
+  .app-shell[data-theme-radius="sharp"] .modal,
+  .app-shell[data-theme-radius="sharp"] .theme-card,
+  .app-shell[data-theme-radius="sharp"] .opt-card {
+    border-radius: 6px;
+  }
+  .app-shell[data-theme-radius="sharp"] .search-pill,
+  .app-shell[data-theme-radius="sharp"] .seg,
+  .app-shell[data-theme-radius="sharp"] .btn,
+  .app-shell[data-theme-radius="sharp"] .track-row {
+    border-radius: 4px;
+  }
+  .app-shell[data-theme-radius="pill"] .rail,
+  .app-shell[data-theme-radius="pill"] .content,
+  .app-shell[data-theme-radius="pill"] .dock-panel,
+  .app-shell[data-theme-radius="pill"] .settings-section,
+  .app-shell[data-theme-radius="pill"] .album-card,
+  .app-shell[data-theme-radius="pill"] .modal,
+  .app-shell[data-theme-radius="pill"] .theme-card {
+    border-radius: 22px;
+  }
+  .app-shell[data-theme-radius="pill"] .opt-card,
+  .app-shell[data-theme-radius="pill"] .track-row,
+  .app-shell[data-theme-radius="pill"] .seg {
+    border-radius: 14px;
+  }
 
   /* Fluid Ambient Orbs */
   .fluid-bg-container {
@@ -96,6 +159,12 @@ export const GLOBAL_CSS = `
   .fluid-orb.orb-2 { bottom: 5%; right: 5%; width: 58vw; height: 58vw; }
   .fluid-orb.orb-3 { top: 25%; left: 30%; width: 48vw; height: 48vw; }
   .fluid-scrim { position: fixed; inset: 0; pointer-events: none; z-index: 1; transition: background 0.4s ease; }
+  .theme-bg-image {
+    position: fixed; inset: -24px; pointer-events: none; z-index: 0;
+    background-size: cover; background-position: center;
+    will-change: opacity, filter;
+    transition: opacity 0.35s ease;
+  }
 
   /* Fluid background — extra ambient modes built from the album art.
      Each piece is a deformed, heavily-blurred crop of the cover (the container
@@ -219,7 +288,7 @@ export const GLOBAL_CSS = `
      real backdrop blur. Without the fluid bg the rail keeps its solid elevation —
      a blur over a flat color is invisible and would only add a compositor
      layer for nothing. */
-  .app-shell:has(.fluid-bg-container) .rail {
+  .app-shell:has(.fluid-bg-container, .theme-bg-image) .rail {
     background: color-mix(in srgb, var(--surface-rail) 78%, transparent);
     backdrop-filter: blur(var(--glass-blur)) saturate(135%);
     -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(135%);
@@ -302,6 +371,9 @@ export const GLOBAL_CSS = `
   }
   .app-shell:has(.fluid-bg-container) .content {
     background: color-mix(in srgb, var(--surface-canvas) 82%, transparent);
+  }
+  .app-shell:has(.theme-bg-image) .content {
+    background: color-mix(in srgb, var(--surface-canvas) 74%, transparent);
   }
   .content > .view-fade {
     width: 100%;
@@ -945,10 +1017,184 @@ export const GLOBAL_CSS = `
 
   /* Theme & anim cards */
   .theme-grid, .anim-grid, .font-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
-  .theme-card { padding: 16px; border-radius: 14px; cursor: pointer; text-align: left; border: 1px solid rgba(128,128,128,0.16); font-family: var(--font); transition: var(--transition); }
+  .theme-card { padding: 16px; border-radius: 14px; cursor: pointer; text-align: left; border: 1px solid rgba(128,128,128,0.16); font-family: var(--font); transition: var(--transition); position: relative; }
   .theme-card:hover { transform: translateY(-2px); }
+  .theme-card-wrap { position: relative; }
+  .theme-card-wrap .theme-card { width: 100%; height: 100%; }
+  .theme-card-actions {
+    position: absolute; top: 8px; right: 8px;
+    display: flex; gap: 4px; opacity: 0; transition: opacity 0.16s ease; z-index: 2;
+  }
+  .theme-card-wrap:hover .theme-card-actions,
+  .theme-card-wrap:focus-within .theme-card-actions { opacity: 1; }
+  .theme-card-act {
+    width: 24px; height: 24px; border-radius: 7px;
+    border: 1px solid rgba(255,255,255,0.14);
+    background: rgba(0,0,0,0.45); color: #fff;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer; padding: 0; transition: background 0.15s ease, transform 0.15s ease;
+  }
+  .theme-card-act:hover { background: rgba(255,255,255,0.22); transform: scale(1.06); }
+  .theme-card-act.danger:hover { background: rgba(239,68,68,0.8); border-color: #ef4444; }
+  .theme-card-badge {
+    display: inline-block; font-size: 9.5px; font-weight: 700; letter-spacing: 0.4px;
+    text-transform: uppercase; padding: 2px 6px; border-radius: 999px;
+    background: rgba(255,255,255,0.1); color: inherit; opacity: 0.78; margin-top: 6px;
+  }
+  .theme-card-add {
+    padding: 16px; border-radius: 14px; cursor: pointer; text-align: center;
+    border: 1.5px dashed rgba(128,128,128,0.3); background: transparent;
+    color: var(--text-secondary); font-family: var(--font);
+    display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 7px;
+    min-height: 0; height: 100%; transition: var(--transition);
+  }
+  .theme-card-add:hover { border-color: var(--accent); color: var(--text-primary); background: var(--glass-bg); transform: translateY(-2px); }
   .theme-dots { display: flex; gap: 6px; margin-top: 10px; }
   .theme-dot { width: 15px; height: 15px; border-radius: 50%; }
+
+  /* Theme Studio full-window screen */
+  @keyframes studioIn {
+    from { opacity: 0; transform: translateY(14px) scale(0.99); }
+    to   { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  .theme-studio-screen {
+    position: fixed; top: var(--titlebar-h, 0px); left: 0; right: 0; bottom: 0;
+    z-index: 950; background: var(--bg);
+    display: flex; flex-direction: column; overflow: hidden;
+    animation: studioIn 0.3s var(--spring-soft);
+  }
+  .theme-studio-header {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 14px 24px; border-bottom: 1px solid var(--hairline);
+    background: var(--surface-frame); flex-shrink: 0; flex-wrap: wrap;
+  }
+  .studio-stepper {
+    display: flex; align-items: center; gap: 6px;
+    padding: 4px; border-radius: 12px;
+    background: var(--glass-bg); border: 1px solid var(--hairline);
+  }
+  .studio-step-pill {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 6px 12px; border-radius: 8px; border: none;
+    background: transparent; color: var(--text-secondary);
+    font-family: var(--font); font-size: 12px; font-weight: 700;
+    cursor: pointer; transition: var(--transition);
+  }
+  .studio-step-pill:hover { color: var(--text-primary); background: rgba(128,128,128,0.1); }
+  .studio-step-pill[data-active="true"] {
+    background: var(--glass-bg-strong); color: var(--text-primary);
+    box-shadow: inset 0 1px 0 var(--glass-sheen);
+  }
+  .studio-step-num {
+    width: 18px; height: 18px; border-radius: 50%;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 10.5px; font-weight: 800;
+    background: rgba(128,128,128,0.2); color: var(--text-secondary);
+    transition: var(--transition);
+  }
+  .studio-step-pill[data-active="true"] .studio-step-num {
+    background: var(--accent); color: var(--bg);
+  }
+  .theme-studio-body {
+    flex: 1; min-height: 0;
+    display: grid; grid-template-columns: minmax(380px, 1.15fr) minmax(360px, 1fr);
+    overflow: hidden;
+  }
+  .theme-studio-left {
+    padding: 24px 28px; border-right: 1px solid var(--hairline);
+    display: flex; flex-direction: column; justify-content: center; gap: 14px;
+    background: color-mix(in srgb, var(--bg) 62%, transparent);
+    overflow-y: auto;
+  }
+  .theme-studio-right {
+    display: flex; flex-direction: column; min-height: 0;
+    background: var(--surface-canvas);
+  }
+  .theme-studio-step-scroll {
+    flex: 1; min-height: 0; overflow-y: auto;
+    padding: 24px 28px;
+  }
+  .theme-studio-footer {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 14px 28px; border-top: 1px solid var(--hairline);
+    background: var(--surface-frame); flex-shrink: 0;
+  }
+  .theme-live-shell {
+    position: relative; width: 100%; min-height: 410px;
+    display: flex; flex-direction: column; overflow: hidden;
+    user-select: none; box-shadow: 0 20px 50px rgba(0,0,0,0.42);
+    transition: background 0.25s ease, border-radius 0.25s var(--spring-soft), border-color 0.2s ease;
+  }
+  .theme-live-shell * {
+    transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease, border-radius 0.22s var(--spring-soft);
+  }
+  .studio-eq {
+    display: inline-flex; align-items: flex-end; gap: 2px; height: 11px; flex-shrink: 0;
+  }
+  .studio-eq span {
+    width: 2.5px; border-radius: 1px;
+    animation: eqPulse 0.85s ease-in-out infinite;
+  }
+  .studio-eq span:nth-child(1) { height: 55%; }
+  .studio-eq span:nth-child(2) { height: 100%; animation-delay: 0.2s; }
+  .studio-eq span:nth-child(3) { height: 70%; animation-delay: 0.4s; }
+  .studio-preview-btn {
+    transition: transform 0.16s var(--spring), background-color 0.2s ease, opacity 0.16s ease !important;
+  }
+  .studio-preview-btn:hover { transform: translateY(-1px); }
+  .studio-preview-btn:active { transform: scale(0.94); }
+  .studio-preview-card {
+    transition: transform 0.22s var(--spring), border-color 0.2s ease, background-color 0.2s ease !important;
+  }
+  .studio-preview-card:hover { transform: translateY(-2px); }
+  .studio-preview-card:active { transform: scale(0.97); }
+  .studio-preview-row {
+    transition: transform 0.16s ease, background-color 0.16s ease !important;
+  }
+  .studio-preview-row:hover { transform: translateX(2px); }
+  .studio-preview-row:active { transform: scale(0.99); }
+  .studio-preview-heart { transition: transform 0.2s var(--spring), color 0.18s ease !important; }
+  .studio-preview-heart:hover { transform: scale(1.18); }
+  .studio-preview-heart.liked svg { animation: heartPop 0.44s var(--spring) forwards; }
+  .studio-preview-orb {
+    position: absolute; border-radius: 50%; pointer-events: none; z-index: 0;
+    filter: blur(42px); opacity: 0.34;
+    animation: fluidMorph1 18s ease-in-out infinite;
+  }
+  .studio-lyric-line {
+    transition: transform 0.38s var(--spring-soft), opacity 0.35s ease, filter 0.35s ease, color 0.25s ease !important;
+  }
+  .theme-dropzone {
+    display: flex; align-items: center; gap: 14px;
+    padding: 16px 18px; border-radius: 14px;
+    border: 1.5px dashed var(--hairline);
+    background: var(--glass-bg); cursor: pointer;
+    transition: border-color 0.16s ease, background 0.16s ease, transform 0.16s ease;
+  }
+  .theme-dropzone:hover { border-color: var(--accent); background: var(--glass-bg-strong); transform: translateY(-1px); }
+  @media (max-width: 860px) {
+    .theme-studio-body { grid-template-columns: 1fr; overflow-y: auto; }
+    .theme-studio-left { border-right: none; border-bottom: 1px solid var(--hairline); overflow-y: visible; justify-content: flex-start; }
+    .theme-studio-right { overflow-y: visible; }
+    .theme-studio-step-scroll { overflow-y: visible; }
+  }
+  .theme-color-grid {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;
+  }
+  @media (max-width: 560px) {
+    .theme-color-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .theme-color-cell {
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px 10px; border-radius: 11px;
+    background: var(--glass-bg); border: 1px solid var(--hairline);
+    cursor: pointer; transition: border-color 0.15s ease;
+  }
+  .theme-color-cell:hover { border-color: var(--accent); }
+  .theme-color-cell input[type="color"] {
+    width: 24px; height: 24px; border: none; padding: 0;
+    background: transparent; cursor: pointer; flex-shrink: 0;
+  }
   .opt-card { padding: 13px 14px; border-radius: 12px; cursor: pointer; text-align: left; border: 1px solid rgba(128,128,128,0.16); background: transparent; color: var(--text-secondary); font-family: var(--font); transition: var(--transition); font-size: 13px; }
   .opt-card:hover { border-color: var(--accent); color: var(--text-primary); }
   .opt-card:active { transform: scale(0.98); }
@@ -964,7 +1210,7 @@ export const GLOBAL_CSS = `
     align-items: center; gap: 16px; padding: 0 20px; z-index: 100; user-select: none;
     transition: background 0.3s ease;
   }
-  .app-shell:has(.fluid-bg-container) .spotify-player {
+  .app-shell:has(.fluid-bg-container, .theme-bg-image) .spotify-player {
     background: var(--glass-chrome);
     backdrop-filter: blur(var(--glass-blur)) saturate(160%);
     -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(160%);
@@ -2585,22 +2831,22 @@ export const GLOBAL_CSS = `
   @supports not (backdrop-filter: blur(2px)) {
     .title-bar, .spotify-player, .modal, .gs-dropdown, .pl-options-menu,
     .context-menu, .sp-scrub-tooltip, .ws-tabbar, .dock-panel, .dl-queue-widget,
-    .app-shell:has(.fluid-bg-container) .rail {
+    .app-shell:has(.fluid-bg-container, .theme-bg-image) .rail {
       backdrop-filter: none; -webkit-backdrop-filter: none;
     }
     .title-bar, .spotify-player, .ws-tabbar, .dock-panel,
-    .app-shell:has(.fluid-bg-container) .rail { background: var(--sidebar-bg); }
+    .app-shell:has(.fluid-bg-container, .theme-bg-image) .rail { background: var(--sidebar-bg); }
     .modal { background: var(--bg); }
     .gs-dropdown, .pl-options-menu, .context-menu, .sp-scrub-tooltip, .dl-queue-widget { background: var(--card-bg); }
   }
   @media (prefers-reduced-transparency: reduce) {
     .title-bar, .spotify-player, .modal, .gs-dropdown, .pl-options-menu,
     .context-menu, .sp-scrub-tooltip, .ws-tabbar, .dock-panel, .dl-queue-widget,
-    .app-shell:has(.fluid-bg-container) .rail {
+    .app-shell:has(.fluid-bg-container, .theme-bg-image) .rail {
       backdrop-filter: none; -webkit-backdrop-filter: none;
     }
     .title-bar, .spotify-player, .ws-tabbar, .dock-panel,
-    .app-shell:has(.fluid-bg-container) .rail { background: var(--sidebar-bg); }
+    .app-shell:has(.fluid-bg-container, .theme-bg-image) .rail { background: var(--sidebar-bg); }
     .modal { background: var(--bg); }
     .gs-dropdown, .pl-options-menu, .context-menu, .sp-scrub-tooltip, .dl-queue-widget { background: var(--card-bg); }
   }
@@ -2654,7 +2900,7 @@ export const GLOBAL_CSS = `
     gap: 10px; padding: 0 8px; background: var(--surface-rail);
     border: 1px solid var(--hairline); border-radius: 10px;
   }
-  .app-shell:has(.fluid-bg-container) .ws-tabbar {
+  .app-shell:has(.fluid-bg-container, .theme-bg-image) .ws-tabbar {
     background: color-mix(in srgb, var(--surface-rail) 78%, transparent);
     backdrop-filter: blur(var(--glass-blur)) saturate(140%);
     -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%);
@@ -2761,7 +3007,7 @@ export const GLOBAL_CSS = `
     box-shadow: inset 0 1px 0 var(--glass-sheen), 0 6px 20px rgba(0,0,0,0.16);
     animation: dockSlideIn 0.24s cubic-bezier(0.16, 1, 0.3, 1);
   }
-  .app-shell:has(.fluid-bg-container) .dock-panel {
+  .app-shell:has(.fluid-bg-container, .theme-bg-image) .dock-panel {
     background: color-mix(in srgb, var(--surface-rail) 78%, transparent);
     backdrop-filter: blur(var(--glass-blur)) saturate(140%);
     -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%);

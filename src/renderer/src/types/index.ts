@@ -58,6 +58,7 @@ export type LyricWordSyncMode = 'off' | 'auto' | 'interpolate'
 export interface Theme {
   id: string
   name: string
+  author?: string
   bg: string
   sidebarBg: string
   cardBg: string
@@ -65,6 +66,16 @@ export interface Theme {
   textSecondary: string
   accent: string
   customCss?: string
+  isCustom?: boolean
+  surfaceStyle?: 'glass' | 'solid' | 'minimal'
+  cornerRadius?: 'sharp' | 'rounded' | 'pill'
+  glassBlur?: number
+  borderStyle?: 'none' | 'subtle' | 'crisp'
+  bgPattern?: 'none' | 'radial' | 'diagonal'
+  bgImage?: string
+  bgImageOpacity?: number
+  bgImageBlur?: number
+  fontName?: string
 }
 
 export interface GoogleFontPreset {

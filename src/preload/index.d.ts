@@ -2,6 +2,7 @@ import type {
   Track,
   PendingTrack,
   Playlist,
+  Theme,
   DiscoverItem,
   DiscoverProgress
 } from '../renderer/src/types'
@@ -80,6 +81,12 @@ export interface CustomAPI {
   // settings.json), null when the dialog was dismissed, or 'invalid' for an
   // unreadable / non-omus file.
   importSettingsConfig: () => Promise<Record<string, unknown> | null | 'invalid'>
+  consumePendingOcfg: () => Promise<boolean | 'invalid' | null>
+  onSettingsOpenOcfg: (callback: (result: boolean | 'invalid') => void) => () => void
+  exportThemeOmth: (theme: unknown) => Promise<boolean | 'canceled'>
+  importThemeOmth: () => Promise<Theme | null | 'invalid'>
+  consumePendingOmth: () => Promise<Theme | null>
+  onThemeOpenOmth: (callback: (theme: Theme) => void) => () => void
   // GitHub release checker ("Check for updates").
   checkForUpdates: () => void
   // Live auto-update progress pushed from the main process (download % etc.),
