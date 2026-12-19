@@ -98,6 +98,7 @@ import { ManualLyricsModal } from './components/Modals/ManualLyricsModal'
 import { LyricsSyncModal } from './components/Modals/LyricsSyncModal'
 import { LibraryRefreshModal } from './components/Modals/LibraryRefreshModal'
 import { AboutModal } from './components/Modals/AboutModal'
+import { ThemeCreatorModal } from './components/Modals/ThemeCreatorModal'
 
 import {
   PRESET_FONTS,
@@ -151,6 +152,7 @@ const TITLEBAR_H = IS_WINDOWS ? 40 : 0
 
 interface SavedSettings {
   themeId?: string
+  customThemes?: Theme[]
   accentMode?: 'auto' | 'theme' | 'custom'
   customAccentColor?: string
   customCss?: string
@@ -807,6 +809,9 @@ export default function App() {
 
   // ---- Theme & Appearance ----
   const [currentTheme, setCurrentTheme] = useState<Theme>(PRESET_THEMES[0])
+  const [customThemes, setCustomThemes] = useState<Theme[]>([])
+  const [themeEditorOpen, setThemeEditorOpen] = useState(false)
+  const [editingTheme, setEditingTheme] = useState<Theme | null>(null)
   const [accentMode, setAccentMode] = useState<'auto' | 'theme' | 'custom'>('auto')
   const [customAccentColor, setCustomAccentColor] = useState<string>('#ffffff')
   const [customCssInput, setCustomCssInput] = useState('')
@@ -826,10 +831,11 @@ export default function App() {
     []
   )
 
-  const selectedFontPreset = PRESET_FONTS.find((f) => f.name === currentFont)
+  const effectiveFontName = currentTheme.fontName || currentFont
+  const selectedFontPreset = PRESET_FONTS.find((f) => f.name === effectiveFontName)
   const activeFontFamily = selectedFontPreset
     ? `"${selectedFontPreset.family}", sans-serif`
-    : `"${currentFont}", sans-serif`
+    : `"${effectiveFontName}", sans-serif`
   const currentAnim = PRESET_ANIMATIONS.find((a) => a.id === animId) ?? PRESET_ANIMATIONS[1]
   const animOff = currentAnim.id === 'off'
   const uiTransition = currentAnim.uiTransition
@@ -1532,7 +1538,16 @@ export default function App() {
 
           const saved = savedSettings as SavedSettings
           if (saved) {
-            const theme = PRESET_THEMES.find((t) => t.id === saved.themeId)
+            const loadedCustomThemes = Array.isArray(saved.customThemes)
+              ? saved.customThemes.filter(
+                  (t): t is Theme =>
+                    Boolean(t) && typeof t.id === 'string' && typeof t.name === 'string'
+                )
+              : []
+            if (loadedCustomThemes.length > 0) setCustomThemes(loadedCustomThemes)
+            const theme = [...PRESET_THEMES, ...loadedCustomThemes].find(
+              (t) => t.id === saved.themeId
+            )
             if (theme) setCurrentTheme({ ...theme, customCss: saved.customCss || '' })
             if (
               saved.accentMode === 'auto' ||
@@ -1832,6 +1847,7 @@ export default function App() {
   const buildSettings = useCallback(
     () => ({
       themeId: currentTheme.id,
+      customThemes,
       accentMode,
       customAccentColor,
       customCss: currentTheme.customCss || '',
@@ -1894,6 +1910,7 @@ export default function App() {
     }),
     [
       currentTheme,
+      customThemes,
       accentMode,
       customAccentColor,
       currentFont,
@@ -1964,6 +1981,70 @@ export default function App() {
     return window.api.onMiniModeChange((mini) => setIsMini(mini))
   }, [])
 
+  const customThemesRef = useRef<Theme[]>(customThemes)
+  useEffect(() => {
+    customThemesRef.current = customThemes
+  }, [customThemes])
+
+  const installImportedTheme = useCallback(
+    (imported: Theme) => {
+      const cleanName = imported.name.trim() || 'Imported Theme'
+      const cleanAuthor = imported.author?.trim() || ''
+      const existing = customThemesRef.current.find(
+        (t) =>
+          t.name.trim().toLowerCase() === cleanName.toLowerCase() &&
+          (t.author?.trim().toLowerCase() || '') === cleanAuthor.toLowerCase()
+      )
+      const installed: Theme = {
+        ...imported,
+        id: existing ? existing.id : `custom-${Date.now()}`,
+        name: cleanName,
+        author: cleanAuthor || undefined,
+        isCustom: true,
+        customCss: imported.customCss || ''
+      }
+      setCustomThemes((prev) =>
+        prev.some((t) => t.id === installed.id)
+          ? prev.map((t) => (t.id === installed.id ? installed : t))
+          : [...prev, installed]
+      )
+      setCurrentTheme(installed)
+      addToast(
+        'Theme imported',
+        cleanAuthor ? `${cleanName} by ${cleanAuthor}` : cleanName,
+        'success'
+      )
+    },
+    [addToast]
+  )
+
+  useEffect(() => {
+    void window.api?.consumePendingOmth?.().then((theme) => {
+      if (theme) installImportedTheme(theme)
+    })
+    if (!window.api?.onThemeOpenOmth) return
+    return window.api.onThemeOpenOmth((theme) => {
+      installImportedTheme(theme)
+    })
+  }, [installImportedTheme])
+
+  useEffect(() => {
+    const handleOcfgResult = (result: boolean | 'invalid' | null) => {
+      if (result === 'invalid') {
+        addToast('Not a valid .ocfg file', 'Pick a config file exported by omus', 'error')
+        return
+      }
+      if (result === true) {
+        hydratedRef.current = false
+        addToast('Settings imported', 'Reloading omus…', 'success')
+        setTimeout(() => window.location.reload(), 900)
+      }
+    }
+    void window.api?.consumePendingOcfg?.().then(handleOcfgResult)
+    if (!window.api?.onSettingsOpenOcfg) return
+    return window.api.onSettingsOpenOcfg(handleOcfgResult)
+  }, [addToast])
+
   // Apply the UI scale to Electron's webFrame so the whole interface scales.
   useEffect(() => {
     if (window.api?.setZoomFactor) window.api.setZoomFactor(uiScale)
@@ -1987,6 +2068,7 @@ export default function App() {
     return () => clearTimeout(handle)
   }, [
     currentTheme,
+    customThemes,
     accentMode,
     customAccentColor,
     currentFont,
@@ -3508,6 +3590,8 @@ export default function App() {
     '--accent': resolvedAccent,
     '--art-accent': resolvedArtAccent,
     '--art-tint': resolvedArtTint,
+    '--glass-blur':
+      currentTheme.surfaceStyle === 'solid' ? '0px' : `${currentTheme.glassBlur ?? 24}px`,
     '--transition': uiTransition,
     '--font': activeFontFamily,
     '--titlebar-h': `${TITLEBAR_H}px`
@@ -3563,7 +3647,15 @@ export default function App() {
   }
 
   return (
-    <div className="app-shell" data-anim={currentAnim.id} style={rootStyle}>
+    <div
+      className="app-shell"
+      data-anim={currentAnim.id}
+      data-theme-surface={currentTheme.surfaceStyle || 'glass'}
+      data-theme-radius={currentTheme.cornerRadius || 'rounded'}
+      data-theme-border={currentTheme.borderStyle || 'subtle'}
+      data-theme-bg-pattern={currentTheme.bgPattern || 'none'}
+      style={rootStyle}
+    >
       <style>{GLOBAL_CSS}</style>
       <style>{currentAnim.globalCss}</style>
       {currentTheme.customCss && <style>{currentTheme.customCss}</style>}
@@ -3606,6 +3698,17 @@ export default function App() {
           onAddToPlaylist={handleAddTrackToPlaylist}
           isLiked={likedTrackIds.includes(contextMenu.track.id)}
           onClose={() => setContextMenu(null)}
+        />
+      )}
+      {currentTheme.bgImage && (
+        <div
+          className="theme-bg-image"
+          aria-hidden="true"
+          style={{
+            backgroundImage: `url("${currentTheme.bgImage.replace(/"/g, '\\"')}")`,
+            opacity: currentTheme.bgImageOpacity ?? 0.18,
+            filter: `blur(${currentTheme.bgImageBlur ?? 14}px)`
+          }}
         />
       )}
       {fluidBgEnabled && (
@@ -6461,15 +6564,68 @@ export default function App() {
                       </div>
                     </div>
                     <div className="settings-section">
-                      <label className="lbl-caps" style={{ fontSize: 12, marginBottom: 12 }}>
-                        Theme
-                      </label>
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          marginBottom: 12
+                        }}
+                      >
+                        <label className="lbl-caps" style={{ fontSize: 12, marginBottom: 0 }}>
+                          Theme
+                        </label>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <button
+                            type="button"
+                            className="btn btn-ghost"
+                            style={{
+                              fontSize: 12,
+                              padding: '6px 12px',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 6
+                            }}
+                            onClick={async () => {
+                              const res = await window.api?.importThemeOmth?.()
+                              if (!res) return
+                              if (res === 'invalid') {
+                                addToast('Invalid .omth theme file', undefined, 'error')
+                                return
+                              }
+                              installImportedTheme(res)
+                            }}
+                          >
+                            <Upload size={13} /> Import Theme
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost"
+                            style={{
+                              fontSize: 12,
+                              padding: '6px 12px',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 6
+                            }}
+                            onClick={() => {
+                              setEditingTheme(null)
+                              setThemeEditorOpen(true)
+                            }}
+                          >
+                            <Plus size={13} /> New Theme
+                          </button>
+                        </div>
+                      </div>
                       <div className="theme-grid">
                         {PRESET_THEMES.map((theme) => (
                           <button
                             key={theme.id}
                             className="theme-card"
-                            onClick={() => setCurrentTheme(theme)}
+                            onClick={() =>
+                              setCurrentTheme({ ...theme, customCss: currentTheme.customCss || '' })
+                            }
                             style={{
                               background: theme.cardBg,
                               borderColor:
@@ -6491,6 +6647,122 @@ export default function App() {
                             </div>
                           </button>
                         ))}
+                        {customThemes.map((theme) => (
+                          <div key={theme.id} className="theme-card-wrap">
+                            <button
+                              className="theme-card"
+                              onClick={() => setCurrentTheme(theme)}
+                              style={{
+                                background: theme.cardBg,
+                                borderColor:
+                                  currentTheme.id === theme.id
+                                    ? theme.accent
+                                    : 'rgba(128,128,128,0.16)',
+                                borderWidth: currentTheme.id === theme.id ? 2 : 1
+                              }}
+                            >
+                              <div
+                                style={{
+                                  fontSize: 13,
+                                  fontWeight: 700,
+                                  color: theme.textPrimary,
+                                  paddingRight: 5,
+                                  whiteSpace: 'nowrap',
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis'
+                                }}
+                                title={theme.name}
+                              >
+                                {theme.name}
+                              </div>
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: 8,
+                                  marginTop: 10
+                                }}
+                              >
+                                <div className="theme-dots" style={{ marginTop: 0 }}>
+                                  <div className="theme-dot" style={{ background: theme.bg }} />
+                                  <div
+                                    className="theme-dot"
+                                    style={{ background: theme.sidebarBg }}
+                                  />
+                                  <div className="theme-dot" style={{ background: theme.accent }} />
+                                </div>
+                                <span
+                                  style={{
+                                    fontSize: 10.5,
+                                    fontWeight: 600,
+                                    color: theme.textSecondary,
+                                    opacity: 0.8,
+                                    whiteSpace: 'nowrap',
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis'
+                                  }}
+                                >
+                                  {theme.author?.trim() ? `by ${theme.author.trim()}` : 'Custom'}
+                                </span>
+                              </div>
+                            </button>
+                            <div className="theme-card-actions">
+                              <button
+                                type="button"
+                                className="theme-card-act"
+                                title="Export .omth"
+                                onClick={async (e) => {
+                                  e.stopPropagation()
+                                  const res = await window.api?.exportThemeOmth?.(theme)
+                                  if (res === true)
+                                    addToast('Theme exported', `${theme.name}.omth`, 'success')
+                                  else if (res === false)
+                                    addToast('Export failed', undefined, 'error')
+                                }}
+                              >
+                                <Download size={12} />
+                              </button>
+                              <button
+                                type="button"
+                                className="theme-card-act"
+                                title="Edit theme"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setEditingTheme(theme)
+                                  setThemeEditorOpen(true)
+                                }}
+                              >
+                                <Pencil size={12} />
+                              </button>
+                              <button
+                                type="button"
+                                className="theme-card-act danger"
+                                title="Delete theme"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setCustomThemes((prev) => prev.filter((t) => t.id !== theme.id))
+                                  if (currentTheme.id === theme.id) {
+                                    setCurrentTheme(PRESET_THEMES[0])
+                                  }
+                                }}
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                        <button
+                          type="button"
+                          className="theme-card-add"
+                          onClick={() => {
+                            setEditingTheme(null)
+                            setThemeEditorOpen(true)
+                          }}
+                        >
+                          <Plus size={18} />
+                          <span style={{ fontSize: 12.5, fontWeight: 700 }}>Create Theme</span>
+                        </button>
                       </div>
                     </div>
                     <div className="settings-section">
@@ -8668,6 +8940,36 @@ export default function App() {
         isOpen={isAboutOpen}
         onClose={() => setIsAboutOpen(false)}
         openExternal={(url) => window.api?.openExternal && window.api.openExternal(url)}
+        stats={{
+          tracks: library.length,
+          liked: likedTrackIds.length,
+          playlists: playlists.length,
+          themes: customThemes.length
+        }}
+      />
+
+      {/* THEME CREATOR / EDITOR MODAL */}
+      <ThemeCreatorModal
+        isOpen={themeEditorOpen}
+        initialTheme={editingTheme}
+        activeTheme={currentTheme}
+        onClose={() => {
+          setThemeEditorOpen(false)
+          setEditingTheme(null)
+        }}
+        onSave={(savedTheme) => {
+          const withCss = { ...savedTheme, customCss: savedTheme.customCss || '' }
+          setCustomThemes((prev) => {
+            const exists = prev.some((t) => t.id === withCss.id)
+            return exists
+              ? prev.map((t) => (t.id === withCss.id ? withCss : t))
+              : [...prev, withCss]
+          })
+          setCurrentTheme(withCss)
+          setThemeEditorOpen(false)
+          setEditingTheme(null)
+          addToast('Theme saved', savedTheme.name, 'success')
+        }}
       />
 
       {/* AUTO-UPDATE PROGRESS OVERLAY — visible while a new version downloads */}

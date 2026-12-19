@@ -2,6 +2,15 @@ appId: com.omus.app
 electronLanguages: ['en-US']
 productName: omus
 compression: maximum
+fileAssociations:
+  - ext: omth
+    name: omus Theme
+    description: omus Custom Theme
+    role: Viewer
+  - ext: ocfg
+    name: omus Config
+    description: omus Settings Backup
+    role: Viewer
 directories:
   buildResources: build
 files:

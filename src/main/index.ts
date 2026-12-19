@@ -15,6 +15,7 @@ import { checkForUpdates } from './updater'
 import { initDatabaseSchema } from './db'
 import { initLogger, logError, logInfo } from './logger'
 import { encodeOcfg, decodeOcfg } from './ocfg'
+import { encodeOmth, decodeOmth, type OmthTheme } from './omth'
 import {
   type DiscoverItem,
   cleanTrackMetadata,
@@ -89,16 +90,79 @@ let mainWindow: BrowserWindow | null = null
 // settings.json (SQLITE_BUSY errors, clobbered writes, double-playing audio).
 // The visible symptom is a broken or plain-black window a few seconds after a
 // second launch — so the second launch must simply quit and focus the first.
+function extractArgByExt(argv: string[], ext: string): string | null {
+  for (const arg of argv) {
+    if (!arg || arg.startsWith('-')) continue
+    if (arg.toLowerCase().endsWith(ext)) return arg
+  }
+  return null
+}
+
+let pendingOmthPath: string | null = extractArgByExt(process.argv, '.omth')
+let pendingOcfgPath: string | null = extractArgByExt(process.argv, '.ocfg')
+
+async function deliverOmthFile(filePath: string): Promise<void> {
+  try {
+    const buf = await fs.readFile(filePath)
+    const decoded = decodeOmth(buf)
+    if (!decoded) return
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('theme:open-omth', decoded)
+    } else {
+      pendingOmthPath = filePath
+    }
+  } catch (err) {
+    logError(`Failed to read .omth file: ${filePath}`, err)
+  }
+}
+
+async function applyOcfgFile(filePath: string): Promise<boolean | 'invalid'> {
+  try {
+    const buf = await fs.readFile(filePath)
+    const settings = decodeOcfg(buf)
+    if (!settings) return 'invalid'
+    await fs.writeFile(SETTINGS_PATH, JSON.stringify(settings, null, 2), 'utf-8')
+    logInfo(`Settings imported from ${filePath}`)
+    return true
+  } catch (err) {
+    logError(`Failed to read .ocfg file: ${filePath}`, err)
+    return 'invalid'
+  }
+}
+
+async function deliverOcfgFile(filePath: string): Promise<void> {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    const result = await applyOcfgFile(filePath)
+    mainWindow.webContents.send('settings:open-ocfg', result)
+  } else {
+    pendingOcfgPath = filePath
+  }
+}
+
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
 if (!gotSingleInstanceLock) {
   logInfo('Another omus instance already holds the app lock — quitting this launch.')
   app.quit()
 }
-app.on('second-instance', () => {
+app.on('second-instance', (_event, argv) => {
   if (mainWindow && !mainWindow.isDestroyed()) {
     if (mainWindow.isMinimized()) mainWindow.restore()
     mainWindow.show()
     mainWindow.focus()
+  }
+  const omth = extractArgByExt(argv, '.omth')
+  if (omth) void deliverOmthFile(omth)
+  const ocfg = extractArgByExt(argv, '.ocfg')
+  if (ocfg) void deliverOcfgFile(ocfg)
+})
+app.on('open-file', (event, filePath) => {
+  const lower = filePath.toLowerCase()
+  if (lower.endsWith('.omth')) {
+    event.preventDefault()
+    void deliverOmthFile(filePath)
+  } else if (lower.endsWith('.ocfg')) {
+    event.preventDefault()
+    void deliverOcfgFile(filePath)
   }
 })
 
@@ -1436,6 +1500,67 @@ ipcMain.handle('settings:import-config', async (event) => {
     logError('settings:import-config failed', err)
     return 'invalid'
   }
+})
+
+ipcMain.handle('theme:export-omth', async (event, theme: OmthTheme) => {
+  try {
+    const slug =
+      String(theme?.name || 'theme')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'theme'
+    const { canceled, filePath } = await showSaveDialog(event, {
+      title: 'Export omus Theme',
+      defaultPath: `${slug}.omth`,
+      filters: [{ name: 'omus Theme', extensions: ['omth'] }]
+    })
+    if (canceled || !filePath) return 'canceled'
+    await fs.writeFile(filePath, encodeOmth(theme))
+    logInfo(`Theme exported to ${filePath}`)
+    return true
+  } catch (err) {
+    logError('theme:export-omth failed', err)
+    return false
+  }
+})
+
+ipcMain.handle('theme:import-omth', async (event) => {
+  try {
+    const { canceled, filePaths } = await showOpenDialog(event, {
+      title: 'Import omus Theme',
+      properties: ['openFile'],
+      filters: [{ name: 'omus Theme', extensions: ['omth', 'json'] }]
+    })
+    if (canceled || filePaths.length === 0) return null
+    const buf = await fs.readFile(filePaths[0])
+    const decoded = decodeOmth(buf)
+    if (!decoded) return 'invalid'
+    logInfo(`Theme imported from ${filePaths[0]}`)
+    return decoded
+  } catch (err) {
+    logError('theme:import-omth failed', err)
+    return 'invalid'
+  }
+})
+
+ipcMain.handle('theme:consume-pending-omth', async () => {
+  const filePath = pendingOmthPath
+  pendingOmthPath = null
+  if (!filePath) return null
+  try {
+    const buf = await fs.readFile(filePath)
+    return decodeOmth(buf)
+  } catch (err) {
+    logError('theme:consume-pending-omth failed', err)
+    return null
+  }
+})
+
+ipcMain.handle('settings:consume-pending-ocfg', async () => {
+  const filePath = pendingOcfgPath
+  pendingOcfgPath = null
+  if (!filePath) return null
+  return applyOcfgFile(filePath)
 })
 
 ipcMain.on('updates:check', () => {

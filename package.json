@@ -69,6 +69,20 @@
   "build": {
     "appId": "com.omus.app",
     "productName": "omus",
+    "fileAssociations": [
+      {
+        "ext": "omth",
+        "name": "omus Theme",
+        "description": "omus Custom Theme",
+        "role": "Viewer"
+      },
+      {
+        "ext": "ocfg",
+        "name": "omus Config",
+        "description": "omus Settings Backup",
+        "role": "Viewer"
+      }
+    ],
     "publish": [
       {
         "provider": "github",

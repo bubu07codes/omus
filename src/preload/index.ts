@@ -83,6 +83,27 @@ contextBridge.exposeInMainWorld('api', {
   // Settings config export/import (.ocfg) — see src/main/ocfg.ts
   exportSettingsConfig: () => ipcRenderer.invoke('settings:export-config'),
   importSettingsConfig: () => ipcRenderer.invoke('settings:import-config'),
+  consumePendingOcfg: () => ipcRenderer.invoke('settings:consume-pending-ocfg'),
+  onSettingsOpenOcfg: (callback: (result: boolean | 'invalid') => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, result: boolean | 'invalid') =>
+      callback(result)
+    ipcRenderer.on('settings:open-ocfg', listener)
+    return () => {
+      ipcRenderer.removeListener('settings:open-ocfg', listener)
+    }
+  },
+  // Theme export/import (.omth) — see src/main/omth.ts
+  exportThemeOmth: (theme: unknown) => ipcRenderer.invoke('theme:export-omth', theme),
+  importThemeOmth: () => ipcRenderer.invoke('theme:import-omth'),
+  consumePendingOmth: () => ipcRenderer.invoke('theme:consume-pending-omth'),
+  onThemeOpenOmth: (callback: (theme: Record<string, unknown>) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, theme: Record<string, unknown>) =>
+      callback(theme)
+    ipcRenderer.on('theme:open-omth', listener)
+    return () => {
+      ipcRenderer.removeListener('theme:open-omth', listener)
+    }
+  },
   // GitHub release checker ("Check for updates").
   checkForUpdates: () => ipcRenderer.send('updates:check'),
   // Live auto-update progress pushed back while a new version is downloaded
