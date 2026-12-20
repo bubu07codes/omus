@@ -1,12 +1,17 @@
 import React, {
   useState,
   useEffect,
+  useLayoutEffect,
   useRef,
   useMemo,
   useCallback,
   useTransition,
   useDeferredValue
 } from 'react'
+import { installSlidingIndicators } from './utils/slidingIndicators'
+import { installCustomTooltips } from './utils/customTooltips'
+import { LaunchSplash } from './components/LaunchSplash'
+import { LAUNCH_ANIM_OPTIONS, type LaunchAnimMode } from './constants/launchAnims'
 import {
   Mic2,
   Plus,
@@ -18,12 +23,8 @@ import {
   X,
   Check,
   Play,
-  Pause,
   SkipBack,
   SkipForward,
-  Volume2,
-  Volume1,
-  VolumeX,
   Music,
   AlignLeft,
   AlignCenter,
@@ -64,8 +65,6 @@ import {
   Plug,
   Keyboard,
   Code2,
-  PanelLeftClose,
-  PanelLeftOpen,
   PictureInPicture2,
   ChevronUp,
   ChevronDown,
@@ -124,6 +123,15 @@ import { GlobalSearch } from './components/GlobalSearch'
 import { LoadingScreen } from './components/LoadingScreen'
 import { Onboarding } from './components/Onboarding/Onboarding'
 import { NiceSlider } from './components/NiceSlider'
+import { ArtistView } from './components/ArtistView'
+import {
+  MorphHeart,
+  MorphPanelLeft,
+  MorphPlayPause,
+  MorphRepeat,
+  MorphShuffle,
+  MorphVolume
+} from './components/MorphIcons'
 import { DiscoverView } from './components/Discover/DiscoverView'
 import {
   WorkspaceTabs,
@@ -205,6 +213,9 @@ interface SavedSettings {
   railWidth?: number
   globalSearchEnabled?: boolean
   uiScale?: number
+  frameGap?: number
+  experimental3dButtons?: boolean
+  launchAnim?: LaunchAnimMode
   onboardingDone?: boolean
   watchedFolders?: string[]
   dockOpen?: boolean
@@ -633,6 +644,8 @@ export default function App() {
 
   // ---- Playback Controls ----
   const [shuffleOn, setShuffleOn] = useState(false)
+  const [selectedArtist, setSelectedArtist] = useState<string | null>(null)
+  const [trackSlideDir, setTrackSlideDir] = useState<'next' | 'prev' | 'none'>('none')
   const [repeatMode, setRepeatMode] = useState<'off' | 'all' | 'one'>('off')
   const shuffleHistoryRef = useRef<number[]>([])
 
@@ -683,6 +696,12 @@ export default function App() {
   const [showOnboarding, setShowOnboarding] = useState(false)
   const [onboardingDone, setOnboardingDone] = useState(false)
   const [isFullscreenCover, setIsFullscreenCover] = useState(false)
+  const openArtistPage = useCallback((name?: string | null) => {
+    const clean = (name || '').trim()
+    if (!clean) return
+    setIsFullscreenCover(false)
+    setSelectedArtist(clean)
+  }, [])
   // Mini mode: the whole window collapses into the always-on-top corner widget.
   // The state mirrors the main process (see src/main/index.ts enter/exitMiniMode);
   // setting it here immediately swaps the UI, the IPC event keeps it authoritative.
@@ -698,6 +717,11 @@ export default function App() {
   const [isManualLyricsOpen, setIsManualLyricsOpen] = useState(false)
   const [isLyricsSyncOpen, setIsLyricsSyncOpen] = useState(false)
   const [isLibraryRefreshOpen, setIsLibraryRefreshOpen] = useState(false)
+  const [videoDownloadPrompt, setVideoDownloadPrompt] = useState<{
+    track: Track
+    converting?: boolean
+    error?: string
+  } | null>(null)
   const [confirmDialog, setConfirmDialog] = useState<{
     title: string
     message: string
@@ -710,31 +734,75 @@ export default function App() {
   const [settingsSearch, setSettingsSearch] = useState('')
   const settingsSearchRef = useRef<HTMLInputElement>(null)
 
-  // Filter settings rows by search query.
-  const matchSettingsRow = (text: string): boolean => {
-    const q = settingsSearch.trim().toLowerCase()
-    if (!q) return true
-    return text.toLowerCase().includes(q)
-  }
-
-  // DOM-based settings search filtering: hide/show rows based on their text content.
+  // DOM-based settings search filtering:
+  // - Matches only each row's title + description + category label (not button/option noise)
+  // - Supports multi-word queries ("lyric size" matches "Text size / Size of the lyric text")
+  // - Hides empty .settings-section cards and .settings-cat wrappers so no hollow boxes remain
   useEffect(() => {
+    const q = settingsSearch.trim().toLowerCase()
+    const tokens = q ? q.split(/\s+/).filter(Boolean) : []
+
     const rows = document.querySelectorAll('.settings-row')
-    const visiblePerCat = new Map<string, number>()
+    const visiblePerSection = new Map<HTMLElement, number>()
+    const visiblePerCat = new Map<HTMLElement, number>()
+
     rows.forEach((row) => {
       const el = row as HTMLElement
-      const text = el.textContent || ''
-      const show = matchSettingsRow(text)
-      el.dataset.searchHide = show ? 'false' : 'true'
       const cat = el.closest('.settings-cat') as HTMLElement | null
-      if (!cat || !cat.id) return
-      visiblePerCat.set(cat.id, (visiblePerCat.get(cat.id) || 0) + (show ? 1 : 0))
+      const section = el.closest('.settings-section') as HTMLElement | null
+
+      if (tokens.length === 0) {
+        el.dataset.searchHide = 'false'
+        if (section) visiblePerSection.set(section, (visiblePerSection.get(section) || 0) + 1)
+        if (cat) visiblePerCat.set(cat, (visiblePerCat.get(cat) || 0) + 1)
+        return
+      }
+
+      const titleEl = el.querySelector('.settings-row-title')
+      const descEl = el.querySelector('.settings-row-desc')
+      const catHeading = cat?.querySelector('.settings-cat-title, h2, h3')?.textContent || ''
+      const haystack = (
+        titleEl || descEl
+          ? `${titleEl?.textContent || ''} ${descEl?.textContent || ''} ${catHeading}`
+          : `${el.textContent || ''} ${catHeading}`
+      ).toLowerCase()
+
+      const show = tokens.every((tok) => haystack.includes(tok))
+      el.dataset.searchHide = show ? 'false' : 'true'
+      if (section) {
+        visiblePerSection.set(section, (visiblePerSection.get(section) || 0) + (show ? 1 : 0))
+      }
+      if (cat) {
+        visiblePerCat.set(cat, (visiblePerCat.get(cat) || 0) + (show ? 1 : 0))
+      }
     })
-    visiblePerCat.forEach((count, catId) => {
-      const cat = document.getElementById(catId)
-      if (cat) cat.dataset.searchHide = count > 0 ? 'false' : 'true'
+
+    // Hide empty sections (unless the section has no .settings-row children at all)
+    document.querySelectorAll('.settings-section').forEach((sec) => {
+      const el = sec as HTMLElement
+      if (tokens.length === 0) {
+        el.dataset.searchHide = 'false'
+        return
+      }
+      const count = visiblePerSection.get(el)
+      if (count !== undefined) {
+        el.dataset.searchHide = count > 0 ? 'false' : 'true'
+      } else {
+        const text = (el.textContent || '').toLowerCase()
+        el.dataset.searchHide = tokens.every((tok) => text.includes(tok)) ? 'false' : 'true'
+      }
     })
-  }, [settingsSearch])
+
+    document.querySelectorAll('.settings-cat').forEach((c) => {
+      const el = c as HTMLElement
+      if (tokens.length === 0) {
+        el.dataset.searchHide = 'false'
+        return
+      }
+      const count = visiblePerCat.get(el) || 0
+      el.dataset.searchHide = count > 0 ? 'false' : 'true'
+    })
+  }, [settingsSearch, view])
 
   // ---- Upload Flow ----
   const [pendingUploads, setPendingUploads] = useState<PendingTrack[]>([])
@@ -824,6 +892,48 @@ export default function App() {
   // Overall UI scale (roughly 70% – 160%). Applied natively via Electron's
   // webFrame.setZoomFactor, so every unit scales together. Ranges are clamped.
   const [uiScale, setUiScale] = useState<number>(1.0)
+  const [zoomDraft, setZoomDraft] = useState<number | null>(null)
+  const zoomDraftRef = useRef<number | null>(null)
+  const commitZoomDraft = (): void => {
+    const draft = zoomDraftRef.current
+    if (draft !== null) {
+      zoomDraftRef.current = null
+      setZoomDraft(null)
+      setUiScale(clampUiScale(draft))
+    }
+  }
+  const [frameGap, setFrameGap] = useState<number>(8)
+  const [experimental3dButtons, setExperimental3dButtons] = useState<boolean>(false)
+  const [launchAnim, setLaunchAnim] = useState<LaunchAnimMode>(() => {
+    try {
+      const v = window.localStorage.getItem('omus.launchAnim')
+      if (v === 'cascade' || v === 'bloom' || v === 'wave' || v === 'minimal' || v === 'off') {
+        return v
+      }
+    } catch {
+      /* ignore */
+    }
+    return 'minimal'
+  })
+  const [showLaunchSplash, setShowLaunchSplash] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('omus.launchAnim') !== 'off'
+    } catch {
+      return true
+    }
+  })
+  const [launchSplashKey, setLaunchSplashKey] = useState(0)
+  const handleLaunchSplashDone = useCallback(() => setShowLaunchSplash(false), [])
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('omus.launchAnim', launchAnim)
+    } catch {
+      /* ignore */
+    }
+  }, [launchAnim])
+  useEffect(() => installSlidingIndicators(), [])
+  useEffect(() => installCustomTooltips(), [])
+  const clampFrameGap = (v: number): number => Math.min(20, Math.max(0, Math.round(v)))
   const clampUiScale = (v: number): number =>
     Math.min(1.6, Math.max(0.7, Math.round(v * 100) / 100))
   const changeUiScale = useCallback(
@@ -947,6 +1057,7 @@ export default function App() {
 
   const navigateView = useCallback(
     (v: AppView) => {
+      setSelectedArtist(null)
       startTransition(() => {
         setView(v)
         setTabs((prev) =>
@@ -969,27 +1080,39 @@ export default function App() {
 
   const handleSelectTab = useCallback(
     (tabId: string) => {
+      if (tabId === activeTabId) return
       const target = tabs.find((t) => t.id === tabId)
       if (!target) return
+      if (contentRef.current) {
+        tabScrollRef.current.set(activeTabId, contentRef.current.scrollTop)
+      }
       setActiveTabId(tabId)
-      startTransition(() => {
-        setView(target.view)
-        setHomeDetail(target.homeDetail ?? null)
-        if (target.view === 'playlists' && target.playlistId) {
-          setSelectedPlaylistId(target.playlistId)
-          void window.api.getPlaylistTracks(target.playlistId).then(setPlaylistTracks)
-        } else if (target.view === 'playlists') {
-          setSelectedPlaylistId(null)
-          setPlaylistTracks([])
-        }
-      })
+      setView(target.view)
+      setHomeDetail(target.homeDetail ?? null)
+      if (target.view === 'playlists' && target.playlistId) {
+        setSelectedPlaylistId(target.playlistId)
+        void window.api.getPlaylistTracks(target.playlistId).then(setPlaylistTracks)
+      } else if (target.view === 'playlists') {
+        setSelectedPlaylistId(null)
+        setPlaylistTracks([])
+      }
     },
-    [tabs]
+    [tabs, activeTabId]
   )
+
+  const contentRef = useRef<HTMLElement>(null)
+  const tabScrollRef = useRef<Map<string, number>>(new Map())
+
+  useLayoutEffect(() => {
+    const el = contentRef.current
+    if (!el) return
+    el.scrollTo(0, tabScrollRef.current.get(activeTabId) ?? 0)
+  }, [activeTabId, view])
 
   const handleCloseTab = useCallback(
     (tabId: string) => {
       if (tabs.length <= 1) return
+      tabScrollRef.current.delete(tabId)
       const idx = tabs.findIndex((t) => t.id === tabId)
       const nextTabs = tabs.filter((t) => t.id !== tabId)
       setTabs(nextTabs)
@@ -997,14 +1120,12 @@ export default function App() {
         const fallback = nextTabs[Math.max(0, idx - 1)] || nextTabs[0]
         if (fallback) {
           setActiveTabId(fallback.id)
-          startTransition(() => {
-            setView(fallback.view)
-            setHomeDetail(fallback.homeDetail ?? null)
-            if (fallback.view === 'playlists' && fallback.playlistId) {
-              setSelectedPlaylistId(fallback.playlistId)
-              void window.api.getPlaylistTracks(fallback.playlistId).then(setPlaylistTracks)
-            }
-          })
+          setView(fallback.view)
+          setHomeDetail(fallback.homeDetail ?? null)
+          if (fallback.view === 'playlists' && fallback.playlistId) {
+            setSelectedPlaylistId(fallback.playlistId)
+            void window.api.getPlaylistTracks(fallback.playlistId).then(setPlaylistTracks)
+          }
         }
       }
     },
@@ -1013,20 +1134,21 @@ export default function App() {
 
   const handleNewTab = useCallback(
     (initialView: AppView = 'home') => {
+      if (contentRef.current) {
+        tabScrollRef.current.set(activeTabId, contentRef.current.scrollTop)
+      }
       const id = `tab_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
       const newTab: WorkspaceTab = { id, view: initialView, label: viewLabelFor(initialView) }
       setTabs((prev) => [...prev, newTab])
       setActiveTabId(id)
-      startTransition(() => {
-        setView(initialView)
-        setHomeDetail(null)
-        if (initialView === 'playlists') {
-          setSelectedPlaylistId(null)
-          setPlaylistTracks([])
-        }
-      })
+      setView(initialView)
+      setHomeDetail(null)
+      if (initialView === 'playlists') {
+        setSelectedPlaylistId(null)
+        setPlaylistTracks([])
+      }
     },
-    [viewLabelFor]
+    [activeTabId, viewLabelFor]
   )
 
   const handleToggleDock = useCallback(
@@ -1379,15 +1501,10 @@ export default function App() {
   // track's DB row + in-memory track objects. This runs in the click handler so
   // the value is saved before any subsequent track switch can happen, and it
   // closes over the fresh offsetMs/currentTrack from this render.
-  const handleLyricOffset = (deltaMs: number): void => {
-    const next = offsetMs + deltaMs
-    setOffsetMs(next)
-    if (currentTrack) persistLyricOffset(currentTrack.id, next)
-  }
-
-  const handleLyricOffsetReset = (): void => {
-    setOffsetMs(0)
-    if (currentTrack) persistLyricOffset(currentTrack.id, 0)
+  const handleLyricOffsetSet = (nextMs: number): void => {
+    const clamped = Math.max(-5000, Math.min(5000, Math.round(nextMs)))
+    setOffsetMs(clamped)
+    if (currentTrack) persistLyricOffset(currentTrack.id, clamped)
   }
 
   // ----- Auto-fetch lyrics when a track has none (toggleable in Settings) -----
@@ -1454,6 +1571,7 @@ export default function App() {
   }, [currentIndex, queue, repeatMode, shuffleOn, loadAndPlayIndex])
 
   function handleNext() {
+    setTrackSlideDir('next')
     if (currentIndex === null || queue.length === 0) return
     if (repeatMode === 'one') {
       loadAndPlayIndex(currentIndex)
@@ -1478,6 +1596,7 @@ export default function App() {
   }
 
   function handlePrev() {
+    setTrackSlideDir('prev')
     if (currentIndex === null || queue.length === 0) return
     if (currentTime > 3) {
       seek(0)
@@ -1564,6 +1683,17 @@ export default function App() {
             if (saved.fontName) setCurrentFont(saved.fontName)
             if (saved.animId) setAnimId(saved.animId)
             if (typeof saved.uiScale === 'number') setUiScale(saved.uiScale)
+            if (typeof saved.frameGap === 'number') setFrameGap(clampFrameGap(saved.frameGap))
+            if (typeof saved.experimental3dButtons === 'boolean')
+              setExperimental3dButtons(saved.experimental3dButtons)
+            if (
+              saved.launchAnim === 'cascade' ||
+              saved.launchAnim === 'bloom' ||
+              saved.launchAnim === 'wave' ||
+              saved.launchAnim === 'minimal' ||
+              saved.launchAnim === 'off'
+            )
+              setLaunchAnim(saved.launchAnim)
             if (saved.libraryLayout) setLibraryLayout(saved.libraryLayout)
             if (saved.libraryDensity) setLibraryDensity(saved.libraryDensity)
             if (saved.librarySortKey)
@@ -1722,11 +1852,29 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = document.activeElement?.tagName
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      const activeEl = document.activeElement as HTMLElement | null
+      const tag = activeEl?.tagName
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        activeEl?.isContentEditable
+      ) {
+        return
+      }
       // While the first-run onboarding is open, keep global shortcuts silent.
       if (showOnboarding) return
 
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Tab') {
+        if (tabs.length > 1) {
+          e.preventDefault()
+          const idx = tabs.findIndex((t) => t.id === activeTabId)
+          const delta = e.shiftKey ? -1 : 1
+          const nextIdx = (idx + delta + tabs.length) % tabs.length
+          handleSelectTab(tabs[nextIdx].id)
+        }
+        return
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 't') {
         e.preventDefault()
         handleNewTab('home')
@@ -1739,8 +1887,46 @@ export default function App() {
         }
         return
       }
+
+      const anyBlockingModal = Boolean(
+        themeEditorOpen ||
+        isLyricsSyncOpen ||
+        isAboutOpen ||
+        isUploadModalOpen ||
+        isLibraryRefreshOpen ||
+        isSleepTimerOpen ||
+        tagEditorTrack ||
+        isManualLyricsOpen ||
+        videoDownloadPrompt ||
+        confirmDialog ||
+        albumEditTarget
+      )
+
+      if (e.key === 'Escape') {
+        if (isFullscreenCover) {
+          if (fsHideTimerRef.current) {
+            window.clearTimeout(fsHideTimerRef.current)
+            fsHideTimerRef.current = null
+          }
+          setFsUiVisible(false)
+          setIsFullscreenCover(false)
+        }
+        if (isEqOpen) setIsEqOpen(false)
+        if (isSleepTimerOpen) setIsSleepTimerOpen(false)
+        if (contextMenu) setContextMenu(null)
+        if (albumContextMenu) setAlbumContextMenu(null)
+        if (albumEditTarget) setAlbumEditTarget(null)
+        if (lyricsOptionsOpen) setLyricsOptionsOpen(false)
+        if (!anyBlockingModal && !isEqOpen && !isFullscreenCover && selectedArtist) {
+          setSelectedArtist(null)
+        }
+        return
+      }
+
       // Never let Ctrl/Cmd/Alt combos (like Ctrl+K for Global Search) trigger single-key shortcuts.
       if (e.ctrlKey || e.metaKey || e.altKey) return
+      // Keep single-key player/view shortcuts muted while a modal dialog or studio is open.
+      if (anyBlockingModal || (isEqOpen && e.key !== 'e' && e.key !== 'E')) return
 
       // In mini mode only the transport-relevant shortcuts stay active; view
       // navigation / fullscreen / settings keys would otherwise act on the
@@ -1803,21 +1989,9 @@ export default function App() {
       } else if (e.key === 'e' || e.key === 'E') {
         e.preventDefault()
         setIsEqOpen((v) => !v)
-      } else if (e.key === 'Escape') {
-        if (isFullscreenCover) {
-          if (fsHideTimerRef.current) {
-            window.clearTimeout(fsHideTimerRef.current)
-            fsHideTimerRef.current = null
-          }
-          setFsUiVisible(false)
-          setIsFullscreenCover(false)
-        }
-        if (isEqOpen) setIsEqOpen(false)
-        if (isSleepTimerOpen) setIsSleepTimerOpen(false)
-        if (contextMenu) setContextMenu(null)
-        if (albumContextMenu) setAlbumContextMenu(null)
-        if (albumEditTarget) setAlbumEditTarget(null)
-        if (lyricsOptionsOpen) setLyricsOptionsOpen(false)
+      } else if (e.key === '+' || e.key === '=') {
+        e.preventDefault()
+        setIsUploadModalOpen(true)
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -1837,10 +2011,24 @@ export default function App() {
     showOnboarding,
     currentTrack,
     isMini,
+    tabs,
     tabs.length,
     activeTabId,
+    handleSelectTab,
     handleNewTab,
-    handleCloseTab
+    handleCloseTab,
+    themeEditorOpen,
+    isLyricsSyncOpen,
+    isAboutOpen,
+    isUploadModalOpen,
+    isLibraryRefreshOpen,
+    tagEditorTrack,
+    isManualLyricsOpen,
+    videoDownloadPrompt,
+    confirmDialog,
+    albumEditTarget,
+    albumContextMenu,
+    selectedArtist
   ])
 
   // ---- Persist Settings ----
@@ -1899,6 +2087,9 @@ export default function App() {
       railWidth,
       globalSearchEnabled,
       uiScale,
+      frameGap,
+      experimental3dButtons,
+      launchAnim,
       // Only ever persist `true` (tour finished) — omitted while false so we never
       // stamp the flag onto existing users' settings and re-trigger the tour.
       onboardingDone: onboardingDone || undefined,
@@ -1960,6 +2151,9 @@ export default function App() {
       railWidth,
       globalSearchEnabled,
       uiScale,
+      frameGap,
+      experimental3dButtons,
+      launchAnim,
       onboardingDone,
       watchedFolders,
       dockOpen,
@@ -1980,6 +2174,47 @@ export default function App() {
     if (!window.api?.onMiniModeChange) return
     return window.api.onMiniModeChange((mini) => setIsMini(mini))
   }, [])
+
+  // Anonymous, silent feature & view usage tracking (deduped per session, batched in main).
+  const trackedViewsRef = useRef<Set<string>>(new Set())
+  const trackedFeaturesRef = useRef<Set<string>>(new Set())
+  useEffect(() => {
+    if (trackedViewsRef.current.has(view)) return
+    trackedViewsRef.current.add(view)
+    window.api?.trackEvent?.('view_opened', { view })
+  }, [view])
+
+  useEffect(() => {
+    if (!isEqOpen || trackedFeaturesRef.current.has('eq')) return
+    trackedFeaturesRef.current.add('eq')
+    window.api?.trackEvent?.('feature_used', { feature: 'eq' })
+  }, [isEqOpen])
+
+  useEffect(() => {
+    if (!isLyricsSyncOpen || trackedFeaturesRef.current.has('lyrics_sync_studio')) return
+    trackedFeaturesRef.current.add('lyrics_sync_studio')
+    window.api?.trackEvent?.('feature_used', { feature: 'lyrics_sync_studio' })
+  }, [isLyricsSyncOpen])
+
+  useEffect(() => {
+    if (!themeEditorOpen || trackedFeaturesRef.current.has('theme_studio')) return
+    trackedFeaturesRef.current.add('theme_studio')
+    window.api?.trackEvent?.('feature_used', { feature: 'theme_studio' })
+  }, [themeEditorOpen])
+
+  useEffect(() => {
+    if (!isMini || trackedFeaturesRef.current.has('mini_player')) return
+    trackedFeaturesRef.current.add('mini_player')
+    window.api?.trackEvent?.('feature_used', { feature: 'mini_player' })
+  }, [isMini])
+
+  useEffect(() => {
+    if (visualizerMode === 'off') return
+    const key = `visualizer:${visualizerMode}`
+    if (trackedFeaturesRef.current.has(key)) return
+    trackedFeaturesRef.current.add(key)
+    window.api?.trackEvent?.('feature_used', { feature: 'visualizer', mode: visualizerMode })
+  }, [visualizerMode])
 
   const customThemesRef = useRef<Theme[]>(customThemes)
   useEffect(() => {
@@ -2113,6 +2348,9 @@ export default function App() {
     playCounts,
     recentlyPlayed,
     uiScale,
+    frameGap,
+    experimental3dButtons,
+    launchAnim,
     onboardingDone,
     watchedFolders,
     dockOpen,
@@ -2431,7 +2669,7 @@ export default function App() {
       if (track.album) url.searchParams.append('album_name', track.album)
       if (track.duration > 0)
         url.searchParams.append('duration', Math.round(track.duration).toString())
-      const res = await fetch(url.toString(), { headers: { 'Lrclib-Client': 'omus v1.0.0' } })
+      const res = await fetch(url.toString(), { headers: { 'Lrclib-Client': 'omus v2.0.0' } })
       if (res.ok) {
         const data = await res.json()
         const lyrics = data.syncedLyrics || data.plainLyrics || ''
@@ -2441,7 +2679,7 @@ export default function App() {
         } else {
           const sr = await fetch(
             `https://lrclib.net/api/search?q=${encodeURIComponent(`${track.artist} ${track.title}`)}`,
-            { headers: { 'Lrclib-Client': 'omus v1.0.0' } }
+            { headers: { 'Lrclib-Client': 'omus v2.0.0' } }
           )
           if (sr.ok) {
             const results = await sr.json()
@@ -2492,7 +2730,10 @@ export default function App() {
         const saved = await window.api.discoverDownload(item)
         if (saved) {
           setLibrary((prev) => (prev.some((t) => t.id === saved.id) ? prev : [saved, ...prev]))
-          if (!silent) {
+          const isVideoContainer = /\.(mp4|mkv|mov|avi|flv|wmv)$/i.test(saved.filepath || '')
+          if (isVideoContainer && !silent) {
+            setVideoDownloadPrompt({ track: saved })
+          } else if (!silent) {
             addToast(
               'Downloaded & imported',
               `${saved.title}${saved.lyrics ? ' · Lyrics synced' : ''}`,
@@ -2505,9 +2746,13 @@ export default function App() {
           addToast('Download failed', `No downloadable audio found for "${item.title}"`, 'error')
         }
         return false
-      } catch {
+      } catch (err) {
         if (!silent) {
-          addToast('Download failed', `Could not download "${item.title}"`, 'error')
+          const rawMsg = err instanceof Error ? err.message : ''
+          const cleanMsg = rawMsg
+            .replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/i, '')
+            .trim()
+          addToast('Download failed', cleanMsg || `Could not download "${item.title}"`, 'error')
         }
         return false
       } finally {
@@ -2719,21 +2964,21 @@ export default function App() {
 
   const handleGlobalOpenAlbum = useCallback(
     (key: string) => {
+      setSelectedArtist(null)
+      setIsFullscreenCover(false)
       setLibraryLayout('group')
       setSelectedLibraryAlbumKey(key)
       setLikedOnly(false)
       navigateView('library')
-      navigateView('home')
     },
     [navigateView]
   )
 
   const handleGlobalOpenArtist = useCallback(
     (name: string) => {
-      setHomeDetail({ kind: 'artist', name })
-      navigateView('home')
+      openArtistPage(name)
     },
-    [navigateView]
+    [openArtistPage]
   )
 
   const handleGlobalOpenPlaylist = useCallback(
@@ -3176,6 +3421,9 @@ export default function App() {
     setRailWidth(84)
     setGlobalSearchEnabled(true)
     setUiScale(1)
+    setFrameGap(8)
+    setExperimental3dButtons(false)
+    setLaunchAnim('minimal')
     addToast('Settings reset to defaults', undefined, 'info')
   }
 
@@ -3216,29 +3464,9 @@ export default function App() {
   // ---- Settings sidebar navigation (categories) ----
   const handleSettingsCatClick = (id: string): void => {
     setActiveSettingsCat(id)
-    const scrollEl = document.querySelector('main.content')
-    const el = scrollEl?.querySelector(`#settings-${id}`) as HTMLElement | null
-    if (el && scrollEl) scrollEl.scrollTo({ top: el.offsetTop - 16, behavior: 'smooth' })
+    if (settingsSearch.trim()) setSettingsSearch('')
+    contentRef.current?.scrollTo({ top: 0 })
   }
-
-  // Scroll-spy: highlight the category currently in view while the settings page
-  // scrolls. Sections sit inside the scrolling <main.content> (position:relative),
-  // so offsetTop and scrollTop are comparable directly.
-  useEffect(() => {
-    if (view !== 'settings') return
-    const scrollEl = document.querySelector('main.content')
-    if (!scrollEl) return
-    const onSettingsScroll = (): void => {
-      let current = SETTINGS_CATS[0].id
-      for (const cat of SETTINGS_CATS) {
-        const el = scrollEl.querySelector(`#settings-${cat.id}`) as HTMLElement | null
-        if (el && el.offsetTop <= scrollEl.scrollTop + 140) current = cat.id
-      }
-      setActiveSettingsCat(current)
-    }
-    scrollEl.addEventListener('scroll', onSettingsScroll, { passive: true })
-    return () => scrollEl.removeEventListener('scroll', onSettingsScroll)
-  }, [view])
 
   // ---- Filtered / sorted data ----
   // QoL: text search + liked-only filter + persisted column sort.
@@ -3495,6 +3723,24 @@ export default function App() {
     return Array.from(map.values())
   }, [filteredLibrary, groupKeyOf])
 
+  const openAlbumPage = useCallback(
+    (albumName?: string | null) => {
+      const clean = (albumName || '').trim()
+      if (!clean) return
+      setSelectedArtist(null)
+      setIsFullscreenCover(false)
+      const norm = clean.toLowerCase()
+      const matched = libraryGroups.find(
+        (g) => g.key === clean || g.album.trim().toLowerCase() === norm
+      )
+      setLibraryLayout('group')
+      setSelectedLibraryAlbumKey(matched ? matched.key : clean)
+      setLikedOnly(false)
+      navigateView('library')
+    },
+    [libraryGroups, navigateView]
+  )
+
   const handleGroupDrop = useCallback(
     (targetKey: string) => {
       const srcKey = dragGroupKey
@@ -3567,15 +3813,23 @@ export default function App() {
   const fluidAnimDuration =
     fluidBgSpeed === 'dynamic' ? '14s' : fluidBgSpeed === 'calm' ? '34s' : '22s'
 
-  const resolvedAccent = accentMode === 'custom' ? customAccentColor : currentTheme.accent
-  const resolvedArtAccent =
-    accentMode === 'auto'
+  const isCustomTheme = Boolean(currentTheme.isCustom)
+  const isCustomThemeFont = Boolean(currentTheme.isCustom && currentTheme.fontName)
+  const resolvedAccent = isCustomTheme
+    ? currentTheme.accent
+    : accentMode === 'custom'
+      ? customAccentColor
+      : currentTheme.accent
+  const resolvedArtAccent = isCustomTheme
+    ? currentTheme.accent
+    : accentMode === 'auto'
       ? artAccent || currentTheme.accent
       : accentMode === 'custom'
         ? customAccentColor
         : currentTheme.accent
-  const resolvedArtTint =
-    accentMode === 'auto' && artAccent
+  const resolvedArtTint = isCustomTheme
+    ? 'transparent'
+    : accentMode === 'auto' && artAccent
       ? `color-mix(in srgb, ${artAccent} 14%, transparent)`
       : accentMode === 'custom'
         ? `color-mix(in srgb, ${customAccentColor} 14%, transparent)`
@@ -3594,6 +3848,7 @@ export default function App() {
       currentTheme.surfaceStyle === 'solid' ? '0px' : `${currentTheme.glassBlur ?? 24}px`,
     '--transition': uiTransition,
     '--font': activeFontFamily,
+    '--frame-gap': `${frameGap}px`,
     '--titlebar-h': `${TITLEBAR_H}px`
   } as React.CSSProperties
 
@@ -3654,6 +3909,7 @@ export default function App() {
       data-theme-radius={currentTheme.cornerRadius || 'rounded'}
       data-theme-border={currentTheme.borderStyle || 'subtle'}
       data-theme-bg-pattern={currentTheme.bgPattern || 'none'}
+      data-3d-buttons={experimental3dButtons ? 'true' : undefined}
       style={rootStyle}
     >
       <style>{GLOBAL_CSS}</style>
@@ -3740,7 +3996,7 @@ export default function App() {
           title={railCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           aria-label={railCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
         >
-          {railCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+          <MorphPanelLeft collapsed={railCollapsed} size={16} />
         </button>
         <div className="rail-nav">
           {sidebarOrder
@@ -3758,10 +4014,7 @@ export default function App() {
                     }}
                     title={`Liked Songs (${likedTrackIds.length})`}
                   >
-                    <Heart
-                      size={19}
-                      fill={view === 'library' && likedOnly ? 'currentColor' : 'none'}
-                    />
+                    <MorphHeart liked={view === 'library' && likedOnly} size={19} />
                     <span className="lbl">Liked</span>
                   </button>
                 )
@@ -3945,13 +4198,52 @@ export default function App() {
         <div className="workspace-split">
           {/* MAIN CONTENT */}
           <main
+            ref={contentRef}
             className="content"
+            onScroll={(e) => {
+              tabScrollRef.current.set(activeTabId, e.currentTarget.scrollTop)
+            }}
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
           >
             {/* HOME VIEW */}
-            {view === 'home' && (
+            {selectedArtist ? (
+              <ArtistView
+                artistName={selectedArtist}
+                allTracks={library}
+                currentTrackId={currentTrack?.id || null}
+                isPlaying={isPlaying}
+                likedTrackIds={likedTrackIds}
+                onBack={() => setSelectedArtist(null)}
+                onPlayTrack={(track, queueTracks) => {
+                  const idx = queueTracks.findIndex((t) => t.id === track.id)
+                  void loadAndPlayIndex(Math.max(0, idx), queueTracks)
+                }}
+                onTogglePlay={() => void togglePlay()}
+                onPlayAll={(queueTracks) => {
+                  if (queueTracks.length === 0) return
+                  void loadAndPlayIndex(0, queueTracks)
+                }}
+                onShuffleAll={(queueTracks) => {
+                  if (queueTracks.length === 0) return
+                  const shuffled = [...queueTracks].sort(() => Math.random() - 0.5)
+                  setShuffleOn(true)
+                  void loadAndPlayIndex(0, shuffled)
+                }}
+                onToggleLike={toggleLikeTrack}
+                onAddToQueue={(track) => {
+                  setQueue((prev) => [...prev, track])
+                  addToast(`Added "${track.title}" to queue`, 'info')
+                }}
+                onTrackContextMenu={(e, track) => openTrackMenu(e, track, () => void togglePlay())}
+                onOpenAlbum={(albumName) => {
+                  openAlbumPage(albumName)
+                }}
+                formatTime={formatTime}
+              />
+            ) : null}
+            {!selectedArtist && view === 'home' && (
               <div key="home" className="view-fade home-view">
                 {library.length === 0 ? (
                   <>
@@ -4160,7 +4452,15 @@ export default function App() {
                                 </span>
                                 <span className="tile-row-main">
                                   <span className="tile-row-title">{t.title}</span>
-                                  <span className="tile-row-sub">
+                                  <span
+                                    className={`tile-row-sub${t.artist ? ' artist-link' : ''}`}
+                                    onClick={(e) => {
+                                      if (t.artist) {
+                                        e.stopPropagation()
+                                        openArtistPage(t.artist)
+                                      }
+                                    }}
+                                  >
                                     {t.artist || 'Unknown Artist'}
                                   </span>
                                 </span>
@@ -4247,8 +4547,25 @@ export default function App() {
                             </div>
                             <h2>{homeHeroTrack.title}</h2>
                             <p>
-                              {homeHeroTrack.artist || 'Unknown Artist'}{' '}
-                              {homeHeroTrack.album ? `· ${homeHeroTrack.album}` : ''}
+                              <span
+                                className={homeHeroTrack.artist ? 'artist-link' : undefined}
+                                onClick={() => openArtistPage(homeHeroTrack.artist)}
+                              >
+                                {homeHeroTrack.artist || 'Unknown Artist'}
+                              </span>{' '}
+                              {homeHeroTrack.album ? (
+                                <>
+                                  {' · '}
+                                  <span
+                                    className="album-link"
+                                    onClick={() => openAlbumPage(homeHeroTrack.album)}
+                                  >
+                                    {homeHeroTrack.album}
+                                  </span>
+                                </>
+                              ) : (
+                                ''
+                              )}
                             </p>
                             <div className="tile-hero-actions">
                               <button
@@ -4263,11 +4580,10 @@ export default function App() {
                                   else loadAndPlayIndex(0, homeHeroSource)
                                 }}
                               >
-                                {currentTrack?.id === homeHeroTrack.id && isPlaying ? (
-                                  <Pause size={20} fill="currentColor" />
-                                ) : (
-                                  <Play size={20} fill="currentColor" style={{ marginLeft: 2 }} />
-                                )}
+                                <MorphPlayPause
+                                  playing={currentTrack?.id === homeHeroTrack.id && isPlaying}
+                                  size={20}
+                                />
                               </button>
                               <button
                                 className={`sp-heart-btn ${likedTrackIds.includes(homeHeroTrack.id) ? 'liked' : ''}`}
@@ -4350,7 +4666,15 @@ export default function App() {
                                   </span>
                                   <span className="tile-row-main">
                                     <span className="tile-row-title">{t.title}</span>
-                                    <span className="tile-row-sub">
+                                    <span
+                                      className={`tile-row-sub${t.artist ? ' artist-link' : ''}`}
+                                      onClick={(e) => {
+                                        if (t.artist) {
+                                          e.stopPropagation()
+                                          openArtistPage(t.artist)
+                                        }
+                                      }}
+                                    >
                                       {t.artist || 'Unknown Artist'}
                                     </span>
                                   </span>
@@ -4406,7 +4730,17 @@ export default function App() {
                                   )}
                                 </div>
                                 <span className="tile-new-title">{t.title}</span>
-                                <span className="tile-new-sub">{t.artist || 'Unknown Artist'}</span>
+                                <span
+                                  className={`tile-new-sub${t.artist ? ' artist-link' : ''}`}
+                                  onClick={(e) => {
+                                    if (t.artist) {
+                                      e.stopPropagation()
+                                      openArtistPage(t.artist)
+                                    }
+                                  }}
+                                >
+                                  {t.artist || 'Unknown Artist'}
+                                </span>
                               </div>
                             )
                           })}
@@ -4627,7 +4961,7 @@ export default function App() {
             )}
 
             {/* LIBRARY VIEW */}
-            {view === 'library' && (
+            {!selectedArtist && view === 'library' && (
               <div key="library" className="view-fade">
                 <div className="content-header" style={{ gap: 10 }}>
                   <div className="search-pill" style={{ maxWidth: 320 }}>
@@ -4842,6 +5176,8 @@ export default function App() {
                             onContextMenu={handleRowContextMenu}
                             onTagEdit={setTagEditorTrack}
                             onDelete={handleDeleteTrack}
+                            onOpenArtist={openArtistPage}
+                            onOpenAlbum={openAlbumPage}
                           />
                         ))}
                       </tbody>
@@ -4916,7 +5252,24 @@ export default function App() {
                               <div className="home-detail-type">ALBUM</div>
                               <h1 className="home-detail-title">{activeAlbum.album}</h1>
                               <p className="home-detail-sub">
-                                {activeAlbum.artist} · {activeAlbum.tracks.length}{' '}
+                                <span
+                                  className={
+                                    activeAlbum.artist && activeAlbum.artist !== 'Various Artists'
+                                      ? 'artist-link'
+                                      : undefined
+                                  }
+                                  onClick={() => {
+                                    if (
+                                      activeAlbum.artist &&
+                                      activeAlbum.artist !== 'Various Artists'
+                                    ) {
+                                      openArtistPage(activeAlbum.artist)
+                                    }
+                                  }}
+                                >
+                                  {activeAlbum.artist}
+                                </span>{' '}
+                                · {activeAlbum.tracks.length}{' '}
                                 {activeAlbum.tracks.length === 1 ? 'track' : 'tracks'} ·{' '}
                                 {formatTime(totalSecs)}
                               </p>
@@ -5016,7 +5369,15 @@ export default function App() {
                                   </span>
                                   <span className="tile-row-main">
                                     <span className="tile-row-title">{t.title}</span>
-                                    <span className="tile-row-sub">
+                                    <span
+                                      className={`tile-row-sub${t.artist ? ' artist-link' : ''}`}
+                                      onClick={(e) => {
+                                        if (t.artist) {
+                                          e.stopPropagation()
+                                          openArtistPage(t.artist)
+                                        }
+                                      }}
+                                    >
                                       {t.artist || 'Unknown Artist'}
                                     </span>
                                   </span>
@@ -5120,6 +5481,7 @@ export default function App() {
                         onLoad={loadAndPlayIndex}
                         onContextMenu={handleRowContextMenu}
                         onDelete={handleDeleteTrack}
+                        onOpenArtist={openArtistPage}
                       />
                     ))}
                   </div>
@@ -5128,7 +5490,7 @@ export default function App() {
             )}
 
             {/* PLAYLISTS VIEW */}
-            {view === 'playlists' && (
+            {!selectedArtist && view === 'playlists' && (
               <div key="playlists" className="view-fade">
                 {!selectedPlaylist ? (
                   <>
@@ -5434,8 +5796,32 @@ export default function App() {
                               </div>
                               <span>{track.title}</span>
                             </div>
-                            <div className="t-sub">{track.artist || 'Unknown Artist'}</div>
-                            <div className="t-sub">{track.album || '—'}</div>
+                            <div className="t-sub">
+                              <span
+                                className={track.artist ? 'artist-link' : undefined}
+                                onClick={(e) => {
+                                  if (track.artist) {
+                                    e.stopPropagation()
+                                    openArtistPage(track.artist)
+                                  }
+                                }}
+                              >
+                                {track.artist || 'Unknown Artist'}
+                              </span>
+                            </div>
+                            <div className="t-sub">
+                              <span
+                                className={track.album ? 'album-link' : undefined}
+                                onClick={(e) => {
+                                  if (track.album) {
+                                    e.stopPropagation()
+                                    openAlbumPage(track.album)
+                                  }
+                                }}
+                              >
+                                {track.album || '—'}
+                              </span>
+                            </div>
                             <div className="t-time">{formatTime(track.duration)}</div>
                             <div>
                               <button
@@ -5458,7 +5844,7 @@ export default function App() {
             )}
 
             {/* DISCOVER VIEW */}
-            {view === 'discover' && (
+            {!selectedArtist && view === 'discover' && (
               <div key="discover" className="view-fade">
                 <DiscoverView
                   library={library}
@@ -5474,7 +5860,7 @@ export default function App() {
             )}
 
             {/* QUEUE VIEW */}
-            {view === 'queue' && (
+            {!selectedArtist && view === 'queue' && (
               <div key="queue" className="view-fade" style={{ maxWidth: 760 }}>
                 <div
                   style={{
@@ -5534,13 +5920,14 @@ export default function App() {
                     onReorder={handleReorderQueue}
                     onMove={handleMoveQueueItem}
                     onContextMenu={handleQueueContextMenu}
+                    onOpenArtist={openArtistPage}
                   />
                 )}
               </div>
             )}
 
             {/* LYRICS VIEW */}
-            {view === 'lyrics' && (
+            {!selectedArtist && view === 'lyrics' && (
               <div key="lyrics" className="lyrics-container-view view-fade">
                 <div className="lyrics-header-clean">
                   <div
@@ -5553,7 +5940,12 @@ export default function App() {
                       {currentTrack ? currentTrack.title : 'Lyrics'}
                     </h2>
                     <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 3 }}>
-                      {currentTrack?.artist || 'Play a track to display synced lyrics'}
+                      <span
+                        className={currentTrack?.artist ? 'artist-link' : undefined}
+                        onClick={() => openArtistPage(currentTrack?.artist)}
+                      >
+                        {currentTrack?.artist || 'Play a track to display synced lyrics'}
+                      </span>
                     </div>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -5577,56 +5969,77 @@ export default function App() {
                               {/* Offset calibration (synced) or Auto-scroll speed (plain text) */}
                               {parsedLyrics.length > 0 && isSyncedLyrics && (
                                 <>
-                                  <div className="pl-opt-label">Sync offset</div>
-                                  <div className="lyrics-options-row">
-                                    <span
-                                      className="lyrics-offset-badge"
-                                      title="Current lyric offset"
-                                    >
-                                      {offsetMs >= 0 ? `+${offsetMs}ms` : `${offsetMs}ms`}
-                                    </span>
-                                    <button
-                                      className="btn-plain btn-xs"
-                                      onClick={() => handleLyricOffset(-500)}
-                                      title="Shift lyrics back 0.5s"
-                                    >
-                                      −0.5s
-                                    </button>
-                                    <button
-                                      className="btn-plain btn-xs"
-                                      onClick={() => handleLyricOffset(500)}
-                                      title="Shift lyrics forward 0.5s"
-                                    >
-                                      +0.5s
-                                    </button>
-                                    {offsetMs !== 0 && (
-                                      <button
-                                        className="btn-plain btn-xs"
-                                        onClick={handleLyricOffsetReset}
-                                      >
-                                        Reset
-                                      </button>
-                                    )}
+                                  <div
+                                    className="pl-opt-label"
+                                    style={{
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'space-between',
+                                      gap: 8
+                                    }}
+                                  >
+                                    <span>Sync offset</span>
+                                  </div>
+                                  <div style={{ padding: '4px 6px 8px' }}>
+                                    <NiceSlider
+                                      variant="blocky"
+                                      min={-5000}
+                                      max={5000}
+                                      step={50}
+                                      origin={0}
+                                      defaultValue={0}
+                                      snapPoints={[0]}
+                                      snapThreshold={140}
+                                      ticks={10}
+                                      value={Math.max(-5000, Math.min(5000, offsetMs))}
+                                      onChange={handleLyricOffsetSet}
+                                      formatValue={(v) =>
+                                        v === 0 ? '0ms' : v > 0 ? `+${v}ms` : `${v}ms`
+                                      }
+                                      ariaLabel="Lyric sync offset"
+                                      style={{ width: '100%', minWidth: 196 }}
+                                    />
                                   </div>
                                 </>
                               )}
                               {parsedLyrics.length > 0 && !isSyncedLyrics && (
                                 <>
-                                  <div className="pl-opt-label">
-                                    Auto-scroll speed ·{' '}
-                                    {plainScrollSpeed.toFixed(2).replace(/\.00$/, '')}×
-                                  </div>
-                                  <div className="lyrics-options-row" style={{ flexWrap: 'wrap' }}>
-                                    {[0.5, 0.75, 1, 1.25, 1.5, 2].map((spd) => (
+                                  <div
+                                    className="pl-opt-label"
+                                    style={{
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'space-between',
+                                      gap: 8
+                                    }}
+                                  >
+                                    <span>Auto-scroll speed</span>
+                                    {plainScrollSpeed !== 1 && (
                                       <button
-                                        key={spd}
-                                        className="pl-opt-chip"
-                                        data-active={plainScrollSpeed === spd}
-                                        onClick={() => setPlainScrollSpeed(spd)}
+                                        type="button"
+                                        className="btn-plain btn-xs"
+                                        onClick={() => setPlainScrollSpeed(1)}
                                       >
-                                        {spd}×
+                                        Reset
                                       </button>
-                                    ))}
+                                    )}
+                                  </div>
+                                  <div style={{ padding: '4px 6px 8px' }}>
+                                    <NiceSlider
+                                      variant="blocky"
+                                      min={0.4}
+                                      max={2.5}
+                                      step={0.05}
+                                      defaultValue={1}
+                                      snapPoints={[0.5, 0.75, 1, 1.25, 1.5, 2]}
+                                      snapThreshold={0.04}
+                                      ticks={8}
+                                      value={plainScrollSpeed}
+                                      onChange={(v) => setPlainScrollSpeed(v)}
+                                      formatValue={(v) => `${Number(v.toFixed(2))}×`}
+                                      ariaLabel="Auto-scroll speed"
+                                      style={{ width: '100%', minWidth: 196 }}
+                                    />
                                   </div>
                                 </>
                               )}
@@ -5834,7 +6247,7 @@ export default function App() {
             )}
 
             {/* SETTINGS VIEW */}
-            {view === 'settings' && (
+            {!selectedArtist && view === 'settings' && (
               <div key="settings" className="view-fade settings-layout">
                 <aside className="settings-nav">
                   {SETTINGS_CATS.map(({ id, label, Icon }) => (
@@ -5849,46 +6262,39 @@ export default function App() {
                     </button>
                   ))}
                 </aside>
-                <div className="settings-content">
-                  <h2 className="settings-page-title">Settings</h2>
-                  <div
-                    className="settings-search"
-                    style={{
-                      backgroundColor: 'rgba(255, 255, 255, 0)',
-                      backdropFilter: 'blur(10px)',
-                      WebkitBackdropFilter: 'blur(10px)',
-                      borderRadius: '8px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px'
-                    }}
-                  >
-                    <Search size={16} />
-                    <input
-                      ref={settingsSearchRef}
-                      type="text"
-                      placeholder="Search settings..."
-                      value={settingsSearch}
-                      onChange={(e) => setSettingsSearch(e.target.value)}
-                      onFocus={() => settingsSearchRef.current?.select()}
-                      className="field"
-                      style={{
-                        width: 'min(340px, 90%)',
-                        padding: '5px 8px 5px 12px',
-                        background: 'transparent'
-                      }} // Set input background to transparent
-                    />
-                    {settingsSearch.trim() && (
-                      <button
-                        className="btn-plain"
-                        onClick={() => setSettingsSearch('')}
-                        title="Clear search"
-                      >
-                        <X size={14} />
-                      </button>
-                    )}
+                <div
+                  className="settings-content"
+                  data-searching={settingsSearch.trim() ? 'true' : 'false'}
+                >
+                  <div className="settings-top-bar">
+                    <h2 className="settings-page-title">Settings</h2>
+                    <div className="search-pill settings-search-pill">
+                      <Search size={15} />
+                      <input
+                        ref={settingsSearchRef}
+                        type="text"
+                        placeholder="Search settings..."
+                        value={settingsSearch}
+                        onChange={(e) => setSettingsSearch(e.target.value)}
+                        onFocus={() => settingsSearchRef.current?.select()}
+                      />
+                      {settingsSearch.trim() && (
+                        <button
+                          type="button"
+                          className="btn-plain"
+                          onClick={() => setSettingsSearch('')}
+                          title="Clear search"
+                          style={{ padding: 2 }}
+                        >
+                          <X size={14} />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <section id="settings-lyrics" className="settings-cat">
+                  <section
+                    id="settings-lyrics"
+                    className={`settings-cat${activeSettingsCat === 'lyrics' ? ' active-cat' : ''}`}
+                  >
                     <p className="eyebrow">Lyrics</p>
                     <div className="settings-section">
                       <div className="settings-row">
@@ -5936,25 +6342,32 @@ export default function App() {
                       </div>
                       <div className="settings-row">
                         <div className="settings-row-text">
-                          <div className="settings-row-title">Text size</div>
-                          <div className="settings-row-desc">
-                            Size of the lyric text ({lyricFontSize}px).
+                          <div className="settings-row-title settings-row-title-row">
+                            Text size
+                            <span className="settings-val-badge">{lyricFontSize}px</span>
                           </div>
+                          <div className="settings-row-desc">Size of the lyric text.</div>
                         </div>
                         <NiceSlider
                           min={18}
                           max={56}
                           step={2}
                           value={lyricFontSize}
+                          defaultValue={42}
                           onChange={setLyricFontSize}
                           style={{ width: 140 }}
                         />
                       </div>
                       <div className="settings-row">
                         <div className="settings-row-text">
-                          <div className="settings-row-title">Current line</div>
+                          <div className="settings-row-title settings-row-title-row">
+                            Current line
+                            <span className="settings-val-badge">
+                              {lyricActiveScale.toFixed(2)}×
+                            </span>
+                          </div>
                           <div className="settings-row-desc">
-                            How much larger the active line is ({lyricActiveScale.toFixed(2)}×).
+                            How much larger the active line is.
                           </div>
                         </div>
                         <NiceSlider
@@ -5962,48 +6375,57 @@ export default function App() {
                           max={1.25}
                           step={0.02}
                           value={lyricActiveScale}
+                          defaultValue={1.07}
                           onChange={setLyricActiveScale}
                           style={{ width: 140 }}
                         />
                       </div>
                       <div className="settings-row">
                         <div className="settings-row-text">
-                          <div className="settings-row-title">Line spacing</div>
-                          <div className="settings-row-desc">
-                            Space between lines ({lyricLineGap.toFixed(2)}×).
+                          <div className="settings-row-title settings-row-title-row">
+                            Line spacing
+                            <span className="settings-val-badge">{lyricLineGap.toFixed(2)}×</span>
                           </div>
+                          <div className="settings-row-desc">Space between lines.</div>
                         </div>
                         <NiceSlider
                           min={0.1}
                           max={1.0}
                           step={0.05}
                           value={lyricLineGap}
+                          defaultValue={0.42}
                           onChange={setLyricLineGap}
                           style={{ width: 140 }}
                         />
                       </div>
                       <div className="settings-row">
                         <div className="settings-row-text">
-                          <div className="settings-row-title">Blur inactive</div>
-                          <div className="settings-row-desc">
-                            Blur on past and upcoming lines ({lyricInactiveBlur}px).
+                          <div className="settings-row-title settings-row-title-row">
+                            Blur inactive
+                            <span className="settings-val-badge">{lyricInactiveBlur}px</span>
                           </div>
+                          <div className="settings-row-desc">Blur on past and upcoming lines.</div>
                         </div>
                         <NiceSlider
                           min={0}
                           max={10}
                           step={1}
                           value={lyricInactiveBlur}
+                          defaultValue={3}
                           onChange={setLyricInactiveBlur}
                           style={{ width: 140 }}
                         />
                       </div>
                       <div className="settings-row">
                         <div className="settings-row-text">
-                          <div className="settings-row-title">Dim inactive</div>
+                          <div className="settings-row-title settings-row-title-row">
+                            Dim inactive
+                            <span className="settings-val-badge">
+                              {Math.round(lyricDimLevel * 100)}%
+                            </span>
+                          </div>
                           <div className="settings-row-desc">
-                            Brightness of past and upcoming lines ({Math.round(lyricDimLevel * 100)}
-                            %).
+                            Brightness of past and upcoming lines.
                           </div>
                         </div>
                         <NiceSlider
@@ -6011,6 +6433,7 @@ export default function App() {
                           max={0.9}
                           step={0.05}
                           value={lyricDimLevel}
+                          defaultValue={0.32}
                           onChange={setLyricDimLevel}
                           style={{ width: 140 }}
                         />
@@ -6165,7 +6588,10 @@ export default function App() {
                     </div>
                   </section>
 
-                  <section id="settings-audio" className="settings-cat">
+                  <section
+                    id="settings-audio"
+                    className={`settings-cat${activeSettingsCat === 'audio' ? ' active-cat' : ''}`}
+                  >
                     <p className="eyebrow">Audio</p>
                     <div className="settings-section">
                       <div className="settings-row">
@@ -6211,41 +6637,54 @@ export default function App() {
                       {/* Preamp + Balance */}
                       <div className="settings-row">
                         <div className="settings-row-text">
-                          <div className="settings-row-title">Preamp</div>
-                          <div className="settings-row-desc">
-                            Overall EQ volume (
-                            {eqPreamp > 0 ? `+${eqPreamp.toFixed(1)}` : eqPreamp.toFixed(1)} dB).
+                          <div className="settings-row-title settings-row-title-row">
+                            Preamp
+                            <span className="settings-val-badge">
+                              {eqPreamp > 0 ? `+${eqPreamp.toFixed(1)}` : eqPreamp.toFixed(1)} dB
+                            </span>
                           </div>
+                          <div className="settings-row-desc">Overall EQ volume.</div>
                         </div>
                         <NiceSlider
                           min={-6}
                           max={6}
                           step={0.5}
                           value={eqPreamp}
+                          defaultValue={0}
                           onChange={setPreampGain}
+                          formatValue={(v) => `${v > 0 ? '+' : ''}${v}`}
                           className="eq-range"
                           style={{ width: 160 }}
                         />
                       </div>
                       <div className="settings-row">
                         <div className="settings-row-text">
-                          <div className="settings-row-title">Balance</div>
-                          <div className="settings-row-desc">
-                            Left / right output (
-                            {balance < 0
-                              ? `L ${Math.round(-balance * 100)}%`
-                              : balance > 0
-                                ? `R ${Math.round(balance * 100)}%`
-                                : 'Center'}
-                            ).
+                          <div className="settings-row-title settings-row-title-row">
+                            Balance
+                            <span className="settings-val-badge">
+                              {balance < 0
+                                ? `L ${Math.round(-balance * 100)}%`
+                                : balance > 0
+                                  ? `R ${Math.round(balance * 100)}%`
+                                  : 'Center'}
+                            </span>
                           </div>
+                          <div className="settings-row-desc">Left / right output.</div>
                         </div>
                         <NiceSlider
                           min={-1}
                           max={1}
                           step={0.05}
                           value={balance}
+                          defaultValue={0}
                           onChange={setBalance}
+                          formatValue={(v) =>
+                            v < 0
+                              ? `L${Math.round(-v * 100)}`
+                              : v > 0
+                                ? `R${Math.round(v * 100)}`
+                                : '0'
+                          }
                           className="eq-range"
                           style={{ width: 160 }}
                         />
@@ -6267,9 +6706,11 @@ export default function App() {
                                 max={12}
                                 step={0.5}
                                 value={band.gain}
+                                defaultValue={0}
                                 onChange={(gain) => setEQBandGain(idx, gain)}
+                                formatValue={(v) => `${v > 0 ? '+' : ''}${v}`}
                                 className="eq-range-vert"
-                                style={{ height: 76 }}
+                                style={{ height: 84 }}
                               />
                               <span className="eq-band-label">{band.label}</span>
                             </div>
@@ -6317,7 +6758,10 @@ export default function App() {
                     </div>
                   </section>
 
-                  <section id="settings-nowplaying" className="settings-cat">
+                  <section
+                    id="settings-nowplaying"
+                    className={`settings-cat${activeSettingsCat === 'nowplaying' ? ' active-cat' : ''}`}
+                  >
                     <p className="eyebrow">Fullscreen View</p>
                     <div className="settings-section">
                       <div className="settings-row">
@@ -6416,32 +6860,38 @@ export default function App() {
                           </div>
                           <div className="settings-row">
                             <div className="settings-row-text">
-                              <div className="settings-row-title">Blur</div>
-                              <div className="settings-row-desc">
-                                Softness of the background ({fluidBgBlur}px).
+                              <div className="settings-row-title settings-row-title-row">
+                                Blur
+                                <span className="settings-val-badge">{fluidBgBlur}px</span>
                               </div>
+                              <div className="settings-row-desc">Softness of the background.</div>
                             </div>
                             <NiceSlider
                               min={10}
                               max={48}
                               step={5}
                               value={fluidBgBlur}
+                              defaultValue={35}
                               onChange={setFluidBgBlur}
                               style={{ width: 140 }}
                             />
                           </div>
                           <div className="settings-row">
                             <div className="settings-row-text">
-                              <div className="settings-row-title">Intensity</div>
-                              <div className="settings-row-desc">
-                                Color vibrancy ({Math.round(fluidBgOpacity * 100)}%).
+                              <div className="settings-row-title settings-row-title-row">
+                                Intensity
+                                <span className="settings-val-badge">
+                                  {Math.round(fluidBgOpacity * 100)}%
+                                </span>
                               </div>
+                              <div className="settings-row-desc">Color vibrancy.</div>
                             </div>
                             <NiceSlider
                               min={0.05}
                               max={0.7}
                               step={0.05}
                               value={fluidBgOpacity}
+                              defaultValue={0.45}
                               onChange={setFluidBgOpacity}
                               style={{ width: 140 }}
                             />
@@ -6476,16 +6926,18 @@ export default function App() {
                           </div>
                           <div className="settings-row">
                             <div className="settings-row-text">
-                              <div className="settings-row-title">Saturation</div>
-                              <div className="settings-row-desc">
-                                Color vibrancy ({fluidBgSaturation}%).
+                              <div className="settings-row-title settings-row-title-row">
+                                Saturation
+                                <span className="settings-val-badge">{fluidBgSaturation}%</span>
                               </div>
+                              <div className="settings-row-desc">Color richness.</div>
                             </div>
                             <NiceSlider
                               min={100}
                               max={200}
                               step={10}
                               value={fluidBgSaturation}
+                              defaultValue={155}
                               onChange={setFluidBgSaturation}
                               style={{ width: 140 }}
                             />
@@ -6495,7 +6947,10 @@ export default function App() {
                     </div>
                   </section>
 
-                  <section id="settings-integrations" className="settings-cat">
+                  <section
+                    id="settings-integrations"
+                    className={`settings-cat${activeSettingsCat === 'integrations' ? ' active-cat' : ''}`}
+                  >
                     <p className="eyebrow">Integrations</p>
                     <div className="settings-section">
                       <div className="settings-row">
@@ -6543,7 +6998,10 @@ export default function App() {
                     </div>
                   </section>
 
-                  <section id="settings-appearance" className="settings-cat">
+                  <section
+                    id="settings-appearance"
+                    className={`settings-cat${activeSettingsCat === 'appearance' ? ' active-cat' : ''}`}
+                  >
                     <p className="eyebrow">Appearance</p>
                     <div className="settings-section">
                       <div className="settings-row">
@@ -6558,6 +7016,30 @@ export default function App() {
                           onClick={() => setGlobalSearchEnabled((v) => !v)}
                         >
                           <span className="switch-track" data-active={globalSearchEnabled}>
+                            <span className="switch-knob" />
+                          </span>
+                        </button>
+                      </div>
+                      <div className="settings-row">
+                        <div className="settings-row-text">
+                          <div
+                            className="settings-row-title"
+                            style={{ display: 'flex', alignItems: 'center', gap: 8 }}
+                          >
+                            <span>3D tactile buttons</span>
+                            <span className="settings-override-badge">Experimental</span>
+                          </div>
+                          <div className="settings-row-desc">
+                            Give buttons across omus a raised physical edge that pushes down when
+                            clicked.
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="switch-label"
+                          onClick={() => setExperimental3dButtons((v) => !v)}
+                        >
+                          <span className="switch-track" data-active={experimental3dButtons}>
                             <span className="switch-knob" />
                           </span>
                         </button>
@@ -6766,9 +7248,25 @@ export default function App() {
                       </div>
                     </div>
                     <div className="settings-section">
-                      <label className="lbl-caps" style={{ fontSize: 12, marginBottom: 4 }}>
-                        Accent Color
-                      </label>
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          flexWrap: 'wrap',
+                          marginBottom: 4
+                        }}
+                      >
+                        <label className="lbl-caps" style={{ fontSize: 12, marginBottom: 0 }}>
+                          Accent Color
+                        </label>
+                        {isCustomTheme && (
+                          <span className="settings-override-badge">
+                            Overridden by custom theme
+                          </span>
+                        )}
+                      </div>
                       <span
                         style={{
                           fontSize: 11,
@@ -6777,99 +7275,105 @@ export default function App() {
                           marginBottom: 12
                         }}
                       >
-                        Match the playing track&apos;s cover art, keep your theme&apos;s default, or
-                        pick a custom color.
+                        {isCustomTheme
+                          ? `Using "${currentTheme.name}" accent color.`
+                          : "Match the playing track's cover art, keep your theme's default, or pick a custom color."}
                       </span>
-                      <div className="seg" style={{ maxWidth: 420 }}>
-                        {(
-                          [
-                            { id: 'auto', label: 'Auto (Cover)' },
-                            { id: 'theme', label: 'Theme Default' },
-                            { id: 'custom', label: 'Custom' }
-                          ] as const
-                        ).map((opt) => (
-                          <button
-                            key={opt.id}
-                            data-active={accentMode === opt.id}
-                            onClick={() => setAccentMode(opt.id)}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-                      {accentMode === 'custom' && (
-                        <div
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            flexWrap: 'wrap',
-                            gap: 10,
-                            marginTop: 14
-                          }}
-                        >
-                          {[
-                            '#ffffff',
-                            '#a78bfa',
-                            '#38bdf8',
-                            '#34d399',
-                            '#fb7185',
-                            '#fbbf24',
-                            '#fb923c'
-                          ].map((hex) => (
+                      <div className={isCustomTheme ? 'settings-disabled-block' : undefined}>
+                        <div className="seg" style={{ maxWidth: 420 }}>
+                          {(
+                            [
+                              { id: 'auto', label: 'Auto (Cover)' },
+                              { id: 'theme', label: 'Theme Default' },
+                              { id: 'custom', label: 'Custom' }
+                            ] as const
+                          ).map((opt) => (
                             <button
-                              key={hex}
-                              type="button"
-                              title={hex}
-                              onClick={() => setCustomAccentColor(hex)}
-                              style={{
-                                width: 26,
-                                height: 26,
-                                borderRadius: '50%',
-                                background: hex,
-                                border:
-                                  customAccentColor.toLowerCase() === hex
-                                    ? '2px solid var(--text-primary)'
-                                    : '1px solid rgba(255,255,255,0.22)',
-                                boxShadow:
-                                  customAccentColor.toLowerCase() === hex
-                                    ? '0 0 0 2px var(--bg)'
-                                    : 'none',
-                                cursor: 'pointer',
-                                padding: 0
-                              }}
-                            />
+                              key={opt.id}
+                              disabled={isCustomTheme}
+                              data-active={
+                                isCustomTheme ? opt.id === 'theme' : accentMode === opt.id
+                              }
+                              onClick={() => setAccentMode(opt.id)}
+                            >
+                              {opt.label}
+                            </button>
                           ))}
-                          <label
+                        </div>
+                        {!isCustomTheme && accentMode === 'custom' && (
+                          <div
                             style={{
-                              display: 'inline-flex',
+                              display: 'flex',
                               alignItems: 'center',
-                              gap: 8,
-                              padding: '4px 10px',
-                              borderRadius: 999,
-                              background: 'var(--glass-bg)',
-                              border: '1px solid var(--hairline)',
-                              fontSize: 12,
-                              fontWeight: 600,
-                              cursor: 'pointer'
+                              flexWrap: 'wrap',
+                              gap: 10,
+                              marginTop: 14
                             }}
                           >
-                            <input
-                              type="color"
-                              value={customAccentColor}
-                              onChange={(e) => setCustomAccentColor(e.target.value)}
+                            {[
+                              '#ffffff',
+                              '#a78bfa',
+                              '#38bdf8',
+                              '#34d399',
+                              '#fb7185',
+                              '#fbbf24',
+                              '#fb923c'
+                            ].map((hex) => (
+                              <button
+                                key={hex}
+                                type="button"
+                                title={hex}
+                                onClick={() => setCustomAccentColor(hex)}
+                                style={{
+                                  width: 26,
+                                  height: 26,
+                                  borderRadius: '50%',
+                                  background: hex,
+                                  border:
+                                    customAccentColor.toLowerCase() === hex
+                                      ? '2px solid var(--text-primary)'
+                                      : '1px solid rgba(255,255,255,0.22)',
+                                  boxShadow:
+                                    customAccentColor.toLowerCase() === hex
+                                      ? '0 0 0 2px var(--bg)'
+                                      : 'none',
+                                  cursor: 'pointer',
+                                  padding: 0
+                                }}
+                              />
+                            ))}
+                            <label
                               style={{
-                                width: 18,
-                                height: 18,
-                                border: 'none',
-                                padding: 0,
-                                background: 'transparent',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 8,
+                                padding: '4px 10px',
+                                borderRadius: 999,
+                                background: 'var(--glass-bg)',
+                                border: '1px solid var(--hairline)',
+                                fontSize: 12,
+                                fontWeight: 600,
                                 cursor: 'pointer'
                               }}
-                            />
-                            <span>{customAccentColor.toUpperCase()}</span>
-                          </label>
-                        </div>
-                      )}
+                            >
+                              <input
+                                type="color"
+                                value={customAccentColor}
+                                onChange={(e) => setCustomAccentColor(e.target.value)}
+                                style={{
+                                  width: 18,
+                                  height: 18,
+                                  border: 'none',
+                                  padding: 0,
+                                  background: 'transparent',
+                                  cursor: 'pointer'
+                                }}
+                              />
+                              <span>{customAccentColor.toUpperCase()}</span>
+                            </label>
+                          </div>
+                        )}
+                      </div>
                     </div>
                     <div className="settings-section">
                       <div
@@ -6910,15 +7414,94 @@ export default function App() {
                       </div>
                     </div>
                     <div className="settings-section">
-                      <label className="lbl-caps" style={{ fontSize: 12, marginBottom: 12 }}>
-                        Font
-                      </label>
-                      <div className="font-grid">
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: 8,
+                          marginBottom: 12
+                        }}
+                      >
+                        <div>
+                          <label className="lbl-caps" style={{ fontSize: 12, marginBottom: 2 }}>
+                            Launch animation
+                          </label>
+                          <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                            Plays smoothly when opening omus.
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-xs"
+                          disabled={launchAnim === 'off'}
+                          onClick={() => {
+                            setLaunchSplashKey((k) => k + 1)
+                            setShowLaunchSplash(true)
+                          }}
+                        >
+                          <Play size={12} /> Preview
+                        </button>
+                      </div>
+                      <div className="anim-grid">
+                        {LAUNCH_ANIM_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            className="opt-card"
+                            data-active={launchAnim === opt.id}
+                            onClick={() => setLaunchAnim(opt.id)}
+                          >
+                            <div style={{ fontSize: 13, fontWeight: 700 }}>{opt.name}</div>
+                            <div style={{ fontSize: 10, marginTop: 4, opacity: 0.75 }}>
+                              {opt.tagline}
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="settings-section">
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          flexWrap: 'wrap',
+                          marginBottom: isCustomThemeFont ? 4 : 12
+                        }}
+                      >
+                        <label className="lbl-caps" style={{ fontSize: 12, marginBottom: 0 }}>
+                          Font
+                        </label>
+                        {isCustomThemeFont && (
+                          <span className="settings-override-badge">
+                            Overridden by custom theme
+                          </span>
+                        )}
+                      </div>
+                      {isCustomThemeFont && (
+                        <span
+                          style={{
+                            fontSize: 11,
+                            color: 'var(--text-secondary)',
+                            display: 'block',
+                            marginBottom: 12
+                          }}
+                        >
+                          Using &quot;{currentTheme.fontName}&quot; from &quot;{currentTheme.name}
+                          &quot;.
+                        </span>
+                      )}
+                      <div
+                        className={`font-grid${isCustomThemeFont ? ' settings-disabled-block' : ''}`}
+                      >
                         {PRESET_FONTS.map((font) => (
                           <button
                             key={font.name}
+                            disabled={isCustomThemeFont}
                             className="opt-card"
-                            data-active={currentFont === font.name}
+                            data-active={effectiveFontName === font.name}
                             onClick={() => setCurrentFont(font.name)}
                             style={{
                               fontFamily: `"${font.family}", sans-serif`,
@@ -6974,7 +7557,7 @@ export default function App() {
                               fontSize: 13
                             }}
                           >
-                            {Math.round(uiScale * 100)}%
+                            {Math.round((zoomDraft ?? uiScale) * 100)}%
                           </span>
                           <button
                             className="btn-plain"
@@ -6993,15 +7576,34 @@ export default function App() {
                         </div>
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                        <NiceSlider
-                          min={0.7}
-                          max={1.6}
-                          step={0.01}
-                          className="sp-vol-slider"
-                          style={{ width: 160 }}
-                          value={uiScale}
-                          onChange={(v) => setUiScale(clampUiScale(v))}
-                        />
+                        <div
+                          onPointerUp={commitZoomDraft}
+                          onPointerCancel={commitZoomDraft}
+                          onLostPointerCapture={commitZoomDraft}
+                          onAuxClick={(e) => {
+                            if (e.button === 1) {
+                              zoomDraftRef.current = null
+                              setZoomDraft(null)
+                              setUiScale(1)
+                            }
+                          }}
+                        >
+                          <NiceSlider
+                            min={0.7}
+                            max={1.6}
+                            step={0.01}
+                            className="sp-vol-slider"
+                            style={{ width: 160 }}
+                            value={zoomDraft ?? uiScale}
+                            defaultValue={1}
+                            formatValue={(v) => `${Math.round(v * 100)}%`}
+                            onChange={(v) => {
+                              const next = clampUiScale(v)
+                              zoomDraftRef.current = next
+                              setZoomDraft(next)
+                            }}
+                          />
+                        </div>
                         <div style={{ display: 'flex', gap: 6 }}>
                           {[0.8, 1, 1.25, 1.5].map((preset) => (
                             <button
@@ -7012,6 +7614,51 @@ export default function App() {
                               style={{ fontSize: 11, padding: '6px 10px' }}
                             >
                               {Math.round(preset * 100)}%
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="settings-section">
+                      <div className="settings-row" style={{ marginBottom: 12 }}>
+                        <div className="settings-row-text">
+                          <div className="settings-row-title settings-row-title-row">
+                            Frame spacing
+                            <span className="settings-val-badge">{frameGap}px</span>
+                          </div>
+                          <div className="settings-row-desc">
+                            Distance between the sidebar, workspace, and side panel.
+                          </div>
+                        </div>
+                      </div>
+                      <div
+                        style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}
+                      >
+                        <NiceSlider
+                          min={0}
+                          max={20}
+                          step={1}
+                          style={{ width: 160 }}
+                          value={frameGap}
+                          defaultValue={8}
+                          formatValue={(v) => `${v}px`}
+                          onChange={(v) => setFrameGap(clampFrameGap(v))}
+                        />
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          {[
+                            { label: 'None', val: 0 },
+                            { label: 'Tight', val: 4 },
+                            { label: 'Default', val: 6 },
+                            { label: 'Airy', val: 10 }
+                          ].map((preset) => (
+                            <button
+                              key={preset.val}
+                              className="opt-card"
+                              data-active={frameGap === preset.val}
+                              onClick={() => setFrameGap(preset.val)}
+                              style={{ fontSize: 11, padding: '6px 10px' }}
+                            >
+                              {preset.label}
                             </button>
                           ))}
                         </div>
@@ -7177,7 +7824,10 @@ export default function App() {
                     </div>
                   </section>
 
-                  <section id="settings-playback" className="settings-cat">
+                  <section
+                    id="settings-playback"
+                    className={`settings-cat${activeSettingsCat === 'playback' ? ' active-cat' : ''}`}
+                  >
                     <p className="eyebrow">Playback</p>
                     <div className="settings-section">
                       <div className="settings-row">
@@ -7274,28 +7924,37 @@ export default function App() {
                         <div className="settings-row-text">
                           <div className="settings-row-title">Speed</div>
                           <div className="settings-row-desc">
-                            Playback rate ({playbackRateDisplay}×).
+                            Playback rate ({Number(playbackRateDisplay.toFixed(2))}×).
                           </div>
                         </div>
-                        <div className="seg">
-                          {[0.5, 0.75, 1.0, 1.25, 1.5, 2.0].map((r) => (
-                            <button
-                              key={r}
-                              data-active={playbackRateDisplay === r}
-                              onClick={() => {
-                                setPlaybackRateDisplay(r)
-                                handlePlaybackRateChange(r)
-                              }}
-                            >
-                              {r}×
-                            </button>
-                          ))}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                          <NiceSlider
+                            variant="blocky"
+                            min={0.5}
+                            max={2.0}
+                            step={0.05}
+                            defaultValue={1}
+                            snapPoints={[0.5, 0.75, 1.0, 1.25, 1.5, 2.0]}
+                            snapThreshold={0.04}
+                            ticks={6}
+                            value={playbackRateDisplay}
+                            onChange={(r) => {
+                              setPlaybackRateDisplay(r)
+                              handlePlaybackRateChange(r)
+                            }}
+                            formatValue={(v) => `${Number(v.toFixed(2))}×`}
+                            ariaLabel="Playback speed"
+                            style={{ width: 220 }}
+                          />
                         </div>
                       </div>
                     </div>
                   </section>
 
-                  <section id="settings-library" className="settings-cat">
+                  <section
+                    id="settings-library"
+                    className={`settings-cat${activeSettingsCat === 'library' ? ' active-cat' : ''}`}
+                  >
                     <p className="eyebrow">Library</p>
                     <div className="settings-section">
                       <div className="settings-row">
@@ -7452,7 +8111,10 @@ export default function App() {
                     </div>
                   </section>
 
-                  <section id="settings-shortcuts" className="settings-cat">
+                  <section
+                    id="settings-shortcuts"
+                    className={`settings-cat${activeSettingsCat === 'shortcuts' ? ' active-cat' : ''}`}
+                  >
                     <p className="eyebrow">Shortcuts</p>
                     <div className="settings-section">
                       <div
@@ -7498,7 +8160,10 @@ export default function App() {
                     </div>
                   </section>
 
-                  <section id="settings-advanced" className="settings-cat">
+                  <section
+                    id="settings-advanced"
+                    className={`settings-cat${activeSettingsCat === 'advanced' ? ' active-cat' : ''}`}
+                  >
                     <div className="settings-section">
                       <label className="lbl-caps" style={{ fontSize: 12, marginBottom: 4 }}>
                         Configuration file (.ocfg)
@@ -7630,6 +8295,8 @@ export default function App() {
               onOpenEQ={() => setIsEqOpen(true)}
               onOpenSleepTimer={() => setIsSleepTimerOpen(true)}
               onOpenFullscreen={toggleFullscreen}
+              onOpenArtist={openArtistPage}
+              onOpenAlbum={openAlbumPage}
             />
           )}
         </div>
@@ -7736,7 +8403,7 @@ export default function App() {
                   <Maximize2 size={16} />
                 </div>
               </div>
-              <div className="sp-info">
+              <div className="sp-info" key={currentTrack.id} data-slide={trackSlideDir}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
                   {isVideoTrack && (
                     <span
@@ -7750,18 +8417,17 @@ export default function App() {
                     {currentTrack.title}
                   </div>
                 </div>
-                <div
-                  className="sp-artist"
-                  title={currentTrack.artist || 'Unknown Artist'}
-                  onClick={() => {
-                    if (currentTrack.artist) {
-                      setSearchQuery(currentTrack.artist)
-                      setView('library')
-                    }
-                  }}
-                  style={{ cursor: currentTrack.artist ? 'pointer' : 'default' }}
-                >
-                  {currentTrack.artist || 'Unknown Artist'}
+                <div className="sp-artist" title={currentTrack.artist || 'Unknown Artist'}>
+                  <span
+                    className={currentTrack.artist ? 'artist-link' : undefined}
+                    onClick={() => {
+                      if (currentTrack.artist) {
+                        openArtistPage(currentTrack.artist)
+                      }
+                    }}
+                  >
+                    {currentTrack.artist || 'Unknown Artist'}
+                  </span>
                 </div>
               </div>
               <div className="sp-actions-left">
@@ -7770,7 +8436,7 @@ export default function App() {
                   onClick={() => toggleLikeTrack(currentTrack.id)}
                   title={isCurrentLiked ? 'Liked' : 'Like'}
                 >
-                  <Heart size={16} fill={isCurrentLiked ? 'var(--accent)' : 'none'} />
+                  <MorphHeart liked={isCurrentLiked} size={16} />
                 </button>
                 {isPlaying && (
                   <div className="eq" title="Playing" style={{ marginLeft: 4 }}>
@@ -7807,7 +8473,7 @@ export default function App() {
               onClick={() => setShuffleOn((v) => !v)}
               title="Shuffle"
             >
-              <Shuffle size={16} />
+              <MorphShuffle active={shuffleOn} size={16} />
             </button>
             <button className="sp-btn-icon" onClick={handlePrev} title="Previous Track (Shift+←)">
               <SkipBack size={20} />
@@ -7817,11 +8483,7 @@ export default function App() {
               onClick={togglePlay}
               title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
             >
-              {isPlaying ? (
-                <Pause size={20} fill="currentColor" />
-              ) : (
-                <Play size={20} fill="currentColor" style={{ marginLeft: 2 }} />
-              )}
+              <MorphPlayPause playing={isPlaying} size={20} />
             </button>
             <button className="sp-btn-icon" onClick={handleNext} title="Next Track (Shift+→)">
               <SkipForward size={20} />
@@ -7834,7 +8496,7 @@ export default function App() {
               }
               title={`Repeat: ${repeatMode}`}
             >
-              {repeatMode === 'one' ? <Repeat1 size={16} /> : <Repeat size={16} />}
+              <MorphRepeat mode={repeatMode} size={16} />
             </button>
           </div>
 
@@ -7943,13 +8605,7 @@ export default function App() {
               title={isMuted ? 'Unmute (M)' : 'Mute (M)'}
               style={{ padding: 4 }}
             >
-              {isMuted || sliderVal === 0 ? (
-                <VolumeX size={18} />
-              ) : sliderVal < 0.5 ? (
-                <Volume1 size={18} />
-              ) : (
-                <Volume2 size={18} />
-              )}
+              <MorphVolume level={sliderVal} muted={isMuted} size={18} />
             </button>
             <NiceSlider
               min={0}
@@ -7958,6 +8614,7 @@ export default function App() {
               className="sp-vol-slider"
               value={volumeToSliderPos(isMuted ? 0 : sliderVal)}
               onChange={(p) => handleVolumeChange(sliderPosToVolume(p))}
+              formatValue={() => `${Math.round((isMuted ? 0 : sliderVal) * 100)}%`}
               title={`Volume: ${Math.round((isMuted ? 0 : sliderVal) * 100)}%`}
             />
           </div>
@@ -8069,7 +8726,12 @@ export default function App() {
                       fontWeight: 600
                     }}
                   >
-                    {currentTrack.artist || 'Unknown Artist'}
+                    <span
+                      className={currentTrack.artist ? 'artist-link' : undefined}
+                      onClick={() => openArtistPage(currentTrack.artist)}
+                    >
+                      {currentTrack.artist || 'Unknown Artist'}
+                    </span>
                   </p>
                   {/* Fullscreen visualizer */}
                   {visualizerMode !== 'off' && (
@@ -8144,7 +8806,7 @@ export default function App() {
                 onClick={() => toggleLikeTrack(currentTrack.id)}
                 title="Like Track"
               >
-                <Heart size={18} fill={isCurrentLiked ? 'var(--accent)' : 'none'} />
+                <MorphHeart liked={isCurrentLiked} size={18} />
               </button>
             </div>
             <div
@@ -8163,17 +8825,13 @@ export default function App() {
                   onClick={() => setShuffleOn((v) => !v)}
                   title="Shuffle"
                 >
-                  <Shuffle size={16} />
+                  <MorphShuffle active={shuffleOn} size={16} />
                 </button>
                 <button className="sp-btn-icon" onClick={handlePrev} title="Previous">
                   <SkipBack size={20} />
                 </button>
                 <button className="sp-play-btn" onClick={togglePlay} title="Play/Pause">
-                  {isPlaying ? (
-                    <Pause size={20} fill="currentColor" />
-                  ) : (
-                    <Play size={20} fill="currentColor" style={{ marginLeft: 2 }} />
-                  )}
+                  <MorphPlayPause playing={isPlaying} size={20} />
                 </button>
                 <button className="sp-btn-icon" onClick={handleNext} title="Next">
                   <SkipForward size={20} />
@@ -8186,7 +8844,7 @@ export default function App() {
                   }
                   title={`Repeat: ${repeatMode}`}
                 >
-                  {repeatMode === 'one' ? <Repeat1 size={16} /> : <Repeat size={16} />}
+                  <MorphRepeat mode={repeatMode} size={16} />
                 </button>
               </div>
               <div className="sp-timeline" style={{ width: '100%' }}>
@@ -8211,13 +8869,7 @@ export default function App() {
             </div>
             <div className="sp-vol-group">
               <button className="sp-btn-icon" onClick={toggleMute} title="Mute/Unmute">
-                {isMuted || sliderVal === 0 ? (
-                  <VolumeX size={18} />
-                ) : sliderVal < 0.5 ? (
-                  <Volume1 size={18} />
-                ) : (
-                  <Volume2 size={18} />
-                )}
+                <MorphVolume level={sliderVal} muted={isMuted} size={18} />
               </button>
               <NiceSlider
                 min={0}
@@ -8226,6 +8878,7 @@ export default function App() {
                 className="sp-vol-slider"
                 value={volumeToSliderPos(isMuted ? 0 : sliderVal)}
                 onChange={(p) => handleVolumeChange(sliderPosToVolume(p))}
+                formatValue={() => `${Math.round((isMuted ? 0 : sliderVal) * 100)}%`}
               />
             </div>
           </div>
@@ -9024,6 +9677,100 @@ export default function App() {
           </div>
         )}
 
+      {/* VIDEO DOWNLOAD CHOICE MODAL */}
+      {videoDownloadPrompt && (
+        <div
+          className="modal-overlay"
+          onClick={() => !videoDownloadPrompt.converting && setVideoDownloadPrompt(null)}
+        >
+          <div className="modal" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h3 style={{ margin: 0, fontSize: 16, fontWeight: 900 }}>Video track downloaded</h3>
+              <button
+                className="btn-plain"
+                disabled={videoDownloadPrompt.converting}
+                onClick={() => setVideoDownloadPrompt(null)}
+                title="Close"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div style={{ fontSize: 13.5, lineHeight: 1.55, color: 'var(--text-secondary)' }}>
+                <strong style={{ color: 'var(--text-primary)' }}>
+                  {videoDownloadPrompt.track.title}
+                </strong>{' '}
+                only had a combined video + audio stream, so the file is larger than audio-only. You
+                can keep it and play right away, or strip the video to save space.
+              </div>
+              {videoDownloadPrompt.error && (
+                <div style={{ fontSize: 12, color: '#f87171', fontWeight: 600 }}>
+                  {videoDownloadPrompt.error}
+                </div>
+              )}
+              <div
+                style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', flexWrap: 'wrap' }}
+              >
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={videoDownloadPrompt.converting}
+                  onClick={() => {
+                    const target = videoDownloadPrompt.track
+                    setVideoDownloadPrompt(null)
+                    void loadAndPlayIndex(0, [target])
+                  }}
+                >
+                  Keep video & play
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={videoDownloadPrompt.converting}
+                  onClick={async () => {
+                    const target = videoDownloadPrompt.track
+                    setVideoDownloadPrompt((prev) =>
+                      prev ? { ...prev, converting: true, error: undefined } : null
+                    )
+                    try {
+                      const res = await window.api?.discoverConvertToAudio?.(target.filepath)
+                      if (res?.ok && res.filepath) {
+                        const updatedPath = res.filepath
+                        setLibrary((prev) =>
+                          prev.map((t) =>
+                            t.id === target.id ? { ...t, filepath: updatedPath } : t
+                          )
+                        )
+                        setVideoDownloadPrompt(null)
+                        addToast('Converted to audio', `${target.title} saved as .m4a`, 'success')
+                      } else {
+                        setVideoDownloadPrompt((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                converting: false,
+                                error: res?.error || 'Could not convert this file.'
+                              }
+                            : null
+                        )
+                      }
+                    } catch {
+                      setVideoDownloadPrompt((prev) =>
+                        prev
+                          ? { ...prev, converting: false, error: 'Could not convert this file.' }
+                          : null
+                      )
+                    }
+                  }}
+                >
+                  {videoDownloadPrompt.converting ? 'Converting...' : 'Convert to audio only'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* TOAST NOTIFICATIONS */}
       <ToastContainer toasts={toasts} onRemove={removeToast} />
 
@@ -9036,6 +9783,10 @@ export default function App() {
           onScaleChange={(v) => setUiScale(clampUiScale(v))}
           onComplete={completeOnboarding}
         />
+      )}
+      {/* LAUNCH SPLASH — plays smoothly once on open (or on Preview) */}
+      {showLaunchSplash && !isMini && (
+        <LaunchSplash key={launchSplashKey} mode={launchAnim} onDone={handleLaunchSplashDone} />
       )}
     </div>
   )

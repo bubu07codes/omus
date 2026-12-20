@@ -27,6 +27,8 @@ jobs:
 
       - name: Build Electron App
         run: npm run build && npx electron-builder --win --publish never
+        env:
+          MAIN_VITE_APTABASE_KEY: ${{ secrets.MAIN_VITE_APTABASE_KEY }}
 
       - name: Upload Release Assets
         uses: softprops/action-gh-release@v2

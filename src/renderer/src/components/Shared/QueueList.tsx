@@ -13,6 +13,7 @@ interface QueueListProps {
   onReorder?: (fromIdx: number, toIdx: number) => void
   onMove?: (idx: number, direction: 'up' | 'down') => void
   onContextMenu?: (e: MouseEvent, track: Track, idx: number) => void
+  onOpenArtist?: (artistName: string) => void
 }
 
 /**
@@ -29,7 +30,8 @@ export function QueueList({
   onRemove,
   onReorder,
   onMove,
-  onContextMenu
+  onContextMenu,
+  onOpenArtist
 }: QueueListProps): React.ReactElement {
   const listRef = useRef<HTMLDivElement | null>(null)
   const [dragIdx, setDragIdx] = useState<number | null>(null)
@@ -129,7 +131,17 @@ export function QueueList({
                 {t.title}
               </div>
               <div className="dock-track-sub" title={t.artist || 'Unknown Artist'}>
-                {t.artist || 'Unknown Artist'}
+                <span
+                  className={t.artist && onOpenArtist ? 'artist-link' : undefined}
+                  onClick={(e) => {
+                    if (t.artist && onOpenArtist) {
+                      e.stopPropagation()
+                      onOpenArtist(t.artist)
+                    }
+                  }}
+                >
+                  {t.artist || 'Unknown Artist'}
+                </span>
               </div>
             </div>
             <button

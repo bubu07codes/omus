@@ -1,19 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { NiceSlider } from './NiceSlider'
 import { volumeToSliderPos, sliderPosToVolume } from '../utils/volume'
-import {
-  Play,
-  Pause,
-  SkipBack,
-  SkipForward,
-  Maximize2,
-  Volume2,
-  VolumeX,
-  Music,
-  Mic2,
-  Eye,
-  EyeOff
-} from 'lucide-react'
+import { SkipBack, SkipForward, Maximize2, Music, Mic2 } from 'lucide-react'
+import { MorphEye, MorphPlayPause, MorphVolume } from './MorphIcons'
 import type { LyricLine, Track } from '../types'
 
 interface MiniPlayerProps {
@@ -218,11 +207,7 @@ export function MiniPlayer({
             title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
             aria-label={isPlaying ? 'Pause' : 'Play'}
           >
-            {isPlaying ? (
-              <Pause size={14} fill="currentColor" />
-            ) : (
-              <Play size={14} fill="currentColor" style={{ marginLeft: 1 }} />
-            )}
+            <MorphPlayPause playing={isPlaying} size={14} />
           </button>
           <button
             type="button"
@@ -250,8 +235,10 @@ export function MiniPlayer({
                 min={0}
                 max={1}
                 step={0.01}
+                compact
                 value={volumeToSliderPos(isMuted ? 0 : volume)}
                 onChange={(p) => onVolumeChange(sliderPosToVolume(p))}
+                formatValue={() => `${Math.round((isMuted ? 0 : volume) * 100)}%`}
                 title={`Volume: ${Math.round((isMuted ? 0 : volume) * 100)}%`}
                 ariaLabel="Volume"
               />
@@ -263,7 +250,7 @@ export function MiniPlayer({
               title={isMuted ? 'Unmute (M)' : 'Mute (M)'}
               aria-label={isMuted ? 'Unmute' : 'Mute'}
             >
-              {isMuted || volume === 0 ? <VolumeX size={12} /> : <Volume2 size={12} />}
+              <MorphVolume level={volume} muted={isMuted} size={12} />
             </button>
           </div>
           <button
@@ -284,7 +271,7 @@ export function MiniPlayer({
             title={blendMode ? 'Blend with screen: On' : 'Blend with screen: Off'}
             aria-label="Blend with screen"
           >
-            {blendMode ? <Eye size={12} /> : <EyeOff size={12} />}
+            <MorphEye visible={blendMode} size={12} />
           </button>
           <button
             type="button"

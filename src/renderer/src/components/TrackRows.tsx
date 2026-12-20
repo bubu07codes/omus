@@ -16,6 +16,8 @@ interface RowCallbacks {
   onLoad: (index: number, list: Track[]) => void
   onContextMenu: (e: MouseEvent, track: Track, list: Track[], index: number) => void
   onDelete: (trackId: string, e?: MouseEvent) => void
+  onOpenArtist?: (artistName: string) => void
+  onOpenAlbum?: (albumName: string) => void
 }
 
 interface LibraryTableRowProps extends RowCallbacks {
@@ -38,7 +40,9 @@ export const LibraryTableRow = memo(function LibraryTableRow({
   onLoad,
   onContextMenu,
   onTagEdit,
-  onDelete
+  onDelete,
+  onOpenArtist,
+  onOpenAlbum
 }: LibraryTableRowProps) {
   return (
     <tr
@@ -62,8 +66,32 @@ export const LibraryTableRow = memo(function LibraryTableRow({
         <div className="art-thumb">{track.cover && <img src={track.cover} alt="" />}</div>
         <span>{track.title}</span>
       </td>
-      <td className="t-sub">{track.artist || 'Unknown Artist'}</td>
-      <td className="t-sub">{track.album || '—'}</td>
+      <td className="t-sub">
+        <span
+          className={track.artist && onOpenArtist ? 'artist-link' : undefined}
+          onClick={(e) => {
+            if (track.artist && onOpenArtist) {
+              e.stopPropagation()
+              onOpenArtist(track.artist)
+            }
+          }}
+        >
+          {track.artist || 'Unknown Artist'}
+        </span>
+      </td>
+      <td className="t-sub">
+        <span
+          className={track.album && onOpenAlbum ? 'album-link' : undefined}
+          onClick={(e) => {
+            if (track.album && onOpenAlbum) {
+              e.stopPropagation()
+              onOpenAlbum(track.album)
+            }
+          }}
+        >
+          {track.album || '—'}
+        </span>
+      </td>
       <td className="t-time">{formatTime(track.duration)}</td>
       <td>
         <button
@@ -105,7 +133,8 @@ export const LibraryCardRow = memo(function LibraryCardRow({
   list,
   onLoad,
   onContextMenu,
-  onDelete
+  onDelete,
+  onOpenArtist
 }: LibraryCardRowProps) {
   return (
     <div
@@ -153,7 +182,17 @@ export const LibraryCardRow = memo(function LibraryCardRow({
           marginTop: 2
         }}
       >
-        {track.artist || 'Unknown Artist'}
+        <span
+          className={track.artist && onOpenArtist ? 'artist-link' : undefined}
+          onClick={(e) => {
+            if (track.artist && onOpenArtist) {
+              e.stopPropagation()
+              onOpenArtist(track.artist)
+            }
+          }}
+        >
+          {track.artist || 'Unknown Artist'}
+        </span>
       </div>
     </div>
   )

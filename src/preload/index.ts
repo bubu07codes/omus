@@ -31,6 +31,8 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.invoke('discover:playlist-items', playlistId),
   discoverPreviewUrl: (item: DiscoverItem) => ipcRenderer.invoke('discover:preview-url', item),
   discoverDownload: (item: DiscoverItem) => ipcRenderer.invoke('discover:download', item),
+  discoverConvertToAudio: (filepath: string) =>
+    ipcRenderer.invoke('discover:convertToAudio', filepath),
   discoverCancel: (id: string) => ipcRenderer.invoke('discover:cancel', id),
   discoverYtDlpStatus: () => ipcRenderer.invoke('discover:ytdlp-status'),
   discoverInstallYtDlp: () => ipcRenderer.invoke('discover:install-ytdlp'),
@@ -106,6 +108,8 @@ contextBridge.exposeInMainWorld('api', {
   },
   // GitHub release checker ("Check for updates").
   checkForUpdates: () => ipcRenderer.send('updates:check'),
+  trackEvent: (eventName: string, props?: Record<string, string | number | boolean>) =>
+    ipcRenderer.send('analytics:track', eventName, props),
   // Live auto-update progress pushed back while a new version is downloaded
   // and installed (see src/main/updater.ts).
   onUpdateStatus: (

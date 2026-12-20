@@ -29,6 +29,9 @@ export interface CustomAPI {
   discoverPlaylistItems: (playlistId: string) => Promise<DiscoverItem[]>
   discoverPreviewUrl: (item: DiscoverItem) => Promise<string | null>
   discoverDownload: (item: DiscoverItem) => Promise<Track | null>
+  discoverConvertToAudio: (
+    filepath: string
+  ) => Promise<{ ok: boolean; filepath?: string; error?: string }>
   discoverCancel: (id: string) => Promise<boolean>
   discoverYtDlpStatus: () => Promise<{ installed: boolean }>
   discoverInstallYtDlp: () => Promise<{ installed: boolean; error?: string }>
@@ -89,6 +92,7 @@ export interface CustomAPI {
   onThemeOpenOmth: (callback: (theme: Theme) => void) => () => void
   // GitHub release checker ("Check for updates").
   checkForUpdates: () => void
+  trackEvent: (eventName: string, props?: Record<string, string | number | boolean>) => void
   // Live auto-update progress pushed from the main process (download % etc.),
   // returns an unsubscribe function.
   onUpdateStatus: (

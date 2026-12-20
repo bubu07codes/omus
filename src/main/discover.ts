@@ -35,7 +35,7 @@ export interface LrclibCandidate {
 const USER_AGENT = 'omus/1.8.0 (https://github.com/bubu07codes/omus)'
 const LRCLIB_HEADERS = {
   'User-Agent': USER_AGENT,
-  'Lrclib-Client': 'omus v1.8.0 (https://github.com/bubu07codes/omus)'
+  'Lrclib-Client': 'omus v2.0.0 (https://github.com/bubu07codes/omus)'
 }
 
 const COVER_EXT_BY_MIME: Record<string, string> = {
@@ -541,34 +541,13 @@ export async function fetchYouTubePlaylistTracks(
   return items
 }
 
-/** Downloads best available audio from YouTube using yt-dlp and reports 0..100 progress. */
-export async function downloadYouTubeAudio(
-  item: DiscoverItem,
+/** Runs a single yt-dlp audio download attempt with the given extra args. */
+function runYtDlpDownload(
   ytDlpPath: string,
-  destDir: string,
-  stem: string,
+  args: string[],
   onProgress: (percent: number) => void,
   onRegisterCancel?: (cancel: () => void) => void
 ): Promise<string> {
-  await fs.mkdir(destDir, { recursive: true })
-  const outTemplate = path.join(destDir, `${stem}.%(ext)s`)
-  const targetUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(item.id)}`
-
-  const args = [
-    '-f',
-    'bestaudio[ext=m4a][protocol^=http]/bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio[ext=webm][protocol^=http]/bestaudio',
-    '--no-playlist',
-    '--no-part',
-    '--no-mtime',
-    '--newline',
-    '--no-warnings',
-    '-o',
-    outTemplate,
-    '--print',
-    'after_move:filepath',
-    targetUrl
-  ]
-
   return new Promise<string>((resolve, reject) => {
     let cancelled = false
     const child = spawn(ytDlpPath, args, {
@@ -633,6 +612,111 @@ export async function downloadYouTubeAudio(
       }
     })
   })
+}
+
+/** Downloads best available audio from YouTube using yt-dlp and reports 0..100 progress. */
+export async function downloadYouTubeAudio(
+  item: DiscoverItem,
+  ytDlpPath: string,
+  destDir: string,
+  stem: string,
+  onProgress: (percent: number) => void,
+  onRegisterCancel?: (cancel: () => void) => void
+): Promise<string> {
+  await fs.mkdir(destDir, { recursive: true })
+  const outTemplate = path.join(destDir, `${stem}.%(ext)s`)
+  const targetUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(item.id)}`
+
+  const baseArgs = [
+    '-f',
+    'bestaudio[ext=m4a][protocol^=http]/bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio[ext=webm][protocol^=http]/bestaudio/best',
+    '--no-playlist',
+    '--no-part',
+    '--no-mtime',
+    '--no-simulate',
+    '--force-overwrites',
+    '--newline',
+    '--no-warnings',
+    '-o',
+    outTemplate,
+    '--print',
+    'after_move:filepath',
+    targetUrl
+  ]
+
+  try {
+    return await runYtDlpDownload(ytDlpPath, baseArgs, onProgress, onRegisterCancel)
+  } catch (err) {
+    if (err instanceof Error && err.message === 'Download cancelled') {
+      throw err
+    }
+    // Retry with Android/Web player client args when default web client gets blocked (403/SABR)
+    const fallbackArgs = ['--extractor-args', 'youtube:player_client=android,web', ...baseArgs]
+    return await runYtDlpDownload(ytDlpPath, fallbackArgs, onProgress, onRegisterCancel)
+  }
+}
+
+/** Resolves the ffmpeg binary path (managed binDir first, then system PATH). */
+export async function getFfmpegPath(binDir: string): Promise<string | null> {
+  const exeName = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
+  const managed = path.join(binDir, exeName)
+  try {
+    const st = await fs.stat(managed)
+    if (st.isFile() && st.size > 0) return managed
+  } catch {
+    // Not in managed binDir
+  }
+  const checker = process.platform === 'win32' ? 'where' : 'which'
+  try {
+    const { stdout } = await execFileAsync(checker, [exeName], { windowsHide: true, timeout: 4000 })
+    const first = stdout
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find(Boolean)
+    return first || null
+  } catch {
+    return null
+  }
+}
+
+/** Strips video from a media container into a smaller audio-only .m4a file using ffmpeg. */
+export async function convertVideoToAudio(inputPath: string, ffmpegPath: string): Promise<string> {
+  const parsed = path.parse(inputPath)
+  const outputPath = path.join(parsed.dir, `${parsed.name}.m4a`)
+  // Fast remux first (no quality loss, near-instant); fallback to AAC encode if codec isn't m4a-compatible.
+  try {
+    await execFileAsync(
+      ffmpegPath,
+      ['-y', '-i', inputPath, '-vn', '-c:a', 'copy', '-movflags', '+faststart', outputPath],
+      { windowsHide: true, timeout: 120_000 }
+    )
+  } catch {
+    await execFileAsync(
+      ffmpegPath,
+      [
+        '-y',
+        '-i',
+        inputPath,
+        '-vn',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        '-movflags',
+        '+faststart',
+        outputPath
+      ],
+      { windowsHide: true, timeout: 180_000 }
+    )
+  }
+  const st = await fs.stat(outputPath)
+  if (!st.isFile() || st.size === 0) {
+    throw new Error('Converted audio file is empty')
+  }
+  if (path.resolve(outputPath) !== path.resolve(inputPath)) {
+    await fs.unlink(inputPath).catch(() => {})
+  }
+  return outputPath
 }
 
 /** Fetches current trending tracks from the public Audius API. */

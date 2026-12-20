@@ -536,7 +536,7 @@ export function useLyrics(trackDuration = 0) {
     setLyricStatus('Searching LRCLIB...')
 
     try {
-      const headers = { 'Lrclib-Client': 'omus v1.8.0 (https://github.com/bubu07codes/omus)' }
+      const headers = { 'Lrclib-Client': 'omus v2.0.0 (https://github.com/bubu07codes/omus)' }
 
       // 1. Try exact match with cleaned metadata
       if (targetTitle && targetArtist) {

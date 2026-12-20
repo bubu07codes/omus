@@ -124,7 +124,10 @@ nav a:hover {
   font-size: 15px;
   font-weight: 600;
   text-decoration: none;
-  transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    transform 0.15s ease;
   cursor: pointer;
 }
 
@@ -180,7 +183,9 @@ nav a:hover {
   border-radius: var(--radius);
   overflow: hidden;
   cursor: zoom-in;
-  transition: border-color 0.2s ease, transform 0.25s ease;
+  transition:
+    border-color 0.2s ease,
+    transform 0.25s ease;
 }
 
 .media-card:hover {
@@ -461,7 +466,9 @@ nav a:hover {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: color 0.15s ease, transform 0.15s ease;
+  transition:
+    color 0.15s ease,
+    transform 0.15s ease;
 }
 
 .footer-icons a:hover {
@@ -482,7 +489,8 @@ nav a:hover {
 .reveal {
   opacity: 0;
   transform: translateY(24px);
-  transition: opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1),
+  transition:
+    opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1),
     transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
 }
 

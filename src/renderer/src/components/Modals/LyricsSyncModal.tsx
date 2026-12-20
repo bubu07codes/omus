@@ -13,6 +13,7 @@ import {
   X
 } from 'lucide-react'
 import type { Track } from '../../types'
+import { NiceSlider } from '../NiceSlider'
 
 interface LyricsSyncModalProps {
   isOpen: boolean
@@ -258,7 +259,7 @@ export function LyricsSyncModal({
     setFetchNote('')
     try {
       const url = `https://lrclib.net/api/search?q=${encodeURIComponent(q)}`
-      const res = await fetch(url, { headers: { 'Lrclib-Client': 'omus v1.8.0' } })
+      const res = await fetch(url, { headers: { 'Lrclib-Client': 'omus v2.0.0' } })
       if (!res.ok) throw new Error('HTTP error')
       const data = await res.json()
       if (Array.isArray(data) && data.length > 0) {
@@ -640,18 +641,19 @@ export function LyricsSyncModal({
                 >
                   {playbackRate}x
                 </button>
-                <input
-                  type="range"
+                <NiceSlider
+                  compact
                   min={0}
                   max={Math.max(1, duration)}
                   step={0.05}
                   value={Math.min(currentTime, Math.max(1, duration))}
-                  onChange={(e) => {
-                    const t = Number(e.target.value)
+                  onChange={(t) => {
                     if (audioRef.current) audioRef.current.currentTime = t
                     setCurrentTime(t)
                   }}
-                  style={{ flex: 1, minWidth: 120, accentColor: 'var(--accent)' }}
+                  formatValue={formatLrcTimestamp}
+                  style={{ flex: 1, minWidth: 120 }}
+                  ariaLabel="Seek preview audio"
                 />
                 <span
                   style={{
@@ -678,7 +680,7 @@ export function LyricsSyncModal({
                   userSelect: 'none',
                   marginBottom: 16
                 }}
-                title="Click or press Space right when this line starts"
+                title="Click or press Space right when this line starts singing"
               >
                 <div
                   style={{
@@ -690,34 +692,48 @@ export function LyricsSyncModal({
                     marginBottom: 14
                   }}
                 >
-                  Line {Math.min(activeLineIdx + 1, lines.length)} of {lines.length} · Tap Space or
-                  Click when sung
+                  Line {Math.min(activeLineIdx + 1, lines.length)} of {lines.length} · Press Space
+                  to mark & continue
                 </div>
 
-                {/* Previous stamped line */}
+                {/* Previous stamped line (marked as signed / currently singing) */}
                 {activeLineIdx > 0 && (
                   <div
+                    key={`signed-${activeLineIdx - 1}`}
                     style={{
-                      fontSize: 13,
-                      color: 'var(--text-secondary)',
-                      opacity: 0.65,
-                      marginBottom: 12
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      fontSize: 12.5,
+                      color: '#22c55e',
+                      fontWeight: 700,
+                      marginBottom: 12,
+                      padding: '4px 10px',
+                      borderRadius: 999,
+                      background: 'rgba(34, 197, 94, 0.12)',
+                      border: '1px solid rgba(34, 197, 94, 0.28)',
+                      animation: 'fadeIn 0.22s cubic-bezier(0.22, 1, 0.36, 1)'
                     }}
                   >
-                    [{formatLrcTimestamp(timestamps[activeLineIdx - 1] ?? 0)}]{' '}
-                    {lines[activeLineIdx - 1]}
+                    <Check size={12} />
+                    <span>
+                      Signed [{formatLrcTimestamp(timestamps[activeLineIdx - 1] ?? 0)}]{' '}
+                      {lines[activeLineIdx - 1]}
+                    </span>
                   </div>
                 )}
 
-                {/* Current line to stamp */}
+                {/* Current line to mark & continue */}
                 <div
+                  key={`active-${activeLineIdx}`}
                   style={{
                     fontSize: 24,
                     fontWeight: 900,
                     lineHeight: 1.3,
                     color: 'var(--text-primary)',
                     marginBottom: 16,
-                    padding: '6px 0'
+                    padding: '6px 0',
+                    animation: 'fadeIn 0.24s cubic-bezier(0.22, 1, 0.36, 1)'
                   }}
                 >
                   {lines[activeLineIdx] || 'All lines timed!'}
@@ -746,10 +762,10 @@ export function LyricsSyncModal({
                 <button
                   type="button"
                   className="btn btn-primary"
-                  style={{ minWidth: 210 }}
+                  style={{ minWidth: 220 }}
                   onClick={handleStampLine}
                 >
-                  Stamp Line (Space)
+                  Stamp & Next (Space)
                 </button>
                 <button
                   type="button"

@@ -534,8 +534,8 @@ export function DiscoverView({
               Discover
             </h1>
             <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: 0 }}>
-              Search {SOURCE_LABELS[source]} — preview clips, inspect playlists, and import tracks
-              with cover art &amp; lyrics.
+              Search {SOURCE_LABELS[source]} for playlists, albums and tracks, everything
+              automatically.
             </p>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>

@@ -41,7 +41,6 @@ const HIGHLIGHTS = [
   }
 ]
 
-
 export function AboutModal({ isOpen, onClose, openExternal }: AboutModalProps) {
   const [appVersion, setAppVersion] = useState('')
   const [logoClicks, setLogoClicks] = useState(0)
@@ -397,13 +396,14 @@ export function AboutModal({ isOpen, onClose, openExternal }: AboutModalProps) {
           <div>
             <div className="about-title-row">
               <h2 className="about-title">omus</h2>
-              <span className="about-version-pill">{appVersion ? `v${appVersion}` : 'v1.9.0'}</span>
+              <span className="about-version-pill">{appVersion ? `v${appVersion}` : 'v2.0.0'}</span>
               <button className="about-author" onClick={() => go('https://github.com/bubu07codes')}>
                 by bubu07
               </button>
             </div>
             <p className="about-desc">
-              Offline desktop music player built for speed, customizability, and zero bloat. With tons of features.
+              Offline desktop music player built for speed, customizability, and zero bloat. With
+              tons of features.
             </p>
           </div>
         </div>

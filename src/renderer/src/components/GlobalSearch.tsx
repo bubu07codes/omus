@@ -2,10 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Search, X, Music, Mic2, Disc3, ListMusic, ArrowRight } from 'lucide-react'
 import { Track, Playlist } from '../types'
 
-// Album grouping key separator, must match the one used in App.tsx
-// (groupKeyOf / homeAlbums): `${artist}│${album}`.
-const ALBUM_SEP = '\u2502'
-
 export type SearchItemType = 'track' | 'artist' | 'album' | 'playlist'
 
 interface SearchItem {
@@ -99,43 +95,56 @@ export function GlobalSearch({
         }))
       })
     }
-    // Albums (unique by artist│album)
+    // Albums (match App.tsx albumGroupKeyOf so multi-artist albums aren't split)
     const albumMap = new Map<
       string,
-      { key: string; artist: string; album: string; count: number; cover?: string }
+      {
+        key: string
+        artist: string
+        album: string
+        artists: Set<string>
+        count: number
+        cover?: string
+      }
     >()
     for (const t of tracks) {
-      const artist = t.artist || 'Unknown Artist'
-      const album = t.album || 'Unknown Album'
-      const key = `${artist}${ALBUM_SEP}${album}`
+      const artist = (t.artist || '').trim() || 'Unknown Artist'
+      const album = (t.album || '').trim()
+      const hasNamedAlbum = Boolean(album) && album.toLowerCase() !== 'unknown album'
+      const key = hasNamedAlbum ? `album:${album.toLowerCase()}` : `unknown:${artist.toLowerCase()}`
       const entry = albumMap.get(key)
       if (entry) {
         entry.count++
+        entry.artists.add(artist)
         if (!entry.cover && t.cover) entry.cover = t.cover
       } else {
         albumMap.set(key, {
           key,
           artist,
-          album,
+          album: hasNamedAlbum ? album : 'Unknown Album',
+          artists: new Set([artist]),
           count: 1,
           cover: t.cover || undefined
         })
       }
     }
     const albumHits = [...albumMap.values()].filter((a) =>
-      `${a.album} ${a.artist}`.toLowerCase().includes(q)
+      `${a.album} ${[...a.artists].join(' ')}`.toLowerCase().includes(q)
     )
     if (albumHits.length > 0) {
       out.push({
         label: 'Albums',
-        items: albumHits.slice(0, 5).map((a) => ({
-          type: 'album',
-          id: `album:${a.key}`,
-          title: a.album,
-          sub: `${a.artist} · ${a.count} ${a.count === 1 ? 'track' : 'tracks'}`,
-          cover: a.cover,
-          albumKey: a.key
-        }))
+        items: albumHits.slice(0, 5).map((a) => {
+          const artistLabel = a.artists.size > 1 ? 'Various Artists' : a.artist
+          return {
+            type: 'album',
+            id: `album:${a.key}`,
+            title: a.album,
+            sub: `${artistLabel} · ${a.count} ${a.count === 1 ? 'track' : 'tracks'}`,
+            cover: a.cover,
+            albumKey: a.key
+          }
+        })
       })
     }
 
@@ -198,6 +207,12 @@ export function GlobalSearch({
     setQuery('')
     setOpen(false)
   }
+
+  useEffect(() => {
+    if (!open || !rootRef.current) return
+    const activeEl = rootRef.current.querySelector<HTMLElement>('.gs-item[data-active="true"]')
+    activeEl?.scrollIntoView({ block: 'nearest' })
+  }, [activeIdx, open, query])
 
   const handleInputKey = (e: React.KeyboardEvent): void => {
     if (e.key === 'Escape') {

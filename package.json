@@ -1,6 +1,6 @@
 {
   "name": "omus",
-  "version": "1.9.0",
+  "version": "2.0.0",
   "description": "the best offline music player with tons of features.",
   "main": "./out/main/index.js",
   "author": "bubu07",
@@ -20,6 +20,7 @@
     "postinstall": "electron-builder install-app-deps",
     "build:unpack": "npm run build && electron-builder --dir",
     "build:win": "npm run build && electron-builder --win",
+    "build:win:fast": "electron-vite build && electron-builder --win -c.compression=store -c.nsis.differentialPackage=false",
     "publish:win": "npm run build && electron-builder --win --publish always",
     "build:mac": "electron-vite build && electron-builder --mac",
     "build:linux": "electron-vite build && electron-builder --linux",
@@ -101,7 +102,12 @@
     },
     "nsis": {
       "artifactName": "install-omus.${ext}",
-      "differentialPackage": true
+      "differentialPackage": true,
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "runAfterFinish": true,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico"
     },
     "linux": {
       "target": [

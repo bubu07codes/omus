@@ -12,6 +12,7 @@ import {
   type DiscordActivity
 } from './discordRPC'
 import { checkForUpdates } from './updater'
+import { trackEvent, flushAnalytics } from './analytics'
 import { initDatabaseSchema } from './db'
 import { initLogger, logError, logInfo } from './logger'
 import { encodeOcfg, decodeOcfg } from './ocfg'
@@ -28,6 +29,8 @@ import {
   downloadYouTubeAudio,
   getYtDlpPath,
   installYtDlp,
+  getFfmpegPath,
+  convertVideoToAudio,
   resolveDownloadUrl,
   resolvePreviewUrl,
   downloadAudioFile,
@@ -895,6 +898,7 @@ ipcMain.handle(
     }: { query: string; source?: 'youtube' | 'audius' | 'archive'; kind?: 'songs' | 'playlists' }
   ) => {
     try {
+      trackEvent('discover_search', { source: source || 'audius', kind: kind || 'songs' })
       if (source === 'youtube') {
         const ytDlp = await getYtDlpPath(BIN_DIR)
         if (!ytDlp) return []
@@ -1010,6 +1014,30 @@ ipcMain.handle('discover:cancel', (_, id: string) => {
   return true
 })
 
+ipcMain.handle('discover:convertToAudio', async (_event, inputPath: string) => {
+  if (!inputPath || typeof inputPath !== 'string') {
+    return { ok: false, error: 'Invalid file path.' }
+  }
+  const ffmpeg = await getFfmpegPath(BIN_DIR)
+  if (!ffmpeg) {
+    return {
+      ok: false,
+      error: 'ffmpeg was not found on your system. You can still play the downloaded file directly.'
+    }
+  }
+  try {
+    const newPath = await convertVideoToAudio(inputPath, ffmpeg)
+    trackEvent('feature_used', { feature: 'video_to_audio', status: 'ok' })
+    return { ok: true, filepath: newPath }
+  } catch (err) {
+    trackEvent('app_error', { area: 'video_to_audio' })
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to convert video to audio.'
+    }
+  }
+})
+
 ipcMain.handle('discover:download', async (event, item: DiscoverItem) => {
   const sendProgress = (
     stage: 'resolving' | 'downloading' | 'importing',
@@ -1046,21 +1074,49 @@ ipcMain.handle('discover:download', async (event, item: DiscoverItem) => {
       const ytStem = (await fs.stat(path.join(MUSIC_STORE_PATH, `${stem}.m4a`)).catch(() => null))
         ? `${stem} (${uniqueSuffix})`
         : stem
-      destPath = await downloadYouTubeAudio(
-        item,
-        ytDlp,
-        MUSIC_STORE_PATH,
-        ytStem,
-        (pct) => {
-          sendProgress('downloading', pct)
-        },
-        (killChild) => {
-          activeDownloadCancels.set(item.id, () => {
-            controller.abort()
-            killChild()
-          })
-        }
-      )
+      try {
+        destPath = await downloadYouTubeAudio(
+          item,
+          ytDlp,
+          MUSIC_STORE_PATH,
+          ytStem,
+          (pct) => {
+            sendProgress('downloading', pct)
+          },
+          (killChild) => {
+            activeDownloadCancels.set(item.id, () => {
+              controller.abort()
+              killChild()
+            })
+          }
+        )
+      } catch (ytErr) {
+        if (controller.signal.aborted) throw ytErr
+        // Fallback: if yt-dlp direct download failed (e.g. 403/SABR), download the exact stream URL used by Preview.
+        const previewStreamUrl = await resolvePreviewUrl(item, ytDlp)
+        if (!previewStreamUrl) throw ytErr
+        const mimeParam = (() => {
+          try {
+            return new URL(previewStreamUrl).searchParams.get('mime') || ''
+          } catch {
+            return ''
+          }
+        })().toLowerCase()
+        const ext = mimeParam.includes('webm')
+          ? '.webm'
+          : mimeParam.includes('video/mp4')
+            ? '.mp4'
+            : '.m4a'
+        destPath = path.join(MUSIC_STORE_PATH, `${ytStem}${ext}`)
+        await downloadAudioFile(
+          previewStreamUrl,
+          destPath,
+          (pct) => {
+            sendProgress('downloading', pct)
+          },
+          controller.signal
+        )
+      }
     } else {
       const resolved = await resolveDownloadUrl(item)
       if (!resolved) {
@@ -1118,13 +1174,20 @@ ipcMain.handle('discover:download', async (event, item: DiscoverItem) => {
       },
       coverPath
     )
-    if (!rec) return null
+    if (!rec) {
+      trackEvent('discover_download', { source: item.source, status: 'failed' })
+      return null
+    }
+    trackEvent('discover_download', { source: item.source, status: 'ok' })
     return toTrackView(rec) as unknown as SavedTrack
   } catch (err) {
-    if (!controller.signal.aborted) {
-      logError('Discover download failed', err)
+    if (controller.signal.aborted) {
+      return null
     }
-    return null
+    trackEvent('discover_download', { source: item.source, status: 'failed' })
+    trackEvent('app_error', { area: 'discover_download' })
+    logError('Discover download failed', err)
+    throw err
   } finally {
     activeDownloadCancels.delete(item.id)
     if (!event.sender.isDestroyed()) {
@@ -1810,6 +1873,17 @@ app.whenReady().then(async () => {
     void migrateLegacyCoversToDisk()
   }, 500)
 
+  ipcMain.on(
+    'analytics:track',
+    (_event, eventName: string, props?: Record<string, string | number | boolean>) => {
+      if (typeof eventName === 'string' && eventName.trim()) {
+        trackEvent(eventName.trim(), props)
+      }
+    }
+  )
+
+  trackEvent('app_started')
+
   setTimeout(() => {
     void checkForUpdates(mainWindow)
   }, 4000)
@@ -1822,7 +1896,16 @@ app.on('window-all-closed', () => {
   }
 })
 
-app.on('before-quit', () => {
+let analyticsFlushedOnQuit = false
+app.on('before-quit', (event) => {
   logInfo('Quitting')
   destroyDiscordRPC()
+  if (!analyticsFlushedOnQuit) {
+    analyticsFlushedOnQuit = true
+    event.preventDefault()
+    trackEvent('app_ended')
+    void flushAnalytics(1500).finally(() => {
+      app.quit()
+    })
+  }
 })

@@ -1572,6 +1572,7 @@ export function ThemeCreatorModal({
                         max={0.45}
                         step={0.02}
                         value={imgOpacity}
+                        defaultValue={0.18}
                         onChange={(val) => setDraft((prev) => ({ ...prev, bgImageOpacity: val }))}
                         style={{ width: 160 }}
                       />
@@ -1595,6 +1596,7 @@ export function ThemeCreatorModal({
                         max={40}
                         step={2}
                         value={imgBlur}
+                        defaultValue={14}
                         onChange={(val) => setDraft((prev) => ({ ...prev, bgImageBlur: val }))}
                         style={{ width: 160 }}
                       />
@@ -1674,6 +1676,7 @@ export function ThemeCreatorModal({
                       max={40}
                       step={2}
                       value={draft.glassBlur ?? 24}
+                      defaultValue={24}
                       onChange={(val) => setDraft((prev) => ({ ...prev, glassBlur: val }))}
                       style={{ width: 160 }}
                     />

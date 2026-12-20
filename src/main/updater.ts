@@ -106,6 +106,14 @@ export async function checkForUpdates(win: BrowserWindow | null, manual = false)
       sendStatus(win, { stage: 'checking', message: 'Fetching the latest release…' })
     }
 
+    // Configure the GitHub feed directly so auto-update still works even if
+    // resources/app-update.yml is missing in an installed build.
+    autoUpdater.setFeedURL({
+      provider: 'github',
+      owner: OWNER,
+      repo: REPO
+    })
+
     // Never download behind the user's back — always confirm, then call
     // downloadAndInstall() ourselves.
     autoUpdater.autoDownload = false

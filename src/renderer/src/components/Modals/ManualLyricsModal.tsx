@@ -67,7 +67,7 @@ export function ManualLyricsModal({
     setSearchError('')
     try {
       const url = `https://lrclib.net/api/search?q=${encodeURIComponent(q)}`
-      const res = await fetch(url, { headers: { 'Lrclib-Client': 'omus v1.0.0' } })
+      const res = await fetch(url, { headers: { 'Lrclib-Client': 'omus v2.0.0' } })
       if (res.ok) {
         const data = await res.json()
         setResults(Array.isArray(data) ? data : [])

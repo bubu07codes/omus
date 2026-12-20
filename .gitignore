@@ -2,6 +2,9 @@
 
 out
 .eslintcache
+.env
+.env.*
+!.env.example
 # Logs
 *.log*
 logs

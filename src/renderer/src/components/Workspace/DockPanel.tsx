@@ -60,6 +60,8 @@ interface DockPanelProps {
   onOpenEQ: () => void
   onOpenSleepTimer: () => void
   onOpenFullscreen: () => void
+  onOpenArtist?: (artistName: string) => void
+  onOpenAlbum?: (albumName: string) => void
 }
 
 const formatDuration = (secs: number): string => {
@@ -103,7 +105,9 @@ export function DockPanel({
   onFetchLyrics,
   onOpenEQ,
   onOpenSleepTimer,
-  onOpenFullscreen
+  onOpenFullscreen,
+  onOpenArtist,
+  onOpenAlbum
 }: DockPanelProps): React.ReactElement {
   const dockLyricsListRef = useRef<HTMLDivElement | null>(null)
 
@@ -169,7 +173,7 @@ export function DockPanel({
         <div key="nowplaying" className="dock-body dock-nowplaying">
           {!currentTrack ? (
             <div className="dock-empty">
-              <Music size={26} />
+              <Music size={42} />
               <div>Nothing playing right now</div>
             </div>
           ) : (
@@ -203,11 +207,29 @@ export function DockPanel({
                     {currentTrack.title}
                   </div>
                   <div className="dock-np-artist" title={currentTrack.artist || 'Unknown Artist'}>
-                    {currentTrack.artist || 'Unknown Artist'}
+                    <span
+                      className={currentTrack.artist && onOpenArtist ? 'artist-link' : undefined}
+                      onClick={() => {
+                        if (currentTrack.artist && onOpenArtist) {
+                          onOpenArtist(currentTrack.artist)
+                        }
+                      }}
+                    >
+                      {currentTrack.artist || 'Unknown Artist'}
+                    </span>
                   </div>
                   {currentTrack.album && (
                     <div className="dock-np-album" title={currentTrack.album}>
-                      {currentTrack.album}
+                      <span
+                        className={onOpenAlbum ? 'album-link' : undefined}
+                        onClick={() => {
+                          if (currentTrack.album && onOpenAlbum) {
+                            onOpenAlbum(currentTrack.album)
+                          }
+                        }}
+                      >
+                        {currentTrack.album}
+                      </span>
                     </div>
                   )}
                 </div>
@@ -356,6 +378,7 @@ export function DockPanel({
               onLoadIndex={(idx) => onLoadQueueIndex(idx)}
               onRemove={onRemoveFromQueue}
               onReorder={onReorderQueue}
+              onOpenArtist={onOpenArtist}
             />
           )}
         </div>
@@ -402,7 +425,7 @@ export function DockPanel({
                 disabled={isFetchingLyrics}
                 onClick={onFetchLyrics}
               >
-                {isFetchingLyrics ? 'Searching…' : 'Find Lyrics'}
+                {isFetchingLyrics ? 'Searching...' : 'Find Lyrics'}
               </button>
             </div>
           ) : (
@@ -475,7 +498,18 @@ export function DockPanel({
                         {t.title}
                       </div>
                       <div className="dock-track-sub">
-                        {t.artist || 'Unknown Artist'} · {formatDuration(t.duration)}
+                        <span
+                          className={t.artist && onOpenArtist ? 'artist-link' : undefined}
+                          onClick={(e) => {
+                            if (t.artist && onOpenArtist) {
+                              e.stopPropagation()
+                              onOpenArtist(t.artist)
+                            }
+                          }}
+                        >
+                          {t.artist || 'Unknown Artist'}
+                        </span>{' '}
+                        · {formatDuration(t.duration)}
                       </div>
                     </div>
                   </div>
