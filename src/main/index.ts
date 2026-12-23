@@ -1,4 +1,16 @@
-import { app, BrowserWindow, ipcMain, dialog, protocol, shell, screen } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  ipcMain,
+  dialog,
+  protocol,
+  shell,
+  screen,
+  Tray,
+  Menu,
+  globalShortcut,
+  nativeImage
+} from 'electron'
 import path from 'path'
 import fs from 'fs/promises'
 import { createReadStream, readFileSync, writeFileSync } from 'fs'
@@ -290,18 +302,105 @@ async function initStorage(): Promise<void> {
   db = openDatabaseWithRetry()
 }
 
-function createWindow(): void {
-  let iconPath: string
-
+function getAppIconPath(): string {
   if (process.platform === 'win32') {
-    iconPath = app.isPackaged
+    return app.isPackaged
       ? path.join(process.resourcesPath, 'build/icon.ico')
       : path.join(__dirname, '../../build/icon.ico')
-  } else {
-    iconPath = app.isPackaged
-      ? path.join(__dirname, '../renderer/logo.svg')
-      : path.join(__dirname, '../renderer/public/logo.svg')
   }
+  return app.isPackaged
+    ? path.join(__dirname, '../renderer/logo.svg')
+    : path.join(__dirname, '../renderer/public/logo.svg')
+}
+
+let tray: Tray | null = null
+let minimizeToTray = false
+let isQuitting = false
+let trayState: { title: string; artist: string; isPlaying: boolean } = {
+  title: 'Nothing playing',
+  artist: '',
+  isPlaying: false
+}
+
+function showAndFocusMainWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  if (!mainWindow.isVisible()) mainWindow.show()
+  mainWindow.focus()
+}
+
+function sendMediaControl(action: 'play-pause' | 'next' | 'prev' | 'stop'): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('media:control', action)
+  }
+}
+
+function createOrUpdateTray(): void {
+  try {
+    if (!tray) {
+      const img = nativeImage.createFromPath(getAppIconPath())
+      if (img.isEmpty()) return
+      tray = new Tray(img)
+      tray.on('click', () => {
+        if (!mainWindow || mainWindow.isDestroyed()) return
+        if (mainWindow.isVisible() && !mainWindow.isMinimized() && mainWindow.isFocused()) {
+          if (minimizeToTray) mainWindow.hide()
+          else mainWindow.minimize()
+        } else {
+          showAndFocusMainWindow()
+        }
+      })
+      tray.on('double-click', () => showAndFocusMainWindow())
+    }
+    const trackLabel = trayState.artist
+      ? `${trayState.title} — ${trayState.artist}`
+      : trayState.title || 'Nothing playing'
+    tray.setToolTip(
+      trayState.title && trayState.title !== 'Nothing playing' ? `omus · ${trackLabel}` : 'omus'
+    )
+    const contextMenu = Menu.buildFromTemplate([
+      { label: trackLabel.slice(0, 64), enabled: false },
+      { type: 'separator' },
+      {
+        label: trayState.isPlaying ? 'Pause' : 'Play',
+        click: () => sendMediaControl('play-pause')
+      },
+      { label: 'Next Track', click: () => sendMediaControl('next') },
+      { label: 'Previous Track', click: () => sendMediaControl('prev') },
+      { type: 'separator' },
+      { label: 'Show omus', click: () => showAndFocusMainWindow() },
+      {
+        label: 'Quit omus',
+        click: () => {
+          isQuitting = true
+          app.quit()
+        }
+      }
+    ])
+    tray.setContextMenu(contextMenu)
+  } catch {
+    /* tray not supported or icon missing */
+  }
+}
+
+function registerGlobalMediaShortcuts(): void {
+  const bindings: Array<[string, 'play-pause' | 'next' | 'prev' | 'stop']> = [
+    ['MediaPlayPause', 'play-pause'],
+    ['MediaNextTrack', 'next'],
+    ['MediaPreviousTrack', 'prev'],
+    ['MediaStop', 'stop']
+  ]
+  for (const [accel, action] of bindings) {
+    try {
+      globalShortcut.register(accel, () => sendMediaControl(action))
+    } catch {
+      /* ignore if already registered by another app */
+    }
+  }
+}
+
+function createWindow(): void {
+  const iconPath = getAppIconPath()
 
   const isWindows = process.platform === 'win32'
   const winState = loadWindowState()
@@ -351,12 +450,17 @@ function createWindow(): void {
   win.on('move', scheduleSaveWindowState)
   win.on('maximize', sendMaxState)
   win.on('unmaximize', sendMaxState)
-  win.on('close', () => {
+  win.on('close', (event) => {
     if (saveBoundsTimer) {
       clearTimeout(saveBoundsTimer)
       saveBoundsTimer = null
     }
     saveWindowState(win, true)
+    if (minimizeToTray && !isQuitting) {
+      event.preventDefault()
+      win.hide()
+      createOrUpdateTray()
+    }
   })
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null
@@ -1849,6 +1953,22 @@ ipcMain.on('discord:clear', () => {
   clearDiscordPresence()
 })
 
+ipcMain.on('tray:set-minimize', (_event, enabled: boolean) => {
+  minimizeToTray = Boolean(enabled)
+})
+
+ipcMain.on(
+  'tray:update-state',
+  (_event, state: { title?: string; artist?: string; isPlaying?: boolean }) => {
+    trayState = {
+      title: typeof state?.title === 'string' && state.title ? state.title : 'Nothing playing',
+      artist: typeof state?.artist === 'string' ? state.artist : '',
+      isPlaying: Boolean(state?.isPlaying)
+    }
+    createOrUpdateTray()
+  }
+)
+
 // ----------------------------------------------------
 // APP LIFECYCLE
 // ----------------------------------------------------
@@ -1976,6 +2096,8 @@ app.whenReady().then(async () => {
     initDatabaseSchema(db)
   }
   createWindow()
+  createOrUpdateTray()
+  registerGlobalMediaShortcuts()
   logInfo(`App started (v${app.getVersion()}, ${process.platform}, userData=${USER_DATA_PATH})`)
 
   // Move any legacy inline (base64) covers to disk in the background so large
@@ -2008,7 +2130,24 @@ app.on('window-all-closed', () => {
 })
 
 let analyticsFlushedOnQuit = false
+app.on('will-quit', () => {
+  try {
+    globalShortcut.unregisterAll()
+  } catch {
+    /* non-fatal */
+  }
+  if (tray) {
+    try {
+      tray.destroy()
+    } catch {
+      /* non-fatal */
+    }
+    tray = null
+  }
+})
+
 app.on('before-quit', (event) => {
+  isQuitting = true
   logInfo('Quitting')
   destroyDiscordRPC()
   if (!analyticsFlushedOnQuit) {

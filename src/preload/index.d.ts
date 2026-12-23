@@ -110,8 +110,16 @@ export interface CustomAPI {
     album: string
     isPlaying: boolean
     startTimestamp?: number
+    endTimestamp?: number
+    duration?: number
   }) => void
   clearDiscordPresence: () => void
+  // System Tray & Global Media Keys
+  setMinimizeToTray?: (enabled: boolean) => void
+  updateTrayState?: (state: { title: string; artist: string; isPlaying: boolean }) => void
+  onMediaControl?: (
+    callback: (action: 'play-pause' | 'next' | 'prev' | 'stop') => void
+  ) => () => void
   // Custom frameless window controls
   windowMinimize: () => void
   windowClose: () => void

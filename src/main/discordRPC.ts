@@ -17,6 +17,59 @@ export interface DiscordActivity {
   isPlaying: boolean
   /** Epoch seconds when playback of this track began (for the "elapsed" timer). */
   startTimestamp?: number
+  /** Epoch seconds when playback of this track ends (for the remaining progress bar). */
+  endTimestamp?: number
+  duration?: number
+}
+
+const artworkCache = new Map<string, string | null>()
+const artworkInFlight = new Set<string>()
+const MAX_ARTWORK_CACHE = 100
+
+function trackCacheKey(title: string, artist: string): string {
+  return `${title.trim().toLowerCase()}|${artist.trim().toLowerCase()}`
+}
+
+async function lookupArtworkUrl(title: string, artist: string): Promise<string | null> {
+  const cleanTitle = title.trim()
+  if (!cleanTitle || cleanTitle === 'Nothing playing') return null
+  const key = trackCacheKey(cleanTitle, artist)
+  if (artworkCache.has(key)) return artworkCache.get(key) ?? null
+  if (artworkInFlight.has(key)) return null
+  artworkInFlight.add(key)
+  try {
+    const query = [artist.trim(), cleanTitle].filter(Boolean).join(' ')
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 3000)
+    const res = await fetch(
+      `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&entity=song&limit=1`,
+      { signal: controller.signal }
+    ).finally(() => clearTimeout(timer))
+    if (!res.ok) {
+      if (artworkCache.size >= MAX_ARTWORK_CACHE) {
+        const oldest = artworkCache.keys().next().value
+        if (oldest !== undefined) artworkCache.delete(oldest)
+      }
+      artworkCache.set(key, null)
+      return null
+    }
+    const data = (await res.json()) as { results?: Array<{ artworkUrl100?: string }> }
+    const rawUrl = data.results?.[0]?.artworkUrl100
+    const hiRes =
+      typeof rawUrl === 'string' && rawUrl.startsWith('https://')
+        ? rawUrl.replace(/\/\d+x\d+bb\.jpg/i, '/512x512bb.jpg')
+        : null
+    if (artworkCache.size >= MAX_ARTWORK_CACHE) {
+      const oldest = artworkCache.keys().next().value
+      if (oldest !== undefined) artworkCache.delete(oldest)
+    }
+    artworkCache.set(key, hiRes)
+    return hiRes
+  } catch {
+    return null
+  } finally {
+    artworkInFlight.delete(key)
+  }
 }
 
 let client: RPC.Client | null = null
@@ -68,14 +121,32 @@ function connect(): void {
 function syncActivity(activity: DiscordActivity): void {
   if (!client || !ready) return
   try {
-    client.setActivity({
+    const key = trackCacheKey(activity.title || '', activity.artist || '')
+    const cachedArt = artworkCache.get(key)
+    if (cachedArt === undefined && activity.title && activity.title !== 'Nothing playing') {
+      void lookupArtworkUrl(activity.title, activity.artist || '').then((url) => {
+        if (!url || !lastActivity) return
+        if (trackCacheKey(lastActivity.title, lastActivity.artist) === key) {
+          syncActivity(lastActivity)
+        }
+      })
+    }
+
+    const payload: Record<string, unknown> = {
       details: activity.title || 'Nothing playing',
       state: activity.artist
         ? `${activity.artist}${activity.album ? ` — ${activity.album}` : ''}`
         : undefined,
       startTimestamp: activity.isPlaying ? activity.startTimestamp : undefined,
+      endTimestamp: activity.isPlaying ? activity.endTimestamp : undefined,
+      largeImageKey: cachedArt || 'omus_logo',
+      largeImageText: activity.album || activity.title || 'omus',
+      smallImageKey: activity.isPlaying ? 'play' : 'pause',
+      smallImageText: activity.isPlaying ? 'Playing on omus' : 'Paused',
+      buttons: [{ label: 'Listening on omus', url: 'https://github.com/bubu07codes/omus' }],
       instance: false
-    })
+    }
+    client.setActivity(payload as unknown as RPC.Presence)
   } catch {
     /* non-fatal */
   }

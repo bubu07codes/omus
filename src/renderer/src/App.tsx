@@ -70,7 +70,9 @@ import {
   ChevronDown,
   Compass,
   Disc3,
-  Settings
+  Settings,
+  Share2,
+  Infinity as InfinityIcon
 } from 'lucide-react'
 import {
   Track,
@@ -98,6 +100,13 @@ import { LyricsSyncModal } from './components/Modals/LyricsSyncModal'
 import { LibraryRefreshModal } from './components/Modals/LibraryRefreshModal'
 import { AboutModal } from './components/Modals/AboutModal'
 import { ThemeCreatorModal } from './components/Modals/ThemeCreatorModal'
+import { LyricsShareModal } from './components/LyricsShareModal'
+import {
+  buildSmartPlaylists,
+  pickSimilarTracks,
+  type PlayHistoryEntry,
+  type SmartPlaylistId
+} from './utils/smartPlaylists'
 
 import {
   PRESET_FONTS,
@@ -180,6 +189,9 @@ interface SavedSettings {
   libraryOrder?: string[]
   songTransitionEnabled?: boolean
   songTransitionDuration?: number
+  gaplessEnabled?: boolean
+  autoContinue?: boolean
+  minimizeToTray?: boolean
   fluidBgEnabled?: boolean
   fluidBgBlur?: number
   fluidBgOpacity?: number
@@ -670,6 +682,18 @@ export default function App() {
   // first trail of track ids → the "Continue listening" hero and recently rail.
   const [playCounts, setPlayCounts] = useState<Record<string, number>>({})
   const [recentlyPlayed, setRecentlyPlayed] = useState<string[]>([])
+  const [playHistory, setPlayHistory] = useState<Record<string, PlayHistoryEntry>>(() => {
+    try {
+      const raw = localStorage.getItem('omus.playHistory')
+      if (raw) return JSON.parse(raw) as Record<string, PlayHistoryEntry>
+    } catch {
+      /* ignore */
+    }
+    return {}
+  })
+  const [selectedSmartPlaylistId, setSelectedSmartPlaylistId] = useState<SmartPlaylistId | null>(
+    null
+  )
   // In-Home album / artist detail navigation (e.g. clicking an album tile on
   // the Home grid swaps the grid for this album's / artist's dedicated view).
   const [homeDetail, setHomeDetail] = useState<
@@ -677,6 +701,30 @@ export default function App() {
   >(null)
   const [songTransitionEnabled, setSongTransitionEnabled] = useState(true)
   const [songTransitionDuration, setSongTransitionDuration] = useState(1.5)
+  const [gaplessEnabled, setGaplessEnabled] = useState(true)
+  const [autoContinue, setAutoContinue] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('omus.autoContinue') !== 'false'
+    } catch {
+      return true
+    }
+  })
+  const [showTooltipShortcuts, setShowTooltipShortcuts] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('omus.showTooltipShortcuts') !== 'false'
+    } catch {
+      return true
+    }
+  })
+  const [minimizeToTray, setMinimizeToTray] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('omus.minimizeToTray') === 'true'
+    } catch {
+      return false
+    }
+  })
+  const [isLyricsShareOpen, setIsLyricsShareOpen] = useState(false)
+  const [discordSyncNonce, setDiscordSyncNonce] = useState(0)
   const hydratedRef = useRef(false)
   // True until the library/playlists/settings are hydrated on first mount.
   const [isInitializing, setIsInitializing] = useState(true)
@@ -1281,8 +1329,18 @@ export default function App() {
 
   const handlePrevCb = useCallback(() => handlePrevRef.current(), [])
   const handleNextCb = useCallback(() => handleNextRef.current(), [])
+  const handleSeamlessAdvanceRef = useRef<(trackId: string) => void>(() => {})
+  const handleSeamlessAdvanceCb = useCallback(
+    (trackId: string) => handleSeamlessAdvanceRef.current(trackId),
+    []
+  )
 
-  const audioEngine = useAudioEngine(handleTrackEnded, handlePrevCb, handleNextCb)
+  const audioEngine = useAudioEngine(
+    handleTrackEnded,
+    handlePrevCb,
+    handleNextCb,
+    handleSeamlessAdvanceCb
+  )
   const {
     isPlaying,
     currentTime,
@@ -1294,8 +1352,8 @@ export default function App() {
     playTrack,
     togglePlay,
     cue,
-    seek,
-    seekRelative,
+    seek: rawSeek,
+    seekRelative: rawSeekRelative,
     handleVolumeChange,
     toggleMute,
     handlePlaybackRateChange,
@@ -1311,8 +1369,26 @@ export default function App() {
     sleepTimer,
     startSleepTimer,
     cancelSleepTimer,
-    setSongTransition
+    setSongTransition,
+    setGapless,
+    preloadNextTrack
   } = audioEngine
+
+  const seek = useCallback(
+    (secs: number) => {
+      rawSeek(secs)
+      setDiscordSyncNonce((n) => n + 1)
+    },
+    [rawSeek]
+  )
+
+  const seekRelative = useCallback(
+    (delta: number) => {
+      rawSeekRelative(delta)
+      setDiscordSyncNonce((n) => n + 1)
+    },
+    [rawSeekRelative]
+  )
 
   // Mirror currentTime in a ref so Discord RPC, settings persistence, and video sync
   // never re-run at 4Hz on every audio timeupdate tick.
@@ -1354,10 +1430,65 @@ export default function App() {
     }
   }, [])
 
-  // Keep the audio engine's transition config in sync with the settings.
+  // Keep the audio engine's transition & gapless config in sync with the settings.
   useEffect(() => {
     setSongTransition(songTransitionEnabled, songTransitionDuration)
   }, [songTransitionEnabled, songTransitionDuration, setSongTransition])
+
+  useEffect(() => {
+    setGapless(gaplessEnabled)
+  }, [gaplessEnabled, setGapless])
+
+  // Persist lightweight toggles & playHistory
+  useEffect(() => {
+    try {
+      localStorage.setItem('omus.playHistory', JSON.stringify(playHistory))
+    } catch {
+      /* ignore */
+    }
+  }, [playHistory])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('omus.autoContinue', String(autoContinue))
+    } catch {
+      /* ignore */
+    }
+  }, [autoContinue])
+
+  useEffect(() => {
+    document.documentElement.dataset.tooltipShortcuts = String(showTooltipShortcuts)
+    try {
+      localStorage.setItem('omus.showTooltipShortcuts', String(showTooltipShortcuts))
+    } catch {
+      /* ignore */
+    }
+  }, [showTooltipShortcuts])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('omus.minimizeToTray', String(minimizeToTray))
+    } catch {
+      /* ignore */
+    }
+    window.api?.setMinimizeToTray?.(minimizeToTray)
+  }, [minimizeToTray])
+
+  // Global media keys + system tray context actions
+  useEffect(() => {
+    if (!window.api?.onMediaControl) return
+    return window.api.onMediaControl((action) => {
+      if (action === 'play-pause') {
+        void togglePlay()
+      } else if (action === 'next') {
+        handleNextRef.current()
+      } else if (action === 'prev') {
+        handlePrevRef.current()
+      } else if (action === 'stop') {
+        if (isPlaying) void togglePlay()
+      }
+    })
+  }, [togglePlay, isPlaying])
 
   // ---- Lyrics engine ----
   const lyricsEngine = useLyrics(duration)
@@ -1733,7 +1864,25 @@ export default function App() {
   const recordPlay = useCallback((trackId: string): void => {
     setPlayCounts((prev) => ({ ...prev, [trackId]: (prev[trackId] || 0) + 1 }))
     setRecentlyPlayed((prev) => [trackId, ...prev.filter((id) => id !== trackId)].slice(0, 100))
+    const now = Date.now()
+    const hr = new Date(now).getHours()
+    const isNight = hr >= 21 || hr < 5
+    setPlayHistory((prev) => {
+      const existing = prev[trackId]
+      return {
+        ...prev,
+        [trackId]: {
+          lastPlayed: now,
+          nightPlays: (existing?.nightPlays || 0) + (isNight ? 1 : 0)
+        }
+      }
+    })
   }, [])
+
+  const smartPlaylists = useMemo(
+    () => buildSmartPlaylists(library, playCounts, recentlyPlayed, playHistory),
+    [library, playCounts, recentlyPlayed, playHistory]
+  )
 
   // ----- Load track at index -----
   const loadAndPlayIndex = useCallback(
@@ -1773,11 +1922,34 @@ export default function App() {
     }
     const nextIdx = currentIndex + 1
     if (nextIdx >= queue.length) {
-      if (repeatMode === 'all') loadAndPlayIndex(0)
+      if (repeatMode === 'all') {
+        loadAndPlayIndex(0)
+        return
+      }
+      if (autoContinue && currentTrack && library.length > 1) {
+        const excludeIds = new Set(queue.map((t) => t.id))
+        const similar = pickSimilarTracks(currentTrack, library, excludeIds, playCounts, 8)
+        if (similar.length > 0) {
+          const nextQueue = [...queue, ...similar]
+          loadAndPlayIndex(queue.length, nextQueue)
+          addToast('Auto-Continue', `Queued ${similar.length} similar tracks`, 'info')
+        }
+      }
       return
     }
     loadAndPlayIndex(nextIdx)
-  }, [currentIndex, queue, repeatMode, shuffleOn, loadAndPlayIndex])
+  }, [
+    currentIndex,
+    queue,
+    repeatMode,
+    shuffleOn,
+    loadAndPlayIndex,
+    autoContinue,
+    currentTrack,
+    library,
+    playCounts,
+    addToast
+  ])
 
   function handleNext() {
     setTrackSlideDir('next')
@@ -1798,7 +1970,19 @@ export default function App() {
     }
     const nextIdx = currentIndex + 1
     if (nextIdx >= queue.length) {
-      if (repeatMode === 'all') loadAndPlayIndex(0)
+      if (repeatMode === 'all') {
+        loadAndPlayIndex(0)
+        return
+      }
+      if (autoContinue && currentTrack && library.length > 1) {
+        const excludeIds = new Set(queue.map((t) => t.id))
+        const similar = pickSimilarTracks(currentTrack, library, excludeIds, playCounts, 8)
+        if (similar.length > 0) {
+          const nextQueue = [...queue, ...similar]
+          loadAndPlayIndex(queue.length, nextQueue)
+          addToast('Auto-Continue', `Queued ${similar.length} similar tracks`, 'info')
+        }
+      }
       return
     }
     loadAndPlayIndex(nextIdx)
@@ -1829,7 +2013,44 @@ export default function App() {
     advanceToNextRef.current = advanceToNext
     handleNextRef.current = handleNext
     handlePrevRef.current = handlePrev
+    handleSeamlessAdvanceRef.current = (trackId: string) => {
+      if (queue.length === 0) return
+      let targetIdx =
+        currentIndex !== null &&
+        currentIndex + 1 < queue.length &&
+        queue[currentIndex + 1].id === trackId
+          ? currentIndex + 1
+          : queue.findIndex((t) => t.id === trackId)
+      if (repeatMode === 'one' && currentIndex !== null && queue[currentIndex]?.id === trackId) {
+        targetIdx = currentIndex
+      }
+      if (targetIdx < 0) return
+      const nextTrack = queue[targetIdx]
+      setTrackSlideDir('next')
+      setCurrentIndex(targetIdx)
+      setRawLyrics(nextTrack.lyrics || '')
+      setOffsetMs(nextTrack.lyrics_offset || 0)
+      maybeAutoFetchLyrics(nextTrack)
+      recordPlay(nextTrack.id)
+    }
   })
+
+  // Keep the next track preloaded on the standby audio deck for gapless & crossfade
+  useEffect(() => {
+    if (currentIndex === null || queue.length === 0 || shuffleOn) {
+      preloadNextTrack(null)
+      return
+    }
+    let nextTrack: Track | null = null
+    if (repeatMode === 'one') {
+      nextTrack = queue[currentIndex] || null
+    } else if (currentIndex + 1 < queue.length) {
+      nextTrack = queue[currentIndex + 1]
+    } else if (repeatMode === 'all') {
+      nextTrack = queue[0] || null
+    }
+    preloadNextTrack(nextTrack)
+  }, [currentIndex, queue, repeatMode, shuffleOn, preloadNextTrack])
 
   const cueTrack = useCallback(
     async (index: number, offsetSecs = 0, sourceQueue?: Track[]) => {
@@ -1933,6 +2154,9 @@ export default function App() {
               setSongTransitionEnabled(saved.songTransitionEnabled)
             if (typeof saved.songTransitionDuration === 'number')
               setSongTransitionDuration(saved.songTransitionDuration)
+            if (typeof saved.gaplessEnabled === 'boolean') setGaplessEnabled(saved.gaplessEnabled)
+            if (typeof saved.autoContinue === 'boolean') setAutoContinue(saved.autoContinue)
+            if (typeof saved.minimizeToTray === 'boolean') setMinimizeToTray(saved.minimizeToTray)
             if (typeof saved.fluidBgEnabled === 'boolean') setFluidBgEnabled(saved.fluidBgEnabled)
             if (typeof saved.fluidBgBlur === 'number') setFluidBgBlur(saved.fluidBgBlur)
             if (typeof saved.fluidBgOpacity === 'number') setFluidBgOpacity(saved.fluidBgOpacity)
@@ -2145,6 +2369,7 @@ export default function App() {
         isSleepTimerOpen ||
         tagEditorTrack ||
         isManualLyricsOpen ||
+        isLyricsShareOpen ||
         videoDownloadPrompt ||
         confirmDialog ||
         albumEditTarget
@@ -2169,6 +2394,7 @@ export default function App() {
         if (isAboutOpen) setIsAboutOpen(false)
         if (tagEditorTrack) setTagEditorTrack(null)
         if (isManualLyricsOpen) setIsManualLyricsOpen(false)
+        if (isLyricsShareOpen) setIsLyricsShareOpen(false)
         if (confirmDialog) setConfirmDialog(null)
         if (videoDownloadPrompt && !videoDownloadPrompt.converting) setVideoDownloadPrompt(null)
         if (isUploadModalOpen && !isParsing) setIsUploadModalOpen(false)
@@ -2315,6 +2541,9 @@ export default function App() {
       libraryOrder: customTrackOrder ?? undefined,
       songTransitionEnabled,
       songTransitionDuration,
+      gaplessEnabled,
+      autoContinue,
+      minimizeToTray,
       fluidBgEnabled,
       fluidBgBlur,
       fluidBgOpacity,
@@ -2379,6 +2608,9 @@ export default function App() {
       autoFetchLyrics,
       songTransitionEnabled,
       songTransitionDuration,
+      gaplessEnabled,
+      autoContinue,
+      minimizeToTray,
       customTrackOrder,
       fluidBgEnabled,
       fluidBgBlur,
@@ -2581,6 +2813,9 @@ export default function App() {
     autoFetchLyrics,
     songTransitionEnabled,
     songTransitionDuration,
+    gaplessEnabled,
+    autoContinue,
+    minimizeToTray,
     customTrackOrder,
     fluidBgEnabled,
     fluidBgBlur,
@@ -2751,16 +2986,31 @@ export default function App() {
     }
   }, [currentTime, isFullscreenCover, isVideoTrack])
   useEffect(() => {
+    window.api?.updateTrayState?.({
+      title: currentTrack?.title || 'Nothing playing',
+      artist: currentTrack?.artist || '',
+      isPlaying
+    })
+  }, [currentTrack?.title, currentTrack?.artist, isPlaying])
+
+  useEffect(() => {
     if (!discordEnabled || !window.api?.updateDiscordPresence) {
       window.api?.clearDiscordPresence?.()
       return
     }
+    const nowSec = Math.floor(Date.now() / 1000)
+    const elapsed = Math.max(0, currentTimeRef.current)
     window.api.updateDiscordPresence({
       title: currentTrack?.title || 'Nothing playing',
       artist: currentTrack?.artist || '',
       album: currentTrack?.album || '',
       isPlaying,
-      startTimestamp: isPlaying ? Math.floor(Date.now() / 1000 - currentTimeRef.current) : undefined
+      startTimestamp: isPlaying ? Math.floor(nowSec - elapsed) : undefined,
+      endTimestamp:
+        isPlaying && duration > 0
+          ? Math.floor(nowSec + Math.max(0, duration - elapsed))
+          : undefined,
+      duration
     })
   }, [
     discordEnabled,
@@ -2768,7 +3018,9 @@ export default function App() {
     currentTrack?.title,
     currentTrack?.artist,
     currentTrack?.album,
-    isPlaying
+    isPlaying,
+    duration,
+    discordSyncNonce
   ])
 
   // ---- Helpers ----
@@ -3671,6 +3923,9 @@ export default function App() {
     setVisualizerMode('off')
     setSongTransitionEnabled(true)
     setSongTransitionDuration(1.5)
+    setGaplessEnabled(true)
+    setAutoContinue(true)
+    setMinimizeToTray(false)
     applyEQPreset('flat')
     setBalance(0)
     setPlayCounts({})
@@ -5774,7 +6029,184 @@ export default function App() {
               {/* PLAYLISTS VIEW */}
               {!selectedArtist && view === 'playlists' && (
                 <div key="playlists" className="view-fade">
-                  {!selectedPlaylist ? (
+                  {selectedSmartPlaylistId && !selectedPlaylist ? (
+                    (() => {
+                      const activeSmart = smartPlaylists.find(
+                        (s) => s.id === selectedSmartPlaylistId
+                      )
+                      if (!activeSmart) return null
+                      const SmartIcon =
+                        activeSmart.id === 'on-repeat'
+                          ? Flame
+                          : activeSmart.id === 'recently-added'
+                            ? Sparkles
+                            : activeSmart.id === 'forgotten-favorites'
+                              ? Clock3
+                              : Moon
+                      return (
+                        <div>
+                          <button
+                            className="btn-plain"
+                            onClick={() => setSelectedSmartPlaylistId(null)}
+                            style={{
+                              marginBottom: 16,
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 6
+                            }}
+                          >
+                            Back to Playlists
+                          </button>
+
+                          <div className="pl-hero">
+                            <div
+                              className="smart-pl-badge"
+                              style={{
+                                width: 120,
+                                height: 120,
+                                borderRadius: 20,
+                                background: `linear-gradient(135deg, ${activeSmart.gradient[0]}, ${activeSmart.gradient[1]})`
+                              }}
+                            >
+                              <SmartIcon size={44} />
+                            </div>
+                            <div style={{ flex: 1 }}>
+                              <div
+                                style={{
+                                  fontSize: 11,
+                                  fontWeight: 800,
+                                  letterSpacing: '0.08em',
+                                  textTransform: 'uppercase',
+                                  color: 'var(--accent)',
+                                  marginBottom: 4
+                                }}
+                              >
+                                Smart Auto-Playlist
+                              </div>
+                              <h2 style={{ margin: '0 0 6px', fontSize: 26, fontWeight: 900 }}>
+                                {activeSmart.name}
+                              </h2>
+                              <div
+                                style={{
+                                  fontSize: 13,
+                                  color: 'var(--text-secondary)',
+                                  marginBottom: 16
+                                }}
+                              >
+                                {activeSmart.subtitle} · {activeSmart.tracks.length} track(s)
+                              </div>
+                              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                                <button
+                                  type="button"
+                                  className="btn btn-primary"
+                                  disabled={activeSmart.tracks.length === 0}
+                                  onClick={() => void loadAndPlayIndex(0, activeSmart.tracks)}
+                                >
+                                  <Play size={14} /> Play All
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost"
+                                  disabled={activeSmart.tracks.length === 0}
+                                  onClick={() => {
+                                    const shuffled = [...activeSmart.tracks].sort(
+                                      () => Math.random() - 0.5
+                                    )
+                                    setShuffleOn(true)
+                                    void loadAndPlayIndex(0, shuffled)
+                                  }}
+                                >
+                                  <Shuffle size={14} /> Shuffle
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost"
+                                  disabled={activeSmart.tracks.length === 0}
+                                  onClick={async () => {
+                                    const created = await window.api?.createPlaylist?.(
+                                      activeSmart.name
+                                    )
+                                    if (!created) return
+                                    for (const t of activeSmart.tracks) {
+                                      await window.api?.addTrackToPlaylist?.(created.id, t.id)
+                                    }
+                                    setPlaylists((prev) => [created, ...prev])
+                                    addToast(
+                                      `Saved "${activeSmart.name}"`,
+                                      `${activeSmart.tracks.length} tracks added to playlists`,
+                                      'success'
+                                    )
+                                  }}
+                                >
+                                  <FolderPlus size={14} /> Save as Playlist
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+
+                          {activeSmart.tracks.length === 0 ? (
+                            <div className="pl-empty">
+                              Keep listening to populate {activeSmart.name} automatically.
+                            </div>
+                          ) : (
+                            <div>
+                              <div className="pl-track-head">
+                                <span>#</span>
+                                <span>TITLE</span>
+                                <span>ARTIST</span>
+                                <span>ALBUM</span>
+                                <span>TIME</span>
+                                <span />
+                              </div>
+                              {activeSmart.tracks.map((track, idx) => (
+                                <div
+                                  key={track.id}
+                                  className="pl-track-row"
+                                  data-active={currentTrack?.id === track.id}
+                                  onClick={() => void loadAndPlayIndex(idx, activeSmart.tracks)}
+                                  onContextMenu={(e) =>
+                                    openTrackMenu(
+                                      e,
+                                      track,
+                                      () => void loadAndPlayIndex(idx, activeSmart.tracks)
+                                    )
+                                  }
+                                >
+                                  <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                                    {idx + 1}
+                                  </span>
+                                  <div className="t-title">
+                                    <div className="art-thumb">
+                                      {track.cover && <img src={track.cover} alt="" />}
+                                    </div>
+                                    <span>{track.title}</span>
+                                  </div>
+                                  <div className="t-sub">
+                                    <span
+                                      className={track.artist ? 'artist-link' : undefined}
+                                      onClick={(e) => {
+                                        if (track.artist) {
+                                          e.stopPropagation()
+                                          openArtistPage(track.artist)
+                                        }
+                                      }}
+                                    >
+                                      {track.artist || 'Unknown Artist'}
+                                    </span>
+                                  </div>
+                                  <div className="t-sub">{track.album || ''}</div>
+                                  <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                                    {formatTime(track.duration)}
+                                  </span>
+                                  <span />
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })()
+                  ) : !selectedPlaylist ? (
                     <>
                       <div className="pl-topbar">
                         <div className="search-pill" style={{ maxWidth: 300 }}>
@@ -5802,6 +6234,78 @@ export default function App() {
                           <Upload size={14} /> Import M3U
                         </button>
                       </div>
+
+                      <div className="smart-pl-section">
+                        <p className="eyebrow" style={{ marginBottom: 10 }}>
+                          Smart Mixes
+                        </p>
+                        <div className="smart-pl-grid">
+                          {smartPlaylists.map((sp) => {
+                            const SmartIcon =
+                              sp.id === 'on-repeat'
+                                ? Flame
+                                : sp.id === 'recently-added'
+                                  ? Sparkles
+                                  : sp.id === 'forgotten-favorites'
+                                    ? Clock3
+                                    : Moon
+                            return (
+                              <div
+                                key={sp.id}
+                                className="smart-pl-card"
+                                onClick={() => setSelectedSmartPlaylistId(sp.id)}
+                              >
+                                <div
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    gap: 10
+                                  }}
+                                >
+                                  <div
+                                    className="smart-pl-badge"
+                                    style={{
+                                      background: `linear-gradient(135deg, ${sp.gradient[0]}, ${sp.gradient[1]})`
+                                    }}
+                                  >
+                                    <SmartIcon size={19} />
+                                  </div>
+                                  {sp.tracks.length > 0 && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-ghost btn-xs"
+                                      title={`Play ${sp.name}`}
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        void loadAndPlayIndex(0, sp.tracks)
+                                      }}
+                                    >
+                                      <Play size={12} /> Play
+                                    </button>
+                                  )}
+                                </div>
+                                <div>
+                                  <div style={{ fontSize: 14, fontWeight: 800 }}>{sp.name}</div>
+                                  <div
+                                    style={{
+                                      fontSize: 11.5,
+                                      color: 'var(--text-secondary)',
+                                      marginTop: 2
+                                    }}
+                                  >
+                                    {sp.tracks.length} track(s) · {sp.subtitle}
+                                  </div>
+                                </div>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </div>
+
+                      <p className="eyebrow" style={{ marginBottom: 10 }}>
+                        Your Playlists
+                      </p>
                       {playlists.length === 0 ? (
                         <div className="pl-empty">
                           No playlists yet. Type a name above to start.
@@ -5814,7 +6318,10 @@ export default function App() {
                               <div
                                 key={pl.id}
                                 className="pl-card"
-                                onClick={() => handleSelectPlaylist(pl.id)}
+                                onClick={() => {
+                                  setSelectedSmartPlaylistId(null)
+                                  handleSelectPlaylist(pl.id)
+                                }}
                               >
                                 <button
                                   className="pl-card-x"
@@ -6170,33 +6677,49 @@ export default function App() {
                         : ''}
                       )
                     </p>
-                    {queue.length > 0 && (
-                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                        <button
-                          className="btn btn-ghost"
-                          onClick={handleShuffleQueue}
-                          title="Shuffle upcoming tracks (keeps current)"
-                          style={{ padding: '6px 12px', fontSize: 11 }}
-                        >
-                          <Shuffle size={12} /> Shuffle
-                        </button>
-                        <button
-                          className="btn btn-ghost"
-                          onClick={handleDedupeQueue}
-                          title="Remove duplicate tracks from queue"
-                          style={{ padding: '6px 12px', fontSize: 11 }}
-                        >
-                          Remove duplicates
-                        </button>
-                        <button
-                          className="btn btn-ghost"
-                          onClick={handleClearQueue}
-                          style={{ padding: '6px 12px', fontSize: 11 }}
-                        >
-                          Clear
-                        </button>
-                      </div>
-                    )}
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <button
+                        className="btn btn-ghost"
+                        data-active={autoContinue}
+                        onClick={() => setAutoContinue((v) => !v)}
+                        title="Automatically queue similar tracks when the queue finishes"
+                        style={{
+                          padding: '6px 12px',
+                          fontSize: 11,
+                          borderColor: autoContinue ? 'var(--accent)' : undefined,
+                          color: autoContinue ? 'var(--accent)' : undefined
+                        }}
+                      >
+                        <InfinityIcon size={12} /> Auto-Continue {autoContinue ? 'On' : 'Off'}
+                      </button>
+                      {queue.length > 0 && (
+                        <>
+                          <button
+                            className="btn btn-ghost"
+                            onClick={handleShuffleQueue}
+                            title="Shuffle upcoming tracks (keeps current)"
+                            style={{ padding: '6px 12px', fontSize: 11 }}
+                          >
+                            <Shuffle size={12} /> Shuffle
+                          </button>
+                          <button
+                            className="btn btn-ghost"
+                            onClick={handleDedupeQueue}
+                            title="Remove duplicate tracks from queue"
+                            style={{ padding: '6px 12px', fontSize: 11 }}
+                          >
+                            Remove duplicates
+                          </button>
+                          <button
+                            className="btn btn-ghost"
+                            onClick={handleClearQueue}
+                            style={{ padding: '6px 12px', fontSize: 11 }}
+                          >
+                            Clear
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
                   {queue.length === 0 ? (
                     <div className="pl-empty">
@@ -6244,6 +6767,16 @@ export default function App() {
                     <div
                       style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}
                     >
+                      {currentTrack && parsedLyrics.length > 0 && (
+                        <button
+                          className="btn btn-ghost"
+                          onClick={() => setIsLyricsShareOpen(true)}
+                          title="Create & copy a lyrics quote card"
+                          style={{ padding: '6px 10px' }}
+                        >
+                          <Share2 size={14} /> Share
+                        </button>
+                      )}
                       {currentTrack && (
                         <div className="pl-options-wrap">
                           <button
@@ -7289,6 +7822,24 @@ export default function App() {
 
                         <div className="settings-row">
                           <div className="settings-row-text">
+                            <div className="settings-row-title">Minimize to system tray</div>
+                            <div className="settings-row-desc">
+                              Keep playing in the background tray when closing the window.
+                            </div>
+                          </div>
+                          <button
+                            className="switch-label"
+                            onClick={() => setMinimizeToTray((v) => !v)}
+                          >
+                            <span className="switch-track" data-active={minimizeToTray}>
+                              <span className="switch-knob" />
+                            </span>
+                            {minimizeToTray ? 'On' : 'Off'}
+                          </button>
+                        </div>
+
+                        <div className="settings-row">
+                          <div className="settings-row-text">
                             <div className="settings-row-title">Updates</div>
                             <div className="settings-row-desc">
                               omus checks for new versions at launch.
@@ -7777,6 +8328,26 @@ export default function App() {
                         </div>
                       </div>
                       <div className="settings-section">
+                        <div className="settings-row">
+                          <div className="settings-row-text">
+                            <div className="settings-row-title">Tooltip shortcuts</div>
+                            <div className="settings-row-desc">
+                              Show keyboard shortcut badges inside tooltips
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="switch-label"
+                            onClick={() => setShowTooltipShortcuts((v) => !v)}
+                            aria-label="Toggle tooltip shortcuts"
+                          >
+                            <span className="switch-track" data-active={showTooltipShortcuts}>
+                              <span className="switch-knob" />
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                      <div className="settings-section">
                         <div
                           style={{
                             display: 'flex',
@@ -7821,6 +8392,26 @@ export default function App() {
                               </div>
                             </button>
                           ))}
+                        </div>
+                      </div>
+                      <div className="settings-section">
+                        <div className="settings-row">
+                          <div className="settings-row-text">
+                            <div className="settings-row-title">Tooltip shortcuts</div>
+                            <div className="settings-row-desc">
+                              Show keyboard shortcut badges inside tooltips
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="switch-label"
+                            onClick={() => setShowTooltipShortcuts((v) => !v)}
+                            aria-label="Toggle tooltip shortcuts"
+                          >
+                            <span className="switch-track" data-active={showTooltipShortcuts}>
+                              <span className="switch-knob" />
+                            </span>
+                          </button>
                         </div>
                       </div>
                       <div className="settings-section">
@@ -8252,6 +8843,38 @@ export default function App() {
                             onClick={() => setResumePlayback((v) => !v)}
                           >
                             <span className="switch-track" data-active={resumePlayback}>
+                              <span className="switch-knob" />
+                            </span>
+                          </button>
+                        </div>
+                        <div className="settings-row">
+                          <div className="settings-row-text">
+                            <div className="settings-row-title">Gapless playback</div>
+                            <div className="settings-row-desc">
+                              Preload the next track for seamless transitions.
+                            </div>
+                          </div>
+                          <button
+                            className="switch-label"
+                            onClick={() => setGaplessEnabled((v) => !v)}
+                          >
+                            <span className="switch-track" data-active={gaplessEnabled}>
+                              <span className="switch-knob" />
+                            </span>
+                          </button>
+                        </div>
+                        <div className="settings-row">
+                          <div className="settings-row-text">
+                            <div className="settings-row-title">Auto-Continue radio</div>
+                            <div className="settings-row-desc">
+                              Queue similar tracks from your library when the queue ends.
+                            </div>
+                          </div>
+                          <button
+                            className="switch-label"
+                            onClick={() => setAutoContinue((v) => !v)}
+                          >
+                            <span className="switch-track" data-active={autoContinue}>
                               <span className="switch-knob" />
                             </span>
                           </button>
@@ -9665,6 +10288,16 @@ export default function App() {
           if (currentTrack) persistLyrics(currentTrack, lrc)
           addToast('Lyrics applied', undefined, 'success')
         }}
+      />
+
+      {/* LIVE LYRICS SHARE CARD MODAL */}
+      <LyricsShareModal
+        isOpen={isLyricsShareOpen}
+        onClose={() => setIsLyricsShareOpen(false)}
+        track={currentTrack}
+        lines={parsedLyrics.map((l) => l.text)}
+        activeIndex={activeLyricIndex}
+        addToast={addToast}
       />
 
       {/* TIMED LYRICS EDITOR MODAL */}

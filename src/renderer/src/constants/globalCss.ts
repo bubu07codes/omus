@@ -4287,8 +4287,11 @@ export const GLOBAL_CSS = `
   .omus-tooltip {
     position: fixed;
     z-index: 999995;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
     max-width: 280px;
-    padding: 3px 6px;
+    padding: 4px 8px;
     border-radius: 8px;
     font-size: 11.5px;
     font-weight: 500;
@@ -4307,6 +4310,26 @@ export const GLOBAL_CSS = `
     transition:
       opacity 130ms ease,
       transform 190ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .omus-tooltip-label {
+    min-width: 0;
+  }
+  .omus-tooltip-kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    padding: 2px 5px;
+    border-radius: 5px;
+    font-family: inherit;
+    font-size: 10px;
+    font-weight: 650;
+    letter-spacing: 0.02em;
+    line-height: 1.3;
+    color: var(--text, #f5f5f5);
+    background: rgba(255, 255, 255, 0.11);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 1px 0 rgba(0, 0, 0, 0.35);
   }
   .omus-tooltip[data-side="bottom"] {
     transform: translateY(-4px) scale(0.96);
@@ -4550,5 +4573,133 @@ export const GLOBAL_CSS = `
     flex: 1 1 0;
     min-height: 0;
     height: 100%;
+  }
+
+  /* Smart Auto-Playlists */
+  .smart-pl-section {
+    margin-bottom: 24px;
+  }
+  .smart-pl-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 12px;
+  }
+  .smart-pl-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px;
+    border-radius: 14px;
+    background: var(--glass-bg);
+    border: 1px solid var(--hairline);
+    cursor: pointer;
+    text-align: left;
+    transition:
+      transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 140ms ease,
+      background-color 140ms ease;
+  }
+  .smart-pl-card:hover {
+    transform: translateY(-2px);
+    border-color: color-mix(in srgb, var(--accent) 42%, var(--hairline));
+    background: color-mix(in srgb, var(--glass-bg) 82%, var(--accent) 8%);
+  }
+  .smart-pl-badge {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    box-shadow: 0 6px 14px rgba(0, 0, 0, 0.28);
+    flex-shrink: 0;
+  }
+
+  /* Live Lyrics Share Modal */
+  .lyrics-share-pill-list {
+    flex: 1;
+    min-height: 0;
+    max-height: 52vh;
+    overflow-y: auto;
+    padding: 18px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .lyrics-share-pill {
+    width: 100%;
+    text-align: left;
+    padding: 12px 16px;
+    border-radius: 14px;
+    border: 1px solid var(--hairline);
+    background: var(--glass-bg);
+    color: var(--text-secondary);
+    font-family: var(--font);
+    font-size: 14.5px;
+    font-weight: 800;
+    line-height: 1.32;
+    cursor: pointer;
+    transition:
+      background-color 140ms ease,
+      border-color 140ms ease,
+      color 140ms ease,
+      transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .lyrics-share-pill:hover {
+    background: var(--glass-bg-strong);
+    color: var(--text-primary);
+  }
+  .lyrics-share-pill[data-selected='true'] {
+    background: #08090c;
+    border-color: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+    transform: scale(1.01);
+  }
+  .lyrics-share-preview-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 18px 24px 14px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+  }
+  .lyrics-share-canvas {
+    width: min(42vh, 360px, 78vw);
+    height: min(42vh, 360px, 78vw);
+    aspect-ratio: 1 / 1;
+    border-radius: 18px;
+    border: 1px solid var(--hairline);
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.4);
+    flex-shrink: 0;
+  }
+  .lyrics-share-swatches {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+  }
+  .lyrics-share-swatch {
+    width: 32px;
+    height: 32px;
+    border-radius: 999px;
+    border: 2px solid rgba(255, 255, 255, 0.25);
+    cursor: pointer;
+    transition:
+      transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 140ms ease,
+      border-color 140ms ease;
+  }
+  .lyrics-share-swatch:hover {
+    transform: scale(1.08);
+  }
+  .lyrics-share-swatch[data-active='true'] {
+    border-color: #ffffff;
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.35);
+    transform: scale(1.1);
   }
 `

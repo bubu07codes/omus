@@ -4,6 +4,30 @@
  * never shows, and renders a single lightweight, spring-animated `.omus-tooltip`
  * clamped neatly inside the viewport.
  */
+const SHORTCUT_KEY_RE =
+  /^(?:[A-Za-z]|Space|Esc|Escape|Enter|Tab|Del|Delete|Backspace|Up|Down|Left|Right|Home|End|F(?:[1-9]|1[0-2])|[←→↑↓]|(?:Ctrl|Cmd|Alt|Shift|Meta)(?:\+(?:Ctrl|Cmd|Alt|Shift|Meta))*\+.+)$/i
+
+function parseTooltipShortcut(raw: string): { label: string; shortcut: string | null } {
+  const match = raw.match(/\s*\(([^()]+)\)\s*$/)
+  if (!match || match.index === undefined) return { label: raw, shortcut: null }
+  const candidate = match[1].trim()
+  if (!SHORTCUT_KEY_RE.test(candidate)) return { label: raw, shortcut: null }
+  const label = raw.slice(0, match.index).trimEnd()
+  if (!label) return { label: raw, shortcut: null }
+  return { label, shortcut: candidate }
+}
+
+function shouldShowTooltipShortcuts(): boolean {
+  const attr = document.documentElement.dataset.tooltipShortcuts
+  if (attr === 'false') return false
+  if (attr === 'true') return true
+  try {
+    return localStorage.getItem('omus.showTooltipShortcuts') !== 'false'
+  } catch {
+    return true
+  }
+}
+
 export function installCustomTooltips(): () => void {
   const tip = document.createElement('div')
   tip.className = 'omus-tooltip'
@@ -99,7 +123,18 @@ export function installCustomTooltips(): () => void {
       if (!activeTarget || !document.body.contains(activeTarget)) return
       const currentText = stashTitle(activeTarget)
       if (!currentText) return
-      tip.textContent = currentText
+      const { label, shortcut } = parseTooltipShortcut(currentText)
+      tip.textContent = ''
+      const labelEl = document.createElement('span')
+      labelEl.className = 'omus-tooltip-label'
+      labelEl.textContent = label
+      tip.appendChild(labelEl)
+      if (shortcut && shouldShowTooltipShortcuts()) {
+        const kbdEl = document.createElement('kbd')
+        kbdEl.className = 'omus-tooltip-kbd'
+        kbdEl.textContent = shortcut
+        tip.appendChild(kbdEl)
+      }
       tip.style.left = '-9999px'
       tip.style.top = '-9999px'
       positionTooltip(activeTarget)

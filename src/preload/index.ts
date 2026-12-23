@@ -136,8 +136,24 @@ contextBridge.exposeInMainWorld('api', {
     album: string
     isPlaying: boolean
     startTimestamp?: number
+    endTimestamp?: number
+    duration?: number
   }) => ipcRenderer.send('discord:update', activity),
   clearDiscordPresence: () => ipcRenderer.send('discord:clear'),
+  // System Tray & Global Media Keys
+  setMinimizeToTray: (enabled: boolean) => ipcRenderer.send('tray:set-minimize', enabled),
+  updateTrayState: (state: { title: string; artist: string; isPlaying: boolean }) =>
+    ipcRenderer.send('tray:update-state', state),
+  onMediaControl: (callback: (action: 'play-pause' | 'next' | 'prev' | 'stop') => void) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      action: 'play-pause' | 'next' | 'prev' | 'stop'
+    ) => callback(action)
+    ipcRenderer.on('media:control', listener)
+    return () => {
+      ipcRenderer.removeListener('media:control', listener)
+    }
+  },
   // Custom frameless window controls
   windowMinimize: () => ipcRenderer.send('window:minimize'),
   windowClose: () => ipcRenderer.send('window:close'),
