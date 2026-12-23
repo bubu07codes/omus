@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, dialog, protocol, shell, screen } from 'electron'
 import path from 'path'
 import fs from 'fs/promises'
-import { createReadStream, writeFileSync } from 'fs'
+import { createReadStream, readFileSync, writeFileSync } from 'fs'
 import { createHash } from 'crypto'
 import { Readable } from 'stream'
 import Database from 'better-sqlite3'
@@ -74,6 +74,7 @@ const COVERS_DIR = path.join(MUSIC_STORE_PATH, 'covers')
 const BIN_DIR = path.join(USER_DATA_PATH, 'bin')
 const DB_PATH = path.join(USER_DATA_PATH, 'omus.db')
 const SETTINGS_PATH = path.join(USER_DATA_PATH, 'settings.json')
+const WINDOW_STATE_PATH = path.join(USER_DATA_PATH, 'window-state.json')
 
 initLogger(USER_DATA_PATH)
 
@@ -177,6 +178,91 @@ let miniModeActive = false
 let normalBounds: Electron.Rectangle | null = null
 let wasMaximizedBeforeMini = false
 
+interface WindowState {
+  x?: number
+  y?: number
+  width: number
+  height: number
+  isMaximized?: boolean
+}
+
+function loadWindowState(): WindowState {
+  const primaryWorkArea = screen.getPrimaryDisplay().workArea
+  const defaultWidth = Math.min(1440, Math.max(NORMAL_MIN_W, primaryWorkArea.width - 80))
+  const defaultHeight = Math.min(920, Math.max(NORMAL_MIN_H, primaryWorkArea.height - 80))
+
+  try {
+    const raw = readFileSync(WINDOW_STATE_PATH, 'utf-8')
+    const parsed = JSON.parse(raw) as Partial<WindowState>
+    const reqWidth =
+      typeof parsed.width === 'number' && Number.isFinite(parsed.width)
+        ? Math.max(NORMAL_MIN_W, Math.round(parsed.width))
+        : defaultWidth
+    const reqHeight =
+      typeof parsed.height === 'number' && Number.isFinite(parsed.height)
+        ? Math.max(NORMAL_MIN_H, Math.round(parsed.height))
+        : defaultHeight
+
+    const hasPos =
+      typeof parsed.x === 'number' &&
+      Number.isFinite(parsed.x) &&
+      typeof parsed.y === 'number' &&
+      Number.isFinite(parsed.y)
+
+    const targetDisplay = hasPos
+      ? screen.getDisplayMatching({
+          x: Math.round(parsed.x!),
+          y: Math.round(parsed.y!),
+          width: reqWidth,
+          height: reqHeight
+        })
+      : screen.getPrimaryDisplay()
+    const wa = targetDisplay.workArea
+
+    const width = Math.min(reqWidth, Math.max(NORMAL_MIN_W, wa.width))
+    const height = Math.min(reqHeight, Math.max(NORMAL_MIN_H, wa.height))
+    const state: WindowState = {
+      width,
+      height,
+      isMaximized: Boolean(parsed.isMaximized)
+    }
+
+    if (hasPos) {
+      const clampedX = Math.max(wa.x, Math.min(Math.round(parsed.x!), wa.x + wa.width - width))
+      const clampedY = Math.max(wa.y, Math.min(Math.round(parsed.y!), wa.y + wa.height - height))
+      state.x = clampedX
+      state.y = clampedY
+    }
+
+    return state
+  } catch {
+    return { width: defaultWidth, height: defaultHeight }
+  }
+}
+
+function saveWindowState(win: BrowserWindow, sync = false): void {
+  if (miniModeActive || win.isDestroyed() || win.isMinimized()) return
+  try {
+    const isMaximized = win.isMaximized()
+    const bounds = isMaximized ? win.getNormalBounds() : win.getBounds()
+    const payload: WindowState = {
+      x: bounds.x,
+      y: bounds.y,
+      width: Math.max(NORMAL_MIN_W, bounds.width),
+      height: Math.max(NORMAL_MIN_H, bounds.height),
+      isMaximized
+    }
+    const serialized = JSON.stringify(payload)
+    if (sync) {
+      writeFileSync(WINDOW_STATE_PATH, serialized, 'utf-8')
+    } else {
+      void fs.writeFile(WINDOW_STATE_PATH, serialized, 'utf-8').catch(() => {})
+    }
+  } catch {
+    /* non-fatal */
+  }
+}
+
 // Open the library database with retries. A locked/corrupt DB file must never
 // prevent the window from loading (that reads as "app shows a black screen").
 // Worst case we run on an in-memory database for this session.
@@ -218,12 +304,16 @@ function createWindow(): void {
   }
 
   const isWindows = process.platform === 'win32'
+  const winState = loadWindowState()
 
   mainWindow = new BrowserWindow({
-    width: 1670,
-    height: 1000,
-    minWidth: 860,
-    minHeight: 600,
+    width: winState.width,
+    height: winState.height,
+    ...(typeof winState.x === 'number' && typeof winState.y === 'number'
+      ? { x: winState.x, y: winState.y }
+      : {}),
+    minWidth: NORMAL_MIN_W,
+    minHeight: NORMAL_MIN_H,
     backgroundColor: '#080808',
     show: false,
     autoHideMenuBar: true,
@@ -239,14 +329,35 @@ function createWindow(): void {
   mainWindow.setTitle('omus')
 
   const win = mainWindow
+  let saveBoundsTimer: ReturnType<typeof setTimeout> | null = null
+  const scheduleSaveWindowState = (): void => {
+    if (saveBoundsTimer) clearTimeout(saveBoundsTimer)
+    saveBoundsTimer = setTimeout(() => {
+      saveBoundsTimer = null
+      saveWindowState(win, false)
+    }, 300)
+  }
+
   win.once('ready-to-show', () => {
-    if (!win.isDestroyed()) win.show()
+    if (win.isDestroyed()) return
+    if (winState.isMaximized) win.maximize()
+    win.show()
   })
   const sendMaxState = (): void => {
     if (!win.isDestroyed()) win.webContents.send('window:maximized', win.isMaximized())
+    scheduleSaveWindowState()
   }
+  win.on('resize', scheduleSaveWindowState)
+  win.on('move', scheduleSaveWindowState)
   win.on('maximize', sendMaxState)
   win.on('unmaximize', sendMaxState)
+  win.on('close', () => {
+    if (saveBoundsTimer) {
+      clearTimeout(saveBoundsTimer)
+      saveBoundsTimer = null
+    }
+    saveWindowState(win, true)
+  })
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null
   })

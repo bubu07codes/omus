@@ -11,6 +11,9 @@ export function ToastContainer({ toasts, onRemove }: ToastContainerProps) {
 
   return (
     <div
+      role="region"
+      aria-live="polite"
+      aria-label="Notifications"
       style={{
         position: 'fixed',
         bottom: 104,
@@ -64,6 +67,7 @@ export function ToastContainer({ toasts, onRemove }: ToastContainerProps) {
           <button
             className="btn-plain"
             onClick={() => onRemove(toast.id)}
+            aria-label="Dismiss notification"
             style={{ padding: 4, opacity: 0.7 }}
           >
             <X size={14} />

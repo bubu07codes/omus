@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { Search, X, Music, Mic2, Disc3, ListMusic, ArrowRight } from 'lucide-react'
 import { Track, Playlist } from '../types'
 
@@ -31,7 +31,7 @@ export interface GlobalSearchProps {
   onSearchLibrary: (q: string) => void
 }
 
-export function GlobalSearch({
+export const GlobalSearch = memo(function GlobalSearch({
   tracks,
   playlists,
   onPlayTrack,
@@ -325,4 +325,4 @@ export function GlobalSearch({
       )}
     </div>
   )
-}
+})

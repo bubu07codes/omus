@@ -43,11 +43,15 @@ export function NiceSlider({
   ariaLabel
 }: NiceSliderProps) {
   const [dragging, setDragging] = useState(false)
+  const [dragValue, setDragValue] = useState<number | null>(null)
   const [resetting, setResetting] = useState(false)
   const wrapRef = useRef<HTMLDivElement>(null)
   const resetTimerRef = useRef<number | null>(null)
+  const rafCommitRef = useRef<number | null>(null)
+  const pendingValueRef = useRef<number | null>(null)
   const range = max - min
-  const pct = range > 0 ? Math.min(100, Math.max(0, ((value - min) / range) * 100)) : 0
+  const effectiveValue = dragging && dragValue !== null ? dragValue : value
+  const pct = range > 0 ? Math.min(100, Math.max(0, ((effectiveValue - min) / range) * 100)) : 0
   const isVertical = Boolean(className?.includes('eq-range-vert'))
   const isBlocky = variant === 'blocky' && !isVertical
   const originPct =
@@ -59,6 +63,9 @@ export function NiceSlider({
     return () => {
       if (resetTimerRef.current !== null) {
         window.clearTimeout(resetTimerRef.current)
+      }
+      if (rafCommitRef.current !== null) {
+        window.cancelAnimationFrame(rafCommitRef.current)
       }
     }
   }, [])
@@ -77,7 +84,7 @@ export function NiceSlider({
     }, 280)
   }
 
-  const updateFromPointer = (clientX: number, clientY: number) => {
+  const updateFromPointer = (clientX: number, clientY: number, isDragMove = false) => {
     const el = wrapRef.current
     if (!el || range <= 0) return
     const rect = el.getBoundingClientRect()
@@ -104,7 +111,23 @@ export function NiceSlider({
       snapped = best
     }
     const clamped = Math.min(max, Math.max(min, Number(snapped.toFixed(6))))
-    onChange(clamped)
+    if (isDragMove) {
+      setDragValue(clamped)
+      pendingValueRef.current = clamped
+      if (rafCommitRef.current === null) {
+        rafCommitRef.current = window.requestAnimationFrame(() => {
+          rafCommitRef.current = null
+          if (pendingValueRef.current !== null) {
+            const toCommit = pendingValueRef.current
+            pendingValueRef.current = null
+            onChange(toCommit)
+          }
+        })
+      }
+    } else {
+      setDragValue(clamped)
+      onChange(clamped)
+    }
   }
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -123,12 +146,12 @@ export function NiceSlider({
     }
     e.currentTarget.setPointerCapture(e.pointerId)
     setDragging(true)
-    updateFromPointer(e.clientX, e.clientY)
+    updateFromPointer(e.clientX, e.clientY, false)
   }
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragging) return
-    updateFromPointer(e.clientX, e.clientY)
+    updateFromPointer(e.clientX, e.clientY, true)
   }
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -136,7 +159,17 @@ export function NiceSlider({
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId)
     }
+    if (rafCommitRef.current !== null) {
+      window.cancelAnimationFrame(rafCommitRef.current)
+      rafCommitRef.current = null
+    }
+    if (pendingValueRef.current !== null) {
+      const finalVal = pendingValueRef.current
+      pendingValueRef.current = null
+      onChange(finalVal)
+    }
     setDragging(false)
+    setDragValue(null)
   }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -155,10 +188,10 @@ export function NiceSlider({
   }
 
   const displayVal = formatValue
-    ? formatValue(value)
+    ? formatValue(effectiveValue)
     : Number.isInteger(step)
-      ? String(Math.round(value))
-      : String(Number(value.toFixed(2)))
+      ? String(Math.round(effectiveValue))
+      : String(Number(effectiveValue.toFixed(2)))
 
   const fillStyle: React.CSSProperties = isVertical
     ? originPct !== null
@@ -189,7 +222,7 @@ export function NiceSlider({
       tabIndex={0}
       aria-valuemin={min}
       aria-valuemax={max}
-      aria-valuenow={value}
+      aria-valuenow={effectiveValue}
       aria-label={ariaLabel}
       className={`nice-slider-wrap${isVertical ? ' vertical' : ''}${isBlocky ? ' blocky' : ''}${dragging ? ' dragging' : ''}${resetting ? ' resetting' : ''}${compact ? ' compact' : ''}${className ? ` ${className}` : ''}`}
       style={style}

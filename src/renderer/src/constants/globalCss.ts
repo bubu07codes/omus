@@ -22,8 +22,22 @@ export const GLOBAL_CSS = `
     to   { opacity: 1; transform: scale(1); }
   }
   @keyframes popIn {
-    from { opacity: 0; transform: translateY(6px) scale(0.95); }
+    from { opacity: 0; transform: translateY(18px) scale(0.96); }
     to   { opacity: 1; transform: translateY(0) scale(1); }
+  }
+
+  /* Pause non-essential transitions and heavy fluid orb animations during live
+     window resize so cards/bars track the cursor without DWM flicker. */
+  html.is-window-resizing *,
+  html.is-window-resizing *::before,
+  html.is-window-resizing *::after {
+    transition-duration: 0s !important;
+  }
+  html.is-window-resizing .fluid-orb,
+  html.is-window-resizing .fb-wave,
+  html.is-window-resizing .fb-prism-piece,
+  html.is-window-resizing .fb-nebula-blob {
+    animation-play-state: paused !important;
   }
   @keyframes fluidMorph1 {
     0%   { transform: translate(-10%,-15%) rotate(0deg)   scale(1.15); }
@@ -376,7 +390,7 @@ export const GLOBAL_CSS = `
 
   /* Main content */
   .content {
-    flex: 1; overflow-y: auto; overflow-anchor: none; padding: 10px 16px 24px;
+    flex: 1; overflow-y: auto; overflow-x: hidden; overflow-anchor: none; padding: 10px 16px 24px;
     min-width: 0; position: relative; z-index: 10;
     container-type: inline-size; container-name: content;
     border-radius: 18px;
@@ -386,7 +400,6 @@ export const GLOBAL_CSS = `
     /* Reserve the scrollbar lane even on views that don't scroll, so switching
        between e.g. Home (fits) and Library (scrolls) never shifts the layout. */
     scrollbar-gutter: stable;
-    animation: fadeInSlide 0.22s ease-out;
     -webkit-font-smoothing: antialiased; text-rendering: auto;
   }
   .app-shell:has(.fluid-bg-container) .content {
@@ -439,7 +452,7 @@ export const GLOBAL_CSS = `
   /* Track Table */
   .track-table { width: 100%; border-collapse: collapse; }
   .track-head-row { display: grid; grid-template-columns: 32px minmax(0, 2.4fr) minmax(0, 1.3fr) minmax(0, 1.2fr) 56px 28px 28px; column-gap: 14px; padding: 0 14px 10px; color: var(--text-secondary); font-size: 11.5px; font-weight: 800; letter-spacing: 0.6px; border-bottom: 1px solid rgba(128,128,128,0.12); text-transform: uppercase; }
-  .track-row { display: grid; grid-template-columns: 32px minmax(0, 2.4fr) minmax(0, 1.3fr) minmax(0, 1.2fr) 56px 28px 28px; column-gap: 14px; align-items: center; padding: 8px 14px; border-radius: 10px; cursor: pointer; font-size: 13.5px; transition: var(--transition); margin-bottom: 2px; }
+  .track-row { display: grid; grid-template-columns: 32px minmax(0, 2.4fr) minmax(0, 1.3fr) minmax(0, 1.2fr) 56px 28px 28px; column-gap: 14px; align-items: center; padding: 8px 14px; border-radius: 10px; cursor: pointer; font-size: 13.5px; transition: var(--transition); margin-bottom: 2px; contain: layout style; }
   .track-row:hover { background: rgba(128,128,128,0.08); }
   .track-row[data-active="true"] { background: color-mix(in srgb, var(--art-accent, var(--accent)) 10%, var(--glass-bg-strong)); box-shadow: inset 3px 0 0 var(--art-accent, var(--accent)), 0 0 0 1px var(--hairline); }
   .track-row .idx { color: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; font-weight: 700; }
@@ -652,7 +665,7 @@ export const GLOBAL_CSS = `
   /* Grid cards */
   .track-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 18px; }
   .album-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 18px; }
-  .album-card { cursor: pointer; background: var(--glass-bg); padding: 10px; border-radius: 18px; border: 1px solid rgba(255,255,255,0.06); position: relative; transition: var(--transition); overflow: hidden; }
+  .album-card { cursor: pointer; background: var(--glass-bg); padding: 10px; border-radius: 18px; border: 1px solid rgba(255,255,255,0.06); position: relative; transition: var(--transition); overflow: hidden; contain: layout style; }
   .album-card:hover { transform: translateY(-4px); border-color: var(--glass-edge); background: var(--glass-bg-strong); }
   .album-card:active { transform: scale(0.98); }
   .album-card[data-over="true"] { border-color: var(--accent); background: var(--glass-bg-strong); }
@@ -666,7 +679,7 @@ export const GLOBAL_CSS = `
   .album-card-playing { position: absolute; left: 10px; bottom: 10px; background: rgba(0,0,0,0.65); backdrop-filter: blur(8px); padding: 4px 7px; border-radius: 8px; display: flex; align-items: center; }
   .album-card-title { font-weight: 800; font-size: 13.5px; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: -0.15px; }
   .album-card-sub { font-size: 12px; color: var(--text-secondary); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 3px; }
-  .track-card { cursor: pointer; background: var(--glass-bg); padding: 10px; border-radius: 18px; border: 1px solid transparent; position: relative; transition: var(--transition); overflow: hidden; }
+  .track-card { cursor: pointer; background: var(--glass-bg); padding: 10px; border-radius: 18px; border: 1px solid transparent; position: relative; transition: var(--transition); overflow: hidden; contain: layout style; }
   .track-card:hover { transform: translateY(-4px); border-color: var(--glass-edge); }
   .track-card:active { transform: scale(0.98); }
   .track-card .art { width: 100%; aspect-ratio: 1/1; background: rgba(128,128,128,0.14); border-radius: 8px; margin-bottom: 10px; overflow: hidden; }
@@ -1034,23 +1047,17 @@ export const GLOBAL_CSS = `
     border-radius: 999px;
     background: var(--accent);
     transition:
-      left 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-      right 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-      width 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-      top 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-      bottom 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-      height 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      left 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+      right 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+      width 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+      top 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+      bottom 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+      height 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 0.15s ease,
       filter 0.15s ease;
   }
   .nice-slider-wrap.dragging .nice-slider-fill {
-    transition:
-      left 0.08s cubic-bezier(0.22, 1, 0.36, 1),
-      right 0.08s cubic-bezier(0.22, 1, 0.36, 1),
-      width 0.08s cubic-bezier(0.22, 1, 0.36, 1),
-      top 0.08s cubic-bezier(0.22, 1, 0.36, 1),
-      bottom 0.08s cubic-bezier(0.22, 1, 0.36, 1),
-      height 0.08s cubic-bezier(0.22, 1, 0.36, 1),
-      filter 0.15s ease;
+    transition: filter 0.12s ease;
   }
   .nice-slider-ball {
     position: absolute;
@@ -1068,25 +1075,23 @@ export const GLOBAL_CSS = `
     pointer-events: none;
     z-index: 2;
     transition:
-      left 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-      bottom 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-      min-width 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-      height 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-      padding 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-      background 0.18s ease,
-      box-shadow 0.2s ease,
-      transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+      left 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+      bottom 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+      min-width 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      height 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      padding 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      background 0.16s ease,
+      box-shadow 0.18s ease,
+      transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .nice-slider-wrap.dragging .nice-slider-ball {
     transition:
-      left 0.08s cubic-bezier(0.22, 1, 0.36, 1),
-      bottom 0.08s cubic-bezier(0.22, 1, 0.36, 1),
-      min-width 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-      height 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-      padding 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-      background 0.18s ease,
-      box-shadow 0.2s ease,
-      transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+      min-width 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+      height 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+      padding 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+      background 0.15s ease,
+      box-shadow 0.16s ease,
+      transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .nice-slider-wrap.compact .nice-slider-ball {
     min-width: 11px;
@@ -1356,18 +1361,40 @@ export const GLOBAL_CSS = `
   .settings-nav-btn:active { transform: scale(0.97); }
   .settings-nav-btn[data-active="true"] { color: var(--text-primary); background: transparent; }
   .settings-nav:not(:has(> .settings-nav-indicator)) .settings-nav-btn[data-active="true"] { background: var(--glass-bg-strong); }
-  .settings-nav-btn[data-active="true"] svg { color: var(--accent); }
-  .settings-nav-btn svg { flex-shrink: 0; }
+  .settings-nav-btn[data-active="true"] svg { color: var(--accent); transform: scale(1.1); }
+  .settings-nav-btn svg { flex-shrink: 0; transition: color 0.18s ease, transform 0.24s cubic-bezier(0.22, 1.4, 0.36, 1); }
   .settings-content { min-width: 0; padding-top: 4px; }
   .settings-cat { margin-bottom: 24px; padding-top: 20px; border-top: 1px solid var(--hairline); }
   .settings-cat:first-of-type { padding-top: 0; border-top: none; }
+  @keyframes settingsTabInDown {
+    0% { opacity: 0; transform: translateY(14px) scale(0.992); }
+    100% { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes settingsTabInUp {
+    0% { opacity: 0; transform: translateY(-14px) scale(0.992); }
+    100% { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes settingsCardPop {
+    0% { opacity: 0; transform: translateY(8px); }
+    100% { opacity: 1; transform: translateY(0); }
+  }
   .settings-content[data-searching="false"] .settings-cat:not(.active-cat) { display: none; }
   .settings-content[data-searching="false"] .settings-cat.active-cat {
     display: block;
     padding-top: 0;
     border-top: none;
-    animation: viewIn 0.22s var(--spring-soft);
+    animation: settingsTabInDown 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    will-change: transform, opacity;
   }
+  .settings-content[data-searching="false"][data-cat-dir="up"] .settings-cat.active-cat {
+    animation-name: settingsTabInUp;
+  }
+  .settings-content[data-searching="false"] .settings-cat.active-cat .settings-section {
+    animation: settingsCardPop 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .settings-content[data-searching="false"] .settings-cat.active-cat .settings-section:nth-of-type(2) { animation-delay: 28ms; }
+  .settings-content[data-searching="false"] .settings-cat.active-cat .settings-section:nth-of-type(3) { animation-delay: 56ms; }
+  .settings-content[data-searching="false"] .settings-cat.active-cat .settings-section:nth-of-type(4) { animation-delay: 84ms; }
   .sidebar-order-list { display: flex; flex-direction: column; gap: 6px; }
   .sidebar-order-item { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-radius: 10px; background: var(--glass-bg); border: 1px solid var(--glass-edge); transition: var(--transition); }
   .sidebar-order-item:hover { border-color: rgba(255,255,255,0.16); }
@@ -1601,7 +1628,7 @@ export const GLOBAL_CSS = `
     box-shadow: inset 0 1px 0 var(--glass-sheen);
     display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 540px) minmax(0, 1fr);
     align-items: center; gap: 16px; padding: 0 20px; z-index: 100; user-select: none;
-    transition: background 0.3s ease;
+    transition: background 0.3s ease; transform: translateZ(0); backface-visibility: hidden;
   }
   .app-shell:has(.fluid-bg-container, .theme-bg-image) .spotify-player {
     background: var(--glass-chrome);
@@ -1672,7 +1699,7 @@ export const GLOBAL_CSS = `
 
   /* Playlists */
   .pl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 18px; }
-  .pl-card { cursor: pointer; background: var(--glass-bg); padding: 14px 14px 12px; border-radius: 14px; border: 1px solid transparent; transition: var(--transition); position: relative; overflow: hidden; }
+  .pl-card { cursor: pointer; background: var(--glass-bg); padding: 14px 14px 12px; border-radius: 14px; border: 1px solid transparent; transition: var(--transition); position: relative; overflow: hidden; contain: layout style; }
   .pl-card:hover { transform: translateY(-4px); border-color: var(--glass-edge); box-shadow: 0 10px 25px -10px rgba(0,0,0,0.5); }
   .pl-card:active { transform: scale(0.98); }
   .pl-card-cover { width: 100%; aspect-ratio: 1/1; border-radius: 10px; overflow: hidden; margin-bottom: 12px; position: relative; background: rgba(128,128,128,0.14); }
@@ -1894,7 +1921,22 @@ export const GLOBAL_CSS = `
   .modal-foot { padding: 16px 24px; border-top: 1px solid rgba(128,128,128,0.1); display: flex; justify-content: flex-end; gap: 12px; }
 
   /* Fullscreen */
-  .fullscreen-visualizer { position: fixed; inset: 0; z-index: 999; background: var(--bg); display: flex; flex-direction: column; padding: 36px 48px 24px; animation: fadeInSlide 0.3s cubic-bezier(0.16,1,0.3,1); overflow: hidden; }
+  @keyframes fullscreenRise {
+    0% {
+      opacity: 0;
+      transform: translateY(100%) scale(0.985);
+      border-radius: 26px 26px 0 0;
+    }
+    55% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+      border-radius: 0;
+    }
+  }
+  .fullscreen-visualizer { position: fixed; inset: 0; z-index: 999; background: var(--bg); display: flex; flex-direction: column; padding: 36px 48px 24px; animation: fullscreenRise 460ms cubic-bezier(0.16, 1, 0.3, 1) both; transform-origin: bottom center; backface-visibility: hidden; will-change: transform, opacity; overflow: hidden; }
   .fullscreen-body { display: grid; grid-template-columns: 1fr 1.2fr; grid-template-rows: minmax(0, 1fr); gap: 56px; flex: 1; align-items: center; min-height: 0; }
   .fullscreen-body-nolyrics { grid-template-columns: 1fr; justify-items: center; gap: 0; }
   .fullscreen-body-nolyrics .fullscreen-cover-side { max-height: none; }
@@ -2044,14 +2086,10 @@ export const GLOBAL_CSS = `
 
   .tile-new-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
     gap: 12px;
     flex: 1;
     align-content: start;
-  }
-  .tile-wide .tile-new-grid,
-  .tile-wide .tile-albums-grid {
-    grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
   }
   .tile-new-card {
     min-width: 0;
@@ -2412,8 +2450,8 @@ export const GLOBAL_CSS = `
   .tile-most-grid,
   .tile-albums-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
-    gap: 14px;
+    grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+    gap: 12px;
     flex: 1;
     align-content: start;
   }
@@ -2495,7 +2533,7 @@ export const GLOBAL_CSS = `
   /* Albums Grid — same visual language as Heavy Rotation */
   .tile-albums-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
     gap: 12px;
     flex: 1;
     align-content: start;
@@ -2551,36 +2589,42 @@ export const GLOBAL_CSS = `
     font-weight: 600;
   }
 
-  /* Top Artists */
-  .tile-artists-row { display: flex; gap: 10px; flex: 1; align-items: stretch; flex-wrap: wrap; }
+  /* Top Artists — full-bleed 1:1 artwork cards matching Recently Added & Albums */
+  .tile-artists-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+    gap: 12px;
+    flex: 1;
+    align-content: start;
+  }
   .tile-artist {
-    flex: 1 1 90px;
     min-width: 0;
     display: flex;
     flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    text-align: center;
     cursor: pointer;
+    border-radius: 12px;
+    padding: 8px;
     background: rgba(128,128,128,0.04);
     border: 1px solid rgba(128,128,128,0.08);
-    border-radius: 12px;
-    padding: 10px 4px;
-    gap: 6px;
     transition:
-      background 0.18s ease,
-      border-color 0.18s ease,
-      transform 0.18s cubic-bezier(0.16,1,0.3,1);
+      background 0.16s ease,
+      border-color 0.16s ease,
+      transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .tile-artist:hover {
     background: rgba(128,128,128,0.09);
-    border-color: color-mix(in srgb, var(--accent) 24%, rgba(128,128,128,0.18));
+    border-color: color-mix(in srgb, var(--accent) 26%, rgba(128,128,128,0.18));
     transform: translateY(-2px);
   }
-  .tile-artist-avatar {
+  .tile-artist-art {
     position: relative;
-    width: 56px;
-    height: 56px;
+    width: 100%;
+    aspect-ratio: 1;
+    margin-bottom: 9px;
+  }
+  .tile-artist-circle {
+    width: 100%;
+    height: 100%;
     border-radius: 50%;
     overflow: hidden;
     display: flex;
@@ -2588,26 +2632,26 @@ export const GLOBAL_CSS = `
     justify-content: center;
     background: var(--bg);
   }
-  .tile-artist-avatar img { width: 100%; height: 100%; object-fit: cover; }
+  .tile-artist-circle img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1); }
+  .tile-artist:hover .tile-artist-circle img { transform: scale(1.04); }
   .tile-artist-rank {
     position: absolute;
-    bottom: -2px;
-    right: -2px;
-    width: 19px;
-    height: 19px;
-    border-radius: 50%;
-    background: var(--accent);
-    color: var(--bg);
-    font-size: 10px;
-    font-weight: 900;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border: 2px solid var(--bg);
+    top: 2px;
+    left: 2px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(12, 12, 16, 0.78);
+    backdrop-filter: blur(8px);
+    color: var(--accent);
+    font-size: 10.5px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    border: 1px solid rgba(255, 255, 255, 0.14);
   }
   .tile-artist-name {
-    font-size: 11.5px;
+    font-size: 12.5px;
     font-weight: 700;
+    text-align: center;
     max-width: 100%;
     white-space: nowrap;
     overflow: hidden;
@@ -2616,8 +2660,11 @@ export const GLOBAL_CSS = `
   }
   .tile-artist-count {
     font-size: 11px;
+    text-align: center;
     color: var(--text-secondary);
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    margin-top: 2px;
   }
 
   /* Playlists Tile */
@@ -2804,7 +2851,7 @@ export const GLOBAL_CSS = `
      rendered tile gets .tile-wide and stretches across the whole row instead.
      Must stay AFTER the ladder blocks above so it overrides their spans. */
   .tile-wide { grid-column: 1 / -1 !important; }
-  .tile-wide.tile-artists .tile-artists-row { max-width: 620px; }
+
 
   /* Custom frameless window title bar — anchored frame strip */
   .title-bar {
@@ -2814,7 +2861,7 @@ export const GLOBAL_CSS = `
     background: var(--surface-frame);
     border-bottom: 1px solid var(--hairline);
     box-shadow: inset 0 1px 0 var(--glass-sheen);
-    -webkit-app-region: drag; user-select: none; flex-shrink: 0;
+    -webkit-app-region: drag; user-select: none; flex-shrink: 0; transform: translateZ(0); backface-visibility: hidden;
   }
   .app-shell:has(.fluid-bg-container) .title-bar {
     background: var(--glass-chrome);
@@ -3181,30 +3228,34 @@ export const GLOBAL_CSS = `
      • Transform/opacity only — never layout properties or filters.
      ============================================================ */
   @keyframes viewIn {
-    from { opacity: 0; transform: translateY(10px) scale(0.995); }
-    to { opacity: 1; transform: translateY(0) scale(1); }
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
   }
-  .view-fade { animation: viewIn 0.32s var(--spring-soft); }
-  .context-menu, .pl-options-menu { animation: popIn 0.22s var(--spring); }
+  .view-fade { animation: viewIn 0.15s cubic-bezier(0.22, 1, 0.36, 1); }
+  .context-menu, .pl-options-menu { animation: popIn 0.18s var(--spring); }
 [data-compact-rows="true"] .track-row { padding-top: 5px; padding-bottom: 5px; min-height: 44px; }
 [data-compact-rows="true"] .track-row .track-art { width: 34px; height: 34px; }
   .switch-knob { transition: transform 0.28s var(--spring), width 0.16s ease, background 0.2s ease; }
 
-  /* Press feedback. Small controls dip 4%, cards & wide rows 1.5%.
-     (.seg button, .switch-label and .pl-opt-row are intentionally excluded —
-     the "immunity guard" rule pins them to transform:none so the animation
-     presets can't distort delicate controls. Controls that already ship their
-     own :active scale — opt-card, quick-chip, tile-stat, sp-play-btn,
-     sp-heart-btn, track/pl cards — are not repeated here.) */
-  .btn:active, .btn-plain:active, .icon-btn:active, .ws-tab:active, .dock-pill:active,
-  .rail-btn:active, .rail-collapse-btn:active, .album-card-play:active,
-  .rail-fab:active, .settings-nav-btn:active, .gs-item:active, .gs-clear:active,
+  /* Crisp tactile press feedback. Small controls dip cleanly on press with fast 75ms
+     attack and spring release; list rows & cards dip subtly. */
+  .btn:active, .btn-ghost:active, .btn-plain:active, .btn-primary:active,
+  .ws-tab:active, .dock-pill:active, .rail-btn:active, .rail-collapse-btn:active,
+  .rail-fab:active, .settings-nav-btn:active, .gs-item:active,
   .pl-opt-chip:active, .modal-list-item:active, .theme-card:active,
-  .sp-btn-icon:active, .sp-btn-lyrics:active, .card-x:active, .pl-card-x:active {
-    transform: scale(0.96);
+  .sp-btn-lyrics:active {
+    transition-duration: 75ms;
+    transform: scale(0.95);
+  }
+  .icon-btn:active, .ws-tab-add:active, .ws-dock-chip:active, .ws-dock-toggle:active,
+  .gs-clear:active, .sp-btn-icon:active, .album-card-play:active,
+  .card-x:active, .pl-card-x:active {
+    transition-duration: 75ms;
+    transform: scale(0.91);
   }
   .tile-row:active, .track-row:active, .pl-track-row:active, .add-grid:active,
   .queue-card:active, .tile-album:active, .tile-artist:active, .tile-most-cell:active {
+    transition-duration: 75ms;
     transform: scale(0.985);
   }
 
@@ -3295,7 +3346,7 @@ export const GLOBAL_CSS = `
   .discover-sources .btn { background: var(--glass-bg); border: 1px solid var(--glass-edge); color: var(--text-secondary); }
   .discover-sources .btn[data-active="true"] { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); border-color: var(--accent); }
   .discover-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; }
-  .discover-card { background: var(--glass-bg); border: 1px solid var(--glass-edge); border-radius: 18px; padding: 10px; display: flex; flex-direction: column; gap: 10px; transition: var(--transition); box-shadow: inset 0 1px 0 var(--glass-sheen); }
+  .discover-card { background: var(--glass-bg); border: 1px solid var(--glass-edge); border-radius: 18px; padding: 10px; display: flex; flex-direction: column; gap: 10px; transition: var(--transition); box-shadow: inset 0 1px 0 var(--glass-sheen); contain: layout style; }
   .discover-card:hover { transform: translateY(-3px); border-color: var(--accent); }
   .discover-art { width: 100%; aspect-ratio: 1 / 1; border-radius: 8px; overflow: hidden; background: rgba(128,128,128,0.14); display: flex; align-items: center; justify-content: center; color: var(--text-secondary); position: relative; }
   .discover-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -3654,8 +3705,8 @@ export const GLOBAL_CSS = `
      Order matters: these come last so they win over the base rules above.
      ─────────────────────────────────────────────────────────────────────────── */
 
-  /* Dock becomes a slide-over panel instead of squeezing the main content on narrow windows. */
-  @media (max-width: 860px) {
+  /* Dock becomes a slide-over panel instead of squeezing the main content on narrow/zoomed windows. */
+  @media (max-width: 960px) {
     .dock-panel {
       position: absolute; top: 0; right: 0; bottom: 0; z-index: 40;
       width: min(340px, 88%) !important;
@@ -3669,6 +3720,53 @@ export const GLOBAL_CSS = `
   }
   @media (max-width: 820px) {
     .dock-panel { display: flex; }
+  }
+
+  /* Container-aware layouts: respond to the actual .content pane width so
+     small windows, high UI zoom, and open side docks all stay balanced. */
+  @container content (max-width: 720px) {
+    .settings-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+    .settings-nav {
+      position: static; flex-direction: row; overflow-x: auto; padding: 5px; gap: 4px;
+      scrollbar-width: none;
+    }
+    .settings-nav::-webkit-scrollbar { display: none; }
+    .settings-nav-btn { width: auto; flex-shrink: 0; white-space: nowrap; padding: 7px 11px; }
+    .settings-top-bar { gap: 10px; margin-bottom: 14px; }
+    .settings-search-pill { max-width: none; flex: 1 1 200px; }
+    .home-header { flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }
+    .home-header-actions { flex-wrap: wrap; gap: 8px; }
+  }
+
+  @container content (max-width: 620px) {
+    .home-grid { grid-template-columns: 1fr; gap: 14px; }
+    .tile-hero, .tile-stats, .tile-quick-mix, .tile-recent, .tile-new,
+    .tile-most, .tile-albums, .tile-artists, .tile-pl {
+      grid-column: span 1 !important;
+      grid-row: auto !important;
+    }
+    .tile-new-grid, .tile-most-grid, .tile-albums-grid {
+      grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
+      gap: 12px;
+    }
+    .album-grid {
+      grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+      gap: 12px;
+    }
+    .discover-grid {
+      grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+      gap: 12px;
+    }
+  }
+
+  @container content (max-width: 520px) {
+    .settings-row { flex-direction: column; align-items: stretch; gap: 10px; }
+    .settings-row .nice-slider-wrap { width: 100%; }
+    .tile-hero { flex-direction: column; align-items: flex-start; gap: 14px; }
+    .tile-hero-art { width: 92px; height: 92px; }
+    .home-detail-hero { gap: 16px; }
+    .home-detail-art { width: 104px; height: 104px; }
+    .home-detail-title { font-size: clamp(20px, 5vw, 28px); }
   }
 
   /* Library / playlist tables: drop the lowest-value columns first,
@@ -4239,6 +4337,42 @@ export const GLOBAL_CSS = `
   .sp-info[data-slide="prev"] {
     animation: spTrackSwipePrev 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
+  @keyframes fsMediaSwipeNext {
+    0% { opacity: 0; transform: translateX(46px) scale(0.94) rotate(1.4deg); }
+    100% { opacity: 1; transform: translateX(0) scale(1) rotate(0deg); }
+  }
+  @keyframes fsMediaSwipePrev {
+    0% { opacity: 0; transform: translateX(-46px) scale(0.94) rotate(-1.4deg); }
+    100% { opacity: 1; transform: translateX(0) scale(1) rotate(0deg); }
+  }
+  @keyframes fsMetaSwipeNext {
+    0% { opacity: 0; transform: translateX(26px); }
+    100% { opacity: 1; transform: translateX(0); }
+  }
+  @keyframes fsMetaSwipePrev {
+    0% { opacity: 0; transform: translateX(-26px); }
+    100% { opacity: 1; transform: translateX(0); }
+  }
+  .fullscreen-cover-wrap[data-slide="next"],
+  .fullscreen-video-wrap[data-slide="next"] {
+    animation: fsMediaSwipeNext 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .fullscreen-cover-wrap[data-slide="prev"],
+  .fullscreen-video-wrap[data-slide="prev"] {
+    animation: fsMediaSwipePrev 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .fullscreen-track-meta {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    max-width: 100%;
+  }
+  .fullscreen-track-meta[data-slide="next"] {
+    animation: fsMetaSwipeNext 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .fullscreen-track-meta[data-slide="prev"] {
+    animation: fsMetaSwipePrev 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
 
   /* Upgraded playback scrubber */
   .sp-timeline .sp-time {
@@ -4362,26 +4496,7 @@ export const GLOBAL_CSS = `
     text-underline-offset: 2px;
   }
 
-  /* Always-animated sliders & core interactive controls */
-  .nice-slider-fill {
-    transition:
-      left 140ms cubic-bezier(0.22, 1, 0.36, 1),
-      right 140ms cubic-bezier(0.22, 1, 0.36, 1),
-      top 140ms cubic-bezier(0.22, 1, 0.36, 1),
-      bottom 140ms cubic-bezier(0.22, 1, 0.36, 1),
-      width 140ms cubic-bezier(0.22, 1, 0.36, 1),
-      height 140ms cubic-bezier(0.22, 1, 0.36, 1),
-      background-color 180ms ease;
-  }
-  .nice-slider-wrap.is-dragging .nice-slider-fill {
-    transition:
-      left 65ms linear,
-      right 65ms linear,
-      top 65ms linear,
-      bottom 65ms linear,
-      width 65ms linear,
-      height 65ms linear;
-  }
+  /* Interactive controls: crisp GPU transitions + instant 1:1 active scrubber tracking */
   .sp-scrub-fill {
     transition:
       transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -4390,20 +4505,50 @@ export const GLOBAL_CSS = `
   .sp-scrub-thumb-rail {
     transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
   }
+  .sp-scrub-track:active .sp-scrub-fill {
+    transition: background-color 200ms ease;
+  }
+  .sp-scrub-track:active .sp-scrub-thumb-rail {
+    transition: none;
+  }
   .btn,
+  .btn-ghost,
+  .btn-plain,
+  .icon-btn,
+  .rail-btn,
+  .rail-fab,
+  .ws-tab,
+  .ws-tab-add,
+  .ws-dock-chip,
+  .ws-dock-toggle,
+  .pl-opt-chip,
   .opt-card,
   .tile-row,
   .track-row,
   .album-card {
     transition:
-      transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
-      background-color 160ms ease,
-      border-color 160ms ease,
-      color 150ms ease,
-      opacity 150ms ease;
+      transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 140ms ease,
+      border-color 140ms ease,
+      color 140ms ease,
+      opacity 140ms ease,
+      box-shadow 140ms ease;
   }
-  .btn:active,
-  .opt-card:active {
-    transform: scale(0.96);
+
+  /* Workspace tab switching stage */
+  .tab-stage {
+    width: 100%;
+    height: 100%;
+    min-height: 100%;
+    display: flex;
+    flex-direction: column;
+  }
+  .tab-stage > .view-fade {
+    flex: 1 0 auto;
+  }
+  .tab-stage > .lyrics-container-view {
+    flex: 1 1 0;
+    min-height: 0;
+    height: 100%;
   }
 `

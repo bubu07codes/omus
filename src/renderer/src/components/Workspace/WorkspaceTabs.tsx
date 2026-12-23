@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { memo } from 'react'
 import {
   Plus,
   X,
@@ -57,7 +57,7 @@ function TabIcon({ view }: { view: AppView }): React.ReactElement {
   }
 }
 
-export function WorkspaceTabs({
+export const WorkspaceTabs = memo(function WorkspaceTabs({
   tabs,
   activeTabId,
   dockOpen,
@@ -174,4 +174,4 @@ export function WorkspaceTabs({
       </div>
     </div>
   )
-}
+})

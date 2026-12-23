@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Download,
   Music,
@@ -51,7 +51,7 @@ const formatDuration = (secs: number): string => {
 const normalizeKey = (title: string, artist: string): string =>
   `${title.trim().toLowerCase()}│${artist.trim().toLowerCase()}`
 
-export function DiscoverView({
+export const DiscoverView = memo(function DiscoverView({
   library,
   activeDownloads,
   onStartDownload,
@@ -1303,4 +1303,4 @@ export function DiscoverView({
       )}
     </div>
   )
-}
+})

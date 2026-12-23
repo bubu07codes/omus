@@ -11,8 +11,13 @@ export function installSlidingIndicators(): () => void {
 
   const prevRects = new WeakMap<HTMLElement, { x: number; y: number; w: number; h: number }>()
   let rafId: number | null = null
+  let pendingAnimate = true
 
-  const updateContainer = (container: HTMLElement, indicatorClass: string): void => {
+  const updateContainer = (
+    container: HTMLElement,
+    indicatorClass: string,
+    animate: boolean
+  ): void => {
     const active = container.querySelector<HTMLButtonElement>('button[data-active="true"]')
     let indicator = container.querySelector<HTMLSpanElement>(`:scope > .${indicatorClass}`)
 
@@ -41,7 +46,7 @@ export function installSlidingIndicators(): () => void {
     indicator.style.height = `${h}px`
     indicator.style.transform = `translate3d(${x}px, ${y}px, 0)`
 
-    if (prev && (prev.x !== x || prev.y !== y || prev.w !== w || prev.h !== h)) {
+    if (animate && prev && (prev.x !== x || prev.y !== y || prev.w !== w || prev.h !== h)) {
       const dx = Math.abs(x - prev.x)
       const dy = Math.abs(y - prev.y)
       if (typeof indicator.animate === 'function') {
@@ -98,17 +103,22 @@ export function installSlidingIndicators(): () => void {
 
   const updateAll = (): void => {
     rafId = null
+    const animate = pendingAnimate
+    pendingAnimate = true
     for (const { container: sel, indicatorClass } of SELECTORS) {
       document.querySelectorAll<HTMLElement>(sel).forEach((el) => {
-        updateContainer(el, indicatorClass)
+        updateContainer(el, indicatorClass, animate)
       })
     }
   }
 
-  const scheduleUpdate = (): void => {
+  const scheduleUpdate = (animate = true): void => {
+    if (!animate) pendingAnimate = false
     if (rafId !== null) return
     rafId = window.requestAnimationFrame(updateAll)
   }
+
+  const onResize = (): void => scheduleUpdate(false)
 
   const INDICATOR_SCOPE = SELECTORS.map((s) => s.container).join(', ')
   const mo = new MutationObserver((records) => {
@@ -132,12 +142,12 @@ export function installSlidingIndicators(): () => void {
     attributeFilter: ['data-active', 'class']
   })
 
-  window.addEventListener('resize', scheduleUpdate)
-  scheduleUpdate()
+  window.addEventListener('resize', onResize, { passive: true })
+  scheduleUpdate(false)
 
   return () => {
     mo.disconnect()
-    window.removeEventListener('resize', scheduleUpdate)
+    window.removeEventListener('resize', onResize)
     if (rafId !== null) window.cancelAnimationFrame(rafId)
   }
 }

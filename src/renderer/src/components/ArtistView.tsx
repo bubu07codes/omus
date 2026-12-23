@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { memo, useMemo, useState } from 'react'
 import { ArrowLeft, Disc3, ListPlus, Music, Play, Search, Shuffle } from 'lucide-react'
 import { MorphHeart, MorphPlayPause } from './MorphIcons'
 import type { Track } from '../types'
@@ -21,7 +21,7 @@ interface ArtistViewProps {
   formatTime: (secs: number) => string
 }
 
-export function ArtistView({
+export const ArtistView = memo(function ArtistView({
   artistName,
   allTracks,
   currentTrackId,
@@ -280,4 +280,4 @@ export function ArtistView({
       </section>
     </div>
   )
-}
+})

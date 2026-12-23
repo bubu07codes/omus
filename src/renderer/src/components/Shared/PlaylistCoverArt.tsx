@@ -21,7 +21,13 @@ export function PlaylistCoverArt({
   if (coverType === 'image' && coverImage) {
     return (
       <div className={`${base} image`}>
-        <img src={coverImage} alt="" />
+        <img
+          src={coverImage}
+          alt=""
+          onError={(e) => {
+            e.currentTarget.style.display = 'none'
+          }}
+        />
       </div>
     )
   }
@@ -43,7 +49,14 @@ export function PlaylistCoverArt({
   return (
     <div className={`${base} collage`}>
       {cells.map((c, i) => (
-        <img key={i} src={c} alt="" />
+        <img
+          key={i}
+          src={c}
+          alt=""
+          onError={(e) => {
+            e.currentTarget.style.visibility = 'hidden'
+          }}
+        />
       ))}
     </div>
   )

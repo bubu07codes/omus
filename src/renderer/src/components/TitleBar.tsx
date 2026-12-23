@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { memo, useEffect, useState } from 'react'
 import { Minus, Square, Copy, X, Settings } from 'lucide-react'
 import logoSvg from '../../public/logo.svg'
 
@@ -10,7 +10,11 @@ export interface TitleBarProps {
   center?: React.ReactNode
 }
 
-export function TitleBar({ onAbout, onSettings, center }: TitleBarProps): React.ReactElement {
+export const TitleBar = memo(function TitleBar({
+  onAbout,
+  onSettings,
+  center
+}: TitleBarProps): React.ReactElement {
   const [maximized, setMaximized] = useState(false)
 
   useEffect(() => {
@@ -51,7 +55,13 @@ export function TitleBar({ onAbout, onSettings, center }: TitleBarProps): React.
       <div
         className="title-bar-logo"
         onClick={() => onAbout?.()}
-        title="About Omus"
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            onAbout?.()
+          }
+        }}
+        title="About omus"
         role="button"
         tabIndex={0}
         data-no-drag="true"
@@ -118,4 +128,4 @@ export function TitleBar({ onAbout, onSettings, center }: TitleBarProps): React.
       )}
     </header>
   )
-}
+})

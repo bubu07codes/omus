@@ -15,10 +15,22 @@ interface ErrorBoundaryState {
   errorInfo: React.ErrorInfo | null
 }
 
+const BENIGN_ERROR_RE = /ResizeObserver loop|AbortError|NotAllowedError/i
+
+function isBenignError(msg: string): boolean {
+  return BENIGN_ERROR_RE.test(msg)
+}
+
+function getReasonMessage(reason: unknown): string {
+  if (reason instanceof Error) return `${reason.name}: ${reason.message}`
+  return typeof reason === 'string' ? reason : String(reason)
+}
+
 /**
- * Error boundary that catches render/lifecycle errors AND global errors
- * (`error` / `unhandledrejection`), then shows a debug screen with the full
- * message + stack and a one-click "Copy details" action for bug reports / PRs.
+ * Error boundary that catches React render/lifecycle errors and renders the
+ * recovery ErrorScreen. Global `error` and `unhandledrejection` events are
+ * logged safely (ignoring benign browser noise like ResizeObserver loops or
+ * aborted fetches) without taking down the whole UI.
  */
 class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   state: ErrorBoundaryState = { hasError: false, error: null, errorInfo: null }
@@ -49,21 +61,25 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   }
 
   private handleGlobalError = (event: ErrorEvent): void => {
-    // Prevent the default (console-only) noise; we render our own error screen.
-    event.preventDefault()
-    this.setState({
-      hasError: true,
-      error: event.error instanceof Error ? event.error : new Error(event.message)
-    })
+    const msg =
+      event.error instanceof Error
+        ? `${event.error.name}: ${event.error.message}`
+        : event.message || ''
+    if (isBenignError(msg)) {
+      event.preventDefault()
+      return
+    }
+    console.error('[GlobalError]', event.error ?? event.message)
   }
 
   private handleUnhandledRejection = (event: PromiseRejectionEvent): void => {
+    const msg = getReasonMessage(event.reason)
+    if (isBenignError(msg)) {
+      event.preventDefault()
+      return
+    }
     event.preventDefault()
-    const reason = event.reason
-    this.setState({
-      hasError: true,
-      error: reason instanceof Error ? reason : new Error(String(reason))
-    })
+    console.error('[UnhandledRejection]', event.reason)
   }
 
   private handleReset = (): void => {
@@ -83,6 +99,28 @@ class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
     return this.props.children
   }
 }
+
+// Global capture-phase broken-image guard so Chromium's jagged broken-image
+// icon never appears if a disk cover or remote artwork fails to load.
+window.addEventListener(
+  'error',
+  (e) => {
+    const target = e.target
+    if (!(target instanceof HTMLImageElement)) return
+    if (target.dataset.broken === 'true') return
+    target.dataset.broken = 'true'
+    const hasSiblingOrThumbParent =
+      target.parentElement?.classList.contains('art-thumb') ||
+      target.parentElement?.classList.contains('pl-card-cover') ||
+      Boolean(target.nextElementSibling || target.previousElementSibling)
+    if (hasSiblingOrThumbParent) {
+      target.style.display = 'none'
+    } else {
+      target.style.visibility = 'hidden'
+    }
+  },
+  true
+)
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

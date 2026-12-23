@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react'
+import React, { memo, useEffect, useRef } from 'react'
 import {
   Heart,
   ListMusic,
@@ -71,7 +71,7 @@ const formatDuration = (secs: number): string => {
   return `${m}:${s.toString().padStart(2, '0')}`
 }
 
-export function DockPanel({
+export const DockPanel = memo(function DockPanel({
   panel,
   width,
   isResizing,
@@ -521,4 +521,4 @@ export function DockPanel({
       )}
     </aside>
   )
-}
+})
