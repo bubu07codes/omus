@@ -118,20 +118,25 @@ export function MiniPlayer({
 
   const progress = duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0
 
+  const isIntro = parsedLyrics.length > 0 && activeLyricIndex < 0
   const safeIdx =
     parsedLyrics.length === 0
       ? -1
       : activeLyricIndex >= 0 && activeLyricIndex < parsedLyrics.length
         ? activeLyricIndex
-        : 0
-  const activeLyric = safeIdx >= 0 ? parsedLyrics[safeIdx]?.text : ''
-  const nextLyric =
-    safeIdx >= 0 && safeIdx + 1 < parsedLyrics.length ? parsedLyrics[safeIdx + 1]?.text : ''
+        : -1
+  const activeLyric = isIntro ? '• • •' : safeIdx >= 0 ? parsedLyrics[safeIdx]?.text : ''
+  const nextLyric = isIntro
+    ? parsedLyrics[0]?.text || ''
+    : safeIdx >= 0 && safeIdx + 1 < parsedLyrics.length
+      ? parsedLyrics[safeIdx + 1]?.text || ''
+      : ''
 
   return (
     <div
       className={`mini-player${hovered ? ' show' : ''}${blendMode ? ' blend' : ''}${showLyrics ? ' has-lyrics' : ''}`}
       onMouseEnter={handleEnter}
+      onMouseMove={handleEnter}
       onMouseLeave={handleLeave}
     >
       {/* Blurred album-art ambient backdrop */}
@@ -290,6 +295,7 @@ export function MiniPlayer({
         ref={scrubRef}
         className="mini-scrub"
         onPointerDown={(e) => {
+          if (e.button !== 0) return
           e.preventDefault()
           scrubbingRef.current = true
           e.currentTarget.setPointerCapture(e.pointerId)

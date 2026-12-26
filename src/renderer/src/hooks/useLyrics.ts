@@ -1,14 +1,14 @@
-import { useState, useMemo, useCallback } from 'react'
+import { useState, useMemo, useCallback, useRef } from 'react'
 import { LyricLine, LyricWord, Track } from '../types'
 
 // ---------------------------------------------------------------------------
 // LRC parsing (the exported helpers are pure → unit-tested in tests/unit/lyrics.test.ts)
 // ---------------------------------------------------------------------------
 
-/** Line-level tag: `[mm:ss]`, `[mm:ss.xx]` or `[mm:ss.xxx]`. */
-const LINE_TAG_SOURCE = '\\[(\\d{1,2}):(\\d{1,2}(?:\\.\\d{1,3})?)\\]'
+/** Line-level tag: `[mm:ss]`, `[mm:ss.xx]`, `[mm:ss:xx]` or `[mmm:ss.xxx]`. */
+const LINE_TAG_SOURCE = '\\[(\\d{1,3}):(\\d{1,2}(?:[.:]\\d{1,3})?)\\]'
 /** Word-level tag used by enhanced (A2) LRC: `<mm:ss.xx>word`. */
-const WORD_TAG_SOURCE = '<(\\d{1,2}):(\\d{1,2}(?:\\.\\d{1,3})?)>'
+const WORD_TAG_SOURCE = '<(\\d{1,3}):(\\d{1,2}(?:[.:]\\d{1,3})?)>'
 /** Non-global probe for "does this line carry a word tag at all?". */
 const WORD_TAG_RE = new RegExp(WORD_TAG_SOURCE)
 /** `[ti: …] [ar: …] …` metadata tags that must never become lyric lines. */
@@ -66,9 +66,66 @@ export interface LyricWordState {
   progress: number
 }
 
+/**
+ * Replace accidental Cyrillic/Greek lookalike characters (most commonly Cyrillic
+ * `е` U+0435 in LRCLIB submissions) with their ASCII Latin counterparts, ONLY
+ * inside words that already contain Latin letters and no non-homoglyph
+ * Cyrillic/Greek letters — so genuine Cyrillic/Greek lyrics are untouched.
+ */
+const LATIN_HOMOGLYPHS: Record<string, string> = {
+  '\u0435': 'e', // е
+  '\u0415': 'E', // Е
+  '\u0430': 'a', // а
+  '\u0410': 'A', // А
+  '\u043E': 'o', // о
+  '\u041E': 'O', // О
+  '\u0440': 'p', // р
+  '\u0420': 'P', // Р
+  '\u0441': 'c', // с
+  '\u0421': 'C', // С
+  '\u0445': 'x', // х
+  '\u0425': 'X', // Х
+  '\u0443': 'y', // у
+  '\u0423': 'Y', // У
+  '\u0456': 'i', // і
+  '\u0406': 'I', // І
+  '\u0458': 'j', // ј
+  '\u0408': 'J', // Ј
+  '\u043A': 'k', // к
+  '\u041A': 'K', // К
+  '\u041C': 'M', // М
+  '\u041D': 'H', // Н
+  '\u0422': 'T', // Т
+  '\u0412': 'B', // В
+  '\u03B5': 'e', // ε
+  '\u0395': 'E' // Ε
+}
+const NON_ASCII_SCRIPT_RE = /[\u0370-\u04FF]/
+
+export function normalizeLatinHomoglyphs(text: string): string {
+  if (!NON_ASCII_SCRIPT_RE.test(text)) return text
+  return text
+    .split(/(\s+)/)
+    .map((token) => {
+      if (!token || /^\s+$/.test(token)) return token
+      if (!/[A-Za-z]/.test(token)) return token
+      for (const ch of token) {
+        if (NON_ASCII_SCRIPT_RE.test(ch) && !(ch in LATIN_HOMOGLYPHS)) {
+          return token
+        }
+      }
+      let out = ''
+      for (const ch of token) {
+        out += LATIN_HOMOGLYPHS[ch] ?? ch
+      }
+      return out
+    })
+    .join('')
+}
+
 /** `mm:ss[.xxx]` tag groups → absolute seconds (no offset applied). */
 function tagToSeconds(minutes: string, seconds: string): number {
-  return parseInt(minutes, 10) * 60 + parseFloat(seconds)
+  return parseInt(minutes, 10) * 60 + parseFloat(seconds.replace(':', '.'))
 }
 
 /**
@@ -103,7 +160,7 @@ export function parseWordTags(
       if (words.length > 0) words[words.length - 1].text += text
       return
     }
-    words.push({ time: Math.max(0, time), text })
+    words.push({ time: Math.max(0, time), text: normalizeLatinHomoglyphs(text) })
   }
 
   while ((match = regex.exec(content)) !== null) {
@@ -170,7 +227,9 @@ export function parseLrc(
     if (ID_TAG_RE.test(trimmed)) continue
 
     const matches = Array.from(trimmed.matchAll(new RegExp(LINE_TAG_SOURCE, 'g')))
-    const content = trimmed.replace(new RegExp(LINE_TAG_SOURCE, 'g'), '').trim()
+    const content = normalizeLatinHomoglyphs(
+      trimmed.replace(new RegExp(LINE_TAG_SOURCE, 'g'), '').trim()
+    )
     const lineStart =
       matches.length > 0 ? tagToSeconds(matches[0][1], matches[0][2]) + timeOffset : null
     const words = parseWordTags(content, timeOffset, lineStart)
@@ -222,7 +281,7 @@ export function parseLrc(
 
   // Fallback for plain text lyrics: spread smoothly across song duration (or 4s/line)
   // scaled by the user's plain-text auto-scroll speed multiplier.
-  const plainLines = lines.map((l) => l.trim()).filter(Boolean)
+  const plainLines = lines.map((l) => normalizeLatinHomoglyphs(l.trim())).filter(Boolean)
   if (plainLines.length === 0) return []
   const speed = Math.max(0.4, Math.min(2.5, plainScrollSpeed || 1))
   const baseStep =
@@ -300,9 +359,12 @@ export function getLineWordTokens(line: LyricLine, allowEstimate = false): Lyric
     0.4,
     ((line.endTime ?? line.time + LINE_TAIL_FALLBACK) - line.time) * ESTIMATE_TAIL_TRIM
   )
-  const span = Math.max(
-    MIN_ESTIMATED_SPAN,
-    Math.min(lineGap, MAX_ESTIMATED_SPAN, singable.length * ESTIMATE_WORD_STEP)
+  const span = Math.min(
+    lineGap,
+    Math.max(
+      MIN_ESTIMATED_SPAN,
+      Math.min(lineGap, MAX_ESTIMATED_SPAN, singable.length * ESTIMATE_WORD_STEP)
+    )
   )
   const wordDuration = span / singable.length
 
@@ -482,6 +544,8 @@ export function useLyrics(trackDuration = 0) {
   const [plainScrollSpeed, setPlainScrollSpeed] = useState<number>(1)
   const [isFetchingLyrics, setIsFetchingLyrics] = useState<boolean>(false)
   const [lyricStatus, setLyricStatus] = useState<string>('Ready')
+  const fetchReqIdRef = useRef<number>(0)
+  const fetchAbortRef = useRef<AbortController | null>(null)
 
   const isSyncedLyrics = useMemo(() => hasSyncedTimestamps(rawLyrics), [rawLyrics])
 
@@ -528,6 +592,11 @@ export function useLyrics(trackDuration = 0) {
       return null
     }
 
+    fetchAbortRef.current?.abort()
+    const controller = new AbortController()
+    fetchAbortRef.current = controller
+    const reqId = ++fetchReqIdRef.current
+
     const cleaned = cleanTrackMetadata(rawTitle, rawArtist)
     const targetTitle = cleaned.title || rawTitle
     const targetArtist = cleaned.artist || rawArtist
@@ -547,9 +616,11 @@ export function useLyrics(trackDuration = 0) {
         if (track.duration > 0)
           url.searchParams.append('duration', Math.round(track.duration).toString())
 
-        const res = await fetch(url.toString(), { headers })
+        const res = await fetch(url.toString(), { headers, signal: controller.signal })
+        if (fetchReqIdRef.current !== reqId) return null
         if (res.ok) {
           const data = (await res.json()) as LrclibCandidate
+          if (fetchReqIdRef.current !== reqId) return null
           const fetched = data.syncedLyrics || data.plainLyrics || ''
           if (fetched) {
             setRawLyrics(fetched)
@@ -579,9 +650,11 @@ export function useLyrics(trackDuration = 0) {
 
       const candidates: LrclibCandidate[] = []
       for (const searchUrl of searchUrls) {
-        const searchRes = await fetch(searchUrl, { headers })
+        const searchRes = await fetch(searchUrl, { headers, signal: controller.signal })
+        if (fetchReqIdRef.current !== reqId) return null
         if (searchRes.ok) {
           const results = (await searchRes.json()) as LrclibCandidate[]
+          if (fetchReqIdRef.current !== reqId) return null
           if (Array.isArray(results)) candidates.push(...results)
         }
         // Stop early if we already found a strong synced match
@@ -593,6 +666,8 @@ export function useLyrics(trackDuration = 0) {
           return early.syncedLyrics
         }
       }
+
+      if (fetchReqIdRef.current !== reqId) return null
 
       const bestMatch =
         pickBestLrclibMatch(candidates, targetTitle, targetArtist, track.duration) ||
@@ -610,11 +685,15 @@ export function useLyrics(trackDuration = 0) {
       }
 
       setLyricStatus('No lyrics found')
-    } catch {
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return null
+      if (fetchReqIdRef.current !== reqId) return null
       setLyricStatus('Search failed')
     }
 
-    setIsFetchingLyrics(false)
+    if (fetchReqIdRef.current === reqId) {
+      setIsFetchingLyrics(false)
+    }
     return null
   }, [])
 

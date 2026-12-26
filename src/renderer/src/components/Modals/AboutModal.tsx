@@ -45,6 +45,14 @@ export function AboutModal({ isOpen, onClose, openExternal }: AboutModalProps) {
   const [appVersion, setAppVersion] = useState('')
   const [logoClicks, setLogoClicks] = useState(0)
   const [isSpinning, setIsSpinning] = useState(false)
+  const [prevOpen, setPrevOpen] = useState(isOpen)
+  if (prevOpen !== isOpen) {
+    setPrevOpen(isOpen)
+    if (!isOpen) {
+      setIsSpinning(false)
+      setLogoClicks(0)
+    }
+  }
 
   useEffect(() => {
     window.api
@@ -133,7 +141,7 @@ export function AboutModal({ isOpen, onClose, openExternal }: AboutModalProps) {
           background: transparent;
         }
         .about-card::-webkit-scrollbar-thumb {
-          background: rgba(255, 255, 255, 0.14);
+          background: color-mix(in srgb, var(--text-primary) 16%, transparent);
           border-radius: 999px;
         }
         @keyframes aboutCardIn {
@@ -152,13 +160,13 @@ export function AboutModal({ isOpen, onClose, openExternal }: AboutModalProps) {
           height: 30px;
           border-radius: 50%;
           cursor: pointer;
-          background: rgba(255, 255, 255, 0.06);
-          border: 1px solid rgba(255, 255, 255, 0.06);
+          background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+          border: 1px solid var(--glass-edge, rgba(128, 128, 128, 0.16));
           color: var(--text-secondary, #a1a1aa);
           transition: background 0.15s ease, color 0.15s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
         }
         .about-close:hover {
-          background: rgba(255, 255, 255, 0.12);
+          background: color-mix(in srgb, var(--text-primary) 14%, transparent);
           color: var(--text-primary, #f4f4f5);
           transform: scale(1.06);
         }
@@ -178,9 +186,9 @@ export function AboutModal({ isOpen, onClose, openExternal }: AboutModalProps) {
           height: 58px;
           flex-shrink: 0;
           border-radius: 16px;
-          background: rgba(255, 255, 255, 0.04);
-          border: 1px solid rgba(255, 255, 255, 0.08);
-          box-shadow: 0 10px 24px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+          background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+          border: 1px solid var(--glass-edge, rgba(128, 128, 128, 0.16));
+          box-shadow: 0 10px 24px rgba(0, 0, 0, 0.25), inset 0 1px 0 var(--glass-sheen, rgba(255, 255, 255, 0.08));
           cursor: pointer;
           transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease;
         }
@@ -262,13 +270,13 @@ export function AboutModal({ isOpen, onClose, openExternal }: AboutModalProps) {
           gap: 10px;
           padding: 11px 12px;
           border-radius: 12px;
-          background: rgba(255, 255, 255, 0.03);
-          border: 1px solid rgba(255, 255, 255, 0.06);
+          background: color-mix(in srgb, var(--text-primary) 4%, transparent);
+          border: 1px solid var(--glass-edge, rgba(128, 128, 128, 0.14));
           transition: background 0.15s ease, border-color 0.15s ease;
         }
         .about-highlight:hover {
-          background: rgba(255, 255, 255, 0.055);
-          border-color: rgba(255, 255, 255, 0.11);
+          background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+          border-color: color-mix(in srgb, var(--text-primary) 16%, transparent);
         }
         .about-highlight-icon {
           display: flex;
@@ -334,7 +342,7 @@ export function AboutModal({ isOpen, onClose, openExternal }: AboutModalProps) {
           cursor: pointer;
           font-size: 13px;
           font-weight: 600;
-          color: var(--bg, #09090b);
+          color: var(--btn-primary-fg, var(--bg, #09090b));
           background: var(--accent, #6366f1);
           border: none;
           transition: opacity 0.15s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
@@ -354,12 +362,12 @@ export function AboutModal({ isOpen, onClose, openExternal }: AboutModalProps) {
           font-size: 12.5px;
           font-weight: 500;
           color: var(--text-primary, #f4f4f5);
-          background: rgba(255, 255, 255, 0.05);
-          border: 1px solid rgba(255, 255, 255, 0.08);
+          background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+          border: 1px solid var(--glass-edge, rgba(128, 128, 128, 0.16));
           transition: background 0.15s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
         }
         .about-btn-secondary:hover {
-          background: rgba(255, 255, 255, 0.1);
+          background: color-mix(in srgb, var(--text-primary) 12%, transparent);
           transform: translateY(-1px);
         }
 

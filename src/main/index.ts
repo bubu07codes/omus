@@ -13,7 +13,7 @@ import {
 } from 'electron'
 import path from 'path'
 import fs from 'fs/promises'
-import { createReadStream, readFileSync, writeFileSync } from 'fs'
+import { createReadStream, readFileSync, writeFileSync, renameSync, unlinkSync } from 'fs'
 import { createHash } from 'crypto'
 import { Readable } from 'stream'
 import Database from 'better-sqlite3'
@@ -132,12 +132,38 @@ async function deliverOmthFile(filePath: string): Promise<void> {
   }
 }
 
+async function writeSettingsAtomic(serialized: string): Promise<void> {
+  const tmpPath = `${SETTINGS_PATH}.tmp`
+  try {
+    await fs.writeFile(tmpPath, serialized, 'utf-8')
+    await fs.rename(tmpPath, SETTINGS_PATH)
+  } catch {
+    await fs.unlink(tmpPath).catch(() => {})
+    await fs.writeFile(SETTINGS_PATH, serialized, 'utf-8')
+  }
+}
+
+function writeSettingsAtomicSync(serialized: string): void {
+  const tmpPath = `${SETTINGS_PATH}.tmp`
+  try {
+    writeFileSync(tmpPath, serialized, 'utf-8')
+    renameSync(tmpPath, SETTINGS_PATH)
+  } catch {
+    try {
+      unlinkSync(tmpPath)
+    } catch {
+      /* ignore */
+    }
+    writeFileSync(SETTINGS_PATH, serialized, 'utf-8')
+  }
+}
+
 async function applyOcfgFile(filePath: string): Promise<boolean | 'invalid'> {
   try {
     const buf = await fs.readFile(filePath)
     const settings = decodeOcfg(buf)
     if (!settings) return 'invalid'
-    await fs.writeFile(SETTINGS_PATH, JSON.stringify(settings, null, 2), 'utf-8')
+    await writeSettingsAtomic(JSON.stringify(settings, null, 2))
     logInfo(`Settings imported from ${filePath}`)
     return true
   } catch (err) {
@@ -734,6 +760,21 @@ async function persistCover(trackId: string, sourcePath: string): Promise<string
   }
 }
 
+async function persistCoverDataUrl(trackId: string, dataUrl: string): Promise<string | null> {
+  try {
+    const parsed = /^data:(image\/[^;]+);base64,(.+)$/s.exec(dataUrl)
+    if (!parsed) return null
+    const buf = Buffer.from(parsed[2], 'base64')
+    if (!buf.length) return null
+    const ext = COVER_EXT_BY_MIME[parsed[1].toLowerCase()] || '.jpg'
+    const name = `${createHash('sha1').update(trackId).digest('hex')}-${Date.now()}${ext}`
+    await fs.writeFile(path.join(COVERS_DIR, name), buf)
+    return name
+  } catch {
+    return null
+  }
+}
+
 /**
  * One-time background migration: moves covers that older builds stored inline
  * (base64 in the `cover` column) to the covers directory. Runs lazily after
@@ -956,14 +997,17 @@ ipcMain.handle('library:select-cover', async (event) => {
 ipcMain.handle('library:save-tracks', async (_, tracks: ParsedTrack[]) => {
   const saved: SavedTrack[] = []
   for (const t of tracks) {
-    // Tracks imported without artwork (folder scans) get their cover written
-    // to disk here — one file at a time — and are returned to the renderer as
-    // tiny omus-cover:// URLs instead of megabytes of base64 text.
+    // Persist imported or embedded covers to disk so large base64 strings
+    // never sit in SQLite or travel back over IPC.
     let coverPath: string | null = null
-    if (!t.cover) {
+    let trackToSave = t
+    if (t.cover && /^data:image\//i.test(t.cover)) {
+      coverPath = await persistCoverDataUrl(t.sourcePath, t.cover)
+      if (coverPath) trackToSave = { ...t, cover: '' }
+    } else if (!t.cover) {
       coverPath = await persistCover(t.sourcePath, t.sourcePath)
     }
-    const rec = await saveSingleTrack(t, coverPath)
+    const rec = await saveSingleTrack(trackToSave, coverPath)
     if (rec) saved.push(toTrackView(rec) as unknown as SavedTrack)
   }
   return saved
@@ -1139,7 +1183,8 @@ ipcMain.handle('artwork:search', async (_, query: string, limit = 12) => {
   try {
     const url = `https://itunes.apple.com/search?term=${encodeURIComponent(clean)}&entity=song&limit=${Math.min(25, Math.max(1, Number(limit) || 12))}`
     const res = await fetch(url, {
-      headers: { 'User-Agent': 'omus/1.8.0 (Desktop Music Player)' }
+      headers: { 'User-Agent': `omus/${app.getVersion()} (Desktop Music Player)` },
+      signal: AbortSignal.timeout(10_000)
     })
     if (!res.ok) return []
     const data = (await res.json()) as {
@@ -1183,14 +1228,21 @@ ipcMain.handle('artwork:search', async (_, query: string, limit = 12) => {
 })
 
 ipcMain.handle('artwork:fetch-data-url', async (_, imageUrl: string) => {
-  if (!imageUrl || typeof imageUrl !== 'string') return ''
+  if (!imageUrl || typeof imageUrl !== 'string' || !/^https?:\/\//i.test(imageUrl)) {
+    return ''
+  }
   try {
     const res = await fetch(imageUrl, {
-      headers: { 'User-Agent': 'omus/1.8.0 (Desktop Music Player)' }
+      headers: { 'User-Agent': `omus/${app.getVersion()} (Desktop Music Player)` },
+      signal: AbortSignal.timeout(10_000)
     })
     if (!res.ok) return imageUrl
-    const mime = res.headers.get('content-type') || 'image/jpeg'
+    const mime = (res.headers.get('content-type') || 'image/jpeg').split(';')[0].trim()
+    if (!mime.startsWith('image/')) return imageUrl
+    const len = Number(res.headers.get('content-length') || 0)
+    if (len > 10 * 1024 * 1024) return imageUrl
     const buf = Buffer.from(await res.arrayBuffer())
+    if (buf.length === 0 || buf.length > 10 * 1024 * 1024) return imageUrl
     return `data:${mime};base64,${buf.toString('base64')}`
   } catch (err) {
     logError('Artwork fetch failed', err)
@@ -1455,17 +1507,56 @@ ipcMain.handle(
     }
   ) => {
     try {
+      const existing = db
+        .prepare('SELECT cover_path FROM tracks WHERE id = ?')
+        .get(trackData.id) as { cover_path?: string | null } | undefined
       const sets: string[] = []
       const vals: unknown[] = []
-      const fields = ['title', 'artist', 'album', 'lyrics', 'cover'] as const
-      for (const f of fields) {
+      const textFields = ['title', 'artist', 'album', 'lyrics'] as const
+      for (const f of textFields) {
         if (trackData[f] !== undefined) {
           sets.push(`${f} = ?`)
           vals.push(trackData[f])
         }
       }
+      let oldCoverToDelete: string | null = null
+      if (trackData.cover !== undefined) {
+        if (/^data:image\//i.test(trackData.cover)) {
+          const newName = await persistCoverDataUrl(trackData.id, trackData.cover)
+          if (newName) {
+            sets.push('cover = ?')
+            vals.push('')
+            sets.push('cover_path = ?')
+            vals.push(newName)
+            if (existing?.cover_path && existing.cover_path !== newName) {
+              oldCoverToDelete = existing.cover_path
+            }
+          } else {
+            sets.push('cover = ?')
+            vals.push(trackData.cover)
+            sets.push('cover_path = ?')
+            vals.push(null)
+            oldCoverToDelete = existing?.cover_path || null
+          }
+        } else if (trackData.cover === '') {
+          sets.push('cover = ?')
+          vals.push('')
+          sets.push('cover_path = ?')
+          vals.push(null)
+          oldCoverToDelete = existing?.cover_path || null
+        } else if (!/^omus-cover:\/\//i.test(trackData.cover)) {
+          sets.push('cover = ?')
+          vals.push(trackData.cover)
+          sets.push('cover_path = ?')
+          vals.push(null)
+          oldCoverToDelete = existing?.cover_path || null
+        }
+      }
       if (sets.length === 0) return false
       db.prepare(`UPDATE tracks SET ${sets.join(', ')} WHERE id = ?`).run(...vals, trackData.id)
+      if (oldCoverToDelete) {
+        await fs.unlink(path.join(COVERS_DIR, oldCoverToDelete)).catch(() => {})
+      }
       return true
     } catch {
       return false
@@ -1505,7 +1596,12 @@ ipcMain.handle('playlists:get', () => {
 })
 
 ipcMain.handle('playlists:create', (_, name: string) => {
-  const playlist = { id: `pl_${Date.now()}`, name, created_at: Date.now(), cover_type: 'auto' }
+  const playlist = {
+    id: `pl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    name,
+    created_at: Date.now(),
+    cover_type: 'auto'
+  }
   db.prepare(
     'INSERT INTO playlists (id, name, created_at, cover_type) VALUES (@id, @name, @created_at, @cover_type)'
   ).run(playlist)
@@ -1618,6 +1714,17 @@ ipcMain.handle('playlists:covers', () => {
   return map
 })
 
+ipcMain.handle('playlists:counts', () => {
+  const pls = db.prepare('SELECT id FROM playlists').all() as { id: string }[]
+  const rows = db
+    .prepare('SELECT playlist_id, COUNT(*) AS cnt FROM playlist_tracks GROUP BY playlist_id')
+    .all() as { playlist_id: string; cnt: number }[]
+  const map: Record<string, number> = {}
+  for (const pl of pls) map[pl.id] = 0
+  for (const r of rows) map[r.playlist_id] = r.cnt
+  return map
+})
+
 ipcMain.handle('playlists:export', async (event, playlistId: string) => {
   try {
     const pl = db.prepare('SELECT * FROM playlists WHERE id = ?').get(playlistId) as
@@ -1672,13 +1779,13 @@ ipcMain.handle('playlists:import-m3u', async (event) => {
       line = line.trim()
       if (!line || line.startsWith('#')) continue
       const resolved = path.isAbsolute(line) ? line : path.resolve(path.dirname(m3uPath), line)
-      if (AUDIO_EXTS.has(path.extname(resolved).toLowerCase())) {
+      if (MEDIA_EXTS.has(path.extname(resolved).toLowerCase())) {
         audioPaths.push(resolved)
       }
     }
 
     const playlist = {
-      id: `pl_${Date.now()}`,
+      id: `pl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       name: playlistName,
       created_at: Date.now(),
       cover_type: 'auto'
@@ -1691,9 +1798,10 @@ ipcMain.handle('playlists:import-m3u', async (event) => {
       let track = db.prepare('SELECT id FROM tracks WHERE filepath = ?').get(p) as
         { id: string } | undefined
       if (!track) {
-        const parsed = await parseAudioFile(p)
+        const parsed = await parseAudioFile(p, { skipCovers: true })
         if (parsed) {
-          const saved = await saveSingleTrack(parsed)
+          const coverPath = await persistCover(parsed.sourcePath, parsed.sourcePath)
+          const saved = await saveSingleTrack(parsed, coverPath)
           if (saved) track = { id: saved.id }
         }
       }
@@ -1721,7 +1829,7 @@ ipcMain.handle('settings:get', async () => {
 
 ipcMain.handle('settings:set', async (_, settings: unknown) => {
   try {
-    await fs.writeFile(SETTINGS_PATH, JSON.stringify(settings, null, 2), 'utf-8')
+    await writeSettingsAtomic(JSON.stringify(settings, null, 2))
     return true
   } catch {
     return false
@@ -1730,7 +1838,7 @@ ipcMain.handle('settings:set', async (_, settings: unknown) => {
 
 ipcMain.on('settings:set-sync', (_event, settings: unknown) => {
   try {
-    writeFileSync(SETTINGS_PATH, JSON.stringify(settings, null, 2), 'utf-8')
+    writeSettingsAtomicSync(JSON.stringify(settings, null, 2))
   } catch {
     /* non-fatal */
   }
@@ -1771,7 +1879,7 @@ ipcMain.handle('settings:import-config', async (event) => {
     const buf = await fs.readFile(filePaths[0])
     const settings = decodeOcfg(buf)
     if (!settings) return 'invalid'
-    await fs.writeFile(SETTINGS_PATH, JSON.stringify(settings, null, 2), 'utf-8')
+    await writeSettingsAtomic(JSON.stringify(settings, null, 2))
     logInfo(`Settings imported from ${filePaths[0]}`)
     return settings
   } catch (err) {
@@ -2028,6 +2136,9 @@ app.whenReady().then(async () => {
       if (!filePath) {
         return new Response('Not found', { status: 404 })
       }
+      if (!path.isAbsolute(filePath) || !MEDIA_EXTS.has(path.extname(filePath).toLowerCase())) {
+        return new Response('Forbidden', { status: 403 })
+      }
 
       const stat = await fs.stat(filePath)
       if (!stat.isFile()) {
@@ -2047,7 +2158,7 @@ app.whenReady().then(async () => {
         let start = match?.[1] && match[1] !== '' ? parseInt(match[1], 10) : 0
         let end = match?.[2] && match[2] !== '' ? parseInt(match[2], 10) : NaN
         if (isNaN(start) || start < 0) start = 0
-        if (isNaN(end) || end < start) end = size - 1
+        if (isNaN(end) || end < start || end >= size) end = size - 1
         if (start >= size) {
           return new Response(null, {
             status: 416,
@@ -2143,6 +2254,11 @@ app.on('will-quit', () => {
       /* non-fatal */
     }
     tray = null
+  }
+  try {
+    db?.close()
+  } catch {
+    /* non-fatal */
   }
 })
 

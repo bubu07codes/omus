@@ -133,7 +133,7 @@ export const PRESET_THEMES: Theme[] = [
 // Selector for interactive action buttons that can safely receive hover/active transforms without
 // distorting delicate controls (titlebar, left rail, segmented tabs, player controls, switches, cards).
 const BTN_ANIM_SEL =
-  'button:not(.title-bar-btn):not(.rail-btn):not(.sp-btn-icon):not(.sp-play-btn):not(.sp-heart-btn):not(.seg button):not(.switch-label):not(.home-tile):not(.row-action):not(.queue-btn):not(.pl-opt-row):not(.no-anim)'
+  'button:not(:disabled):not(.title-bar-btn):not(.rail-btn):not(.sp-btn-icon):not(.sp-play-btn):not(.sp-heart-btn):not(.seg button):not(.switch-label):not(.home-tile):not(.row-action):not(.queue-btn):not(.pl-opt-row):not(.menu-opt):not(.gs-item):not(.rail-pl-item):not(.settings-nav-btn):not(.ws-tab):not(.ws-dock-chip):not(.title-bar-logo):not(.title-bar-close):not(.no-anim)'
 export const PRESET_ANIMATIONS: AnimationPreset[] = [
   {
     id: 'off',
@@ -201,8 +201,8 @@ export const PRESET_ANIMATIONS: AnimationPreset[] = [
     uiTransition: 'all 0.2s ease',
     scrollBehavior: 'smooth',
     globalCss: `
-    [data-anim="glow"] ${BTN_ANIM_SEL}:hover { box-shadow: 0 0 12px var(--accent-alpha, rgba(255,255,255,0.15)); transform: translateY(-1px); }
-    [data-anim="glow"] .track-row[data-active="true"] { box-shadow: inset 2px 0 0 var(--accent); }
+    [data-anim="glow"] ${BTN_ANIM_SEL}:hover { box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 42%, transparent); transform: translateY(-1px); }
+    [data-anim="glow"] .track-row[data-active="true"] { box-shadow: inset 3px 0 0 var(--art-accent, var(--accent)); }
   `
   }
 ]

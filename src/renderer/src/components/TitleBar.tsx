@@ -40,6 +40,7 @@ export const TitleBar = memo(function TitleBar({
   return (
     <header
       className="title-bar"
+      style={IS_WINDOWS ? undefined : { overflow: 'hidden' }}
       onDoubleClick={(e) => {
         const target = e.target as HTMLElement
         if (
@@ -52,32 +53,34 @@ export const TitleBar = memo(function TitleBar({
         }
       }}
     >
-      <div
-        className="title-bar-logo"
-        onClick={() => onAbout?.()}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault()
-            onAbout?.()
-          }
-        }}
-        title="About omus"
-        role="button"
-        tabIndex={0}
-        data-no-drag="true"
-      >
-        <img
-          src={logoSvg}
-          alt="omus"
-          draggable={false}
-          onError={(e) => {
-            e.currentTarget.style.display = 'none'
-            const fb = e.currentTarget.nextElementSibling as HTMLElement
-            if (fb) fb.style.display = 'block'
+      {IS_WINDOWS && (
+        <div
+          className="title-bar-logo"
+          onClick={() => onAbout?.()}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault()
+              onAbout?.()
+            }
           }}
-        />
-        <span style={{ display: 'none', fontWeight: 800, fontSize: 18 }}>omus</span>
-      </div>
+          title="About omus"
+          role="button"
+          tabIndex={0}
+          data-no-drag="true"
+        >
+          <img
+            src={logoSvg}
+            alt="omus"
+            draggable={false}
+            onError={(e) => {
+              e.currentTarget.style.display = 'none'
+              const fb = e.currentTarget.nextElementSibling as HTMLElement
+              if (fb) fb.style.display = 'block'
+            }}
+          />
+          <span style={{ display: 'none', fontWeight: 800, fontSize: 18 }}>omus</span>
+        </div>
+      )}
 
       {IS_WINDOWS && center && <div className="title-bar-center">{center}</div>}
 

@@ -21,6 +21,24 @@ interface SearchSection {
   items: SearchItem[]
 }
 
+function SearchThumb({ item }: { item: SearchItem }): React.ReactElement {
+  if (item.cover) {
+    return (
+      <span className="gs-thumb">
+        <img src={item.cover} alt="" />
+      </span>
+    )
+  }
+  return (
+    <span className="gs-thumb">
+      {item.type === 'track' && <Music size={16} />}
+      {item.type === 'artist' && <Mic2 size={16} />}
+      {item.type === 'album' && <Disc3 size={16} />}
+      {item.type === 'playlist' && <ListMusic size={16} />}
+    </span>
+  )
+}
+
 export interface GlobalSearchProps {
   tracks: Track[]
   playlists: Playlist[]
@@ -111,7 +129,9 @@ export const GlobalSearch = memo(function GlobalSearch({
       const artist = (t.artist || '').trim() || 'Unknown Artist'
       const album = (t.album || '').trim()
       const hasNamedAlbum = Boolean(album) && album.toLowerCase() !== 'unknown album'
-      const key = hasNamedAlbum ? `album:${album.toLowerCase()}` : `unknown:${artist.toLowerCase()}`
+      const key = hasNamedAlbum
+        ? `album:${album.toLowerCase()}`
+        : `unknown:${artist.toLowerCase()}│Unknown Album`
       const entry = albumMap.get(key)
       if (entry) {
         entry.count++
@@ -167,10 +187,11 @@ export const GlobalSearch = memo(function GlobalSearch({
   }, [query, tracks, playlists])
   const flatItems = useMemo(() => sections.flatMap((s) => s.items), [sections])
 
-  // Focus global search with Ctrl+K / Cmd+K
+  // Focus global search with Ctrl+K / Cmd+K (ignored if a blocking modal is open)
   useEffect(() => {
     const onGlobalKey = (e: KeyboardEvent): void => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        if (document.querySelector('.modal-overlay, .about-overlay')) return
         e.preventDefault()
         setOpen(true)
         requestAnimationFrame(() => inputRef.current?.focus())
@@ -234,25 +255,8 @@ export const GlobalSearch = memo(function GlobalSearch({
     }
   }
 
-  const Thumb = ({ item }: { item: SearchItem }): React.ReactElement => {
-    if (item.cover) {
-      return (
-        <span className="gs-thumb">
-          <img src={item.cover} alt="" />
-        </span>
-      )
-    }
-    return (
-      <span className="gs-thumb">
-        {item.type === 'track' && <Music size={16} />}
-        {item.type === 'artist' && <Mic2 size={16} />}
-        {item.type === 'album' && <Disc3 size={16} />}
-        {item.type === 'playlist' && <ListMusic size={16} />}
-      </span>
-    )
-  }
-
   const visible = open && query.trim().length > 0
+  let runningIdx = 0
 
   return (
     <div className="gs-root" ref={rootRef}>
@@ -293,22 +297,25 @@ export const GlobalSearch = memo(function GlobalSearch({
           {sections.map((section) => (
             <div key={section.label} className="gs-group">
               <div className="gs-label">{section.label}</div>
-              {section.items.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className="gs-item"
-                  data-active={flatItems.indexOf(item) === activeIdx}
-                  onMouseEnter={() => setActiveIdx(flatItems.indexOf(item))}
-                  onClick={() => selectItem(item)}
-                >
-                  <Thumb item={item} />
-                  <span className="gs-item-main">
-                    <span className="gs-item-title">{item.title}</span>
-                    <span className="gs-item-sub">{item.sub}</span>
-                  </span>
-                </button>
-              ))}
+              {section.items.map((item) => {
+                const idx = runningIdx++
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="gs-item"
+                    data-active={idx === activeIdx}
+                    onMouseEnter={() => setActiveIdx(idx)}
+                    onClick={() => selectItem(item)}
+                  >
+                    <SearchThumb item={item} />
+                    <span className="gs-item-main">
+                      <span className="gs-item-title">{item.title}</span>
+                      <span className="gs-item-sub">{item.sub}</span>
+                    </span>
+                  </button>
+                )
+              })}
             </div>
           ))}
           {flatItems.length === 0 && <div className="gs-empty">No matches for “{query}”</div>}

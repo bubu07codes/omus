@@ -78,21 +78,65 @@ function relativeLuminance(c: RGB): number {
   return (0.299 * c.r + 0.587 * c.g + 0.114 * c.b) / 255
 }
 
+function hexToRgbOrNull(raw: string): RGB | null {
+  const s = raw.trim()
+  const hex3 = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(s)
+  if (hex3) {
+    return {
+      r: parseInt(hex3[1] + hex3[1], 16),
+      g: parseInt(hex3[2] + hex3[2], 16),
+      b: parseInt(hex3[3] + hex3[3], 16)
+    }
+  }
+  const hex6 = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(s)
+  if (hex6) {
+    return {
+      r: parseInt(hex6[1], 16),
+      g: parseInt(hex6[2], 16),
+      b: parseInt(hex6[3], 16)
+    }
+  }
+  const rgbm = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(s)
+  if (rgbm) {
+    return { r: Number(rgbm[1]), g: Number(rgbm[2]), b: Number(rgbm[3]) }
+  }
+  return null
+}
+
 function wrapCanvasText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
   const words = text.trim().split(/\s+/).filter(Boolean)
   if (words.length === 0) return []
+  const splitLongWord = (word: string): string[] => {
+    if (ctx.measureText(word).width <= maxWidth) return [word]
+    const chunks: string[] = []
+    let buf = ''
+    for (const ch of word) {
+      const next = buf + ch
+      if (buf && ctx.measureText(next).width > maxWidth) {
+        chunks.push(buf)
+        buf = ch
+      } else {
+        buf = next
+      }
+    }
+    if (buf) chunks.push(buf)
+    return chunks
+  }
+
   const out: string[] = []
-  let current = words[0]
-  for (let i = 1; i < words.length; i++) {
-    const candidate = `${current} ${words[i]}`
-    if (ctx.measureText(candidate).width <= maxWidth) {
-      current = candidate
-    } else {
-      out.push(current)
-      current = words[i]
+  let current = ''
+  for (const rawWord of words) {
+    for (const part of splitLongWord(rawWord)) {
+      const candidate = current ? `${current} ${part}` : part
+      if (!current || ctx.measureText(candidate).width <= maxWidth) {
+        current = candidate
+      } else {
+        out.push(current)
+        current = part
+      }
     }
   }
-  out.push(current)
+  if (current) out.push(current)
   return out
 }
 
@@ -153,10 +197,23 @@ const LyricsShareModalInner: React.FC<
 > = ({ onClose, track, lines, activeIndex, addToast }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
+  const coverImgRef = useRef<{ src: string; img: HTMLImageElement } | null>(null)
   const [step, setStep] = useState<'pick' | 'preview'>('pick')
   const [swatch, setSwatch] = useState<CardSwatchId>('theme')
   const [copied, setCopied] = useState(false)
   const [coverPalette, setCoverPalette] = useState<RGB>({ r: 74, g: 136, b: 148 })
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [onClose])
 
   const nonEmptyLines = useMemo(
     () =>
@@ -226,7 +283,6 @@ const LyricsShareModalInner: React.FC<
     const renderCard = (coverImg: HTMLImageElement | null): void => {
       if (cancelled) return
       const dominant = coverImg ? extractCoverColor(coverImg) : { r: 74, g: 136, b: 148 }
-      if (coverImg) setCoverPalette(dominant)
 
       const W = 1080
       const H = 1080
@@ -240,6 +296,8 @@ const LyricsShareModalInner: React.FC<
       const themeFg = rootStyle.getPropertyValue('--text-primary').trim() || '#f8fafc'
       const themeMuted =
         rootStyle.getPropertyValue('--text-secondary').trim() || 'rgba(248,250,252,0.68)'
+      const parsedThemeBg = hexToRgbOrNull(themeBg) || hexToRgbOrNull(themeCanvas)
+      const isThemeLight = parsedThemeBg ? relativeLuminance(parsedThemeBg) > 0.52 : false
 
       let outerTop = themeCanvas
       let outerBottom = themeBg
@@ -248,7 +306,7 @@ const LyricsShareModalInner: React.FC<
       let cardFg = themeFg
       let cardFgMuted = themeMuted
       let accentColor = themeAccent
-      let borderStroke = 'rgba(255, 255, 255, 0.14)'
+      let borderStroke = isThemeLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.14)'
       let logoAlpha = 0.52
 
       if (swatch === 'cover-tint') {
@@ -300,7 +358,7 @@ const LyricsShareModalInner: React.FC<
 
       if (coverImg && (swatch === 'cover-glow' || swatch === 'theme')) {
         ctx.save()
-        ctx.globalAlpha = swatch === 'cover-glow' ? 0.56 : 0.24
+        ctx.globalAlpha = swatch === 'cover-glow' ? 0.56 : isThemeLight ? 0.16 : 0.24
         ctx.filter = 'blur(56px) saturate(1.35)'
         const scale = Math.max(W / coverImg.width, H / coverImg.height) * 1.18
         const dw = coverImg.width * scale
@@ -308,7 +366,12 @@ const LyricsShareModalInner: React.FC<
         ctx.drawImage(coverImg, (W - dw) / 2, (H - dh) / 2, dw, dh)
         ctx.restore()
 
-        ctx.fillStyle = swatch === 'cover-glow' ? 'rgba(6, 7, 10, 0.42)' : 'rgba(6, 7, 10, 0.34)'
+        ctx.fillStyle =
+          swatch === 'cover-glow'
+            ? 'rgba(6, 7, 10, 0.42)'
+            : isThemeLight
+              ? 'rgba(255, 255, 255, 0.42)'
+              : 'rgba(6, 7, 10, 0.34)'
         ctx.fillRect(0, 0, W, H)
       }
 
@@ -412,7 +475,7 @@ const LyricsShareModalInner: React.FC<
       const maxTextW = cardW - innerPad * 2
       let fontSize = quoteLinesToDraw.length >= 4 ? 44 : quoteLinesToDraw.length === 3 ? 50 : 58
       let lineHeight = Math.round(fontSize * 1.24)
-      let blockGap = 20
+      let blockGap = Math.round(fontSize * 0.36)
 
       const measureTotalHeight = (fs: number): { blocks: string[][]; totalH: number } => {
         ctx.font = `800 ${fs}px "Plus Jakarta Sans", "Inter", "Segoe UI", system-ui, sans-serif`
@@ -429,14 +492,18 @@ const LyricsShareModalInner: React.FC<
       const maxZoneH = zoneBottom - zoneTop
 
       let measured = measureTotalHeight(fontSize)
-      while (measured.totalH > maxZoneH && fontSize > 28) {
-        fontSize -= 4
+      while (measured.totalH > maxZoneH && fontSize > 22) {
+        fontSize -= 2
         lineHeight = Math.round(fontSize * 1.24)
         blockGap = Math.round(fontSize * 0.36)
         measured = measureTotalHeight(fontSize)
       }
 
-      let cursorY = Math.round(zoneTop + (maxZoneH - measured.totalH) / 2)
+      let cursorY = Math.round(zoneTop + Math.max(0, (maxZoneH - measured.totalH) / 2))
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(contentX - 4, zoneTop - 4, maxTextW + 8, maxZoneH + 8)
+      ctx.clip()
       ctx.fillStyle = cardFg
       ctx.font = `800 ${fontSize}px "Plus Jakarta Sans", "Inter", "Segoe UI", system-ui, sans-serif`
       ctx.textBaseline = 'top'
@@ -447,6 +514,7 @@ const LyricsShareModalInner: React.FC<
         })
         cursorY += blockGap
       })
+      ctx.restore()
 
       // 5. Bottom corner: clean omus SVG logo only, blended into the corner
       const logoH = 38
@@ -457,11 +525,18 @@ const LyricsShareModalInner: React.FC<
     }
 
     if (track.cover) {
-      const img = new Image()
-      img.crossOrigin = 'anonymous'
-      img.onload = () => renderCard(img)
-      img.onerror = () => renderCard(null)
-      img.src = track.cover
+      if (coverImgRef.current?.src === track.cover) {
+        renderCard(coverImgRef.current.img)
+      } else {
+        const img = new Image()
+        img.crossOrigin = 'anonymous'
+        img.onload = () => {
+          coverImgRef.current = { src: track.cover, img }
+          renderCard(img)
+        }
+        img.onerror = () => renderCard(null)
+        img.src = track.cover
+      }
     } else {
       renderCard(null)
     }

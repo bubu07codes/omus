@@ -15,7 +15,7 @@ interface EqualizerModalProps {
   onPresetSelect: (presetId: string) => void
 }
 
-const formatDb = (v: number) => `${v > 0 ? '+' : ''}${v}`
+const formatDb = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(1)}`
 
 export function EqualizerModal({
   isOpen,

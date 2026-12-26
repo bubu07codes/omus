@@ -21,6 +21,8 @@ interface LyricsSyncModalProps {
   library: Track[]
   initialTrack: Track | null
   onSaveLyrics: (track: Track, lrc: string) => void
+  onPauseMain?: () => void
+  appVolume?: number
 }
 
 type SyncStep = 'setup' | 'record' | 'review'
@@ -60,7 +62,9 @@ export function LyricsSyncModal({
   onClose,
   library,
   initialTrack,
-  onSaveLyrics
+  onSaveLyrics,
+  onPauseMain,
+  appVolume = 1
 }: LyricsSyncModalProps) {
   const [wasOpen, setWasOpen] = useState(false)
   const [selectedTrackId, setSelectedTrackId] = useState<string>('')
@@ -73,6 +77,7 @@ export function LyricsSyncModal({
 
   // Record step state
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  const fetchReqRef = useRef(0)
   const [isAudioPlaying, setIsAudioPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
@@ -97,6 +102,7 @@ export function LyricsSyncModal({
     setTimestamps([])
     setGeneratedLrc('')
     setCurrentTime(0)
+    setDuration(0)
     setIsAudioPlaying(false)
   } else if (!isOpen && wasOpen) {
     setWasOpen(false)
@@ -150,6 +156,11 @@ export function LyricsSyncModal({
     setRawText(track.lyrics ? stripLrcToPlainText(track.lyrics) : '')
     setShowPicker(false)
     setFetchNote('')
+    setDuration(0)
+    setCurrentTime(0)
+    setTimestamps([])
+    setActiveLineIdx(0)
+    setGeneratedLrc('')
     setStep('setup')
   }
 
@@ -161,19 +172,20 @@ export function LyricsSyncModal({
   const buildLrcFromTimestamps = useCallback(
     (stamps: (number | null)[]): string => {
       let lastTime = 0
+      const maxDur = duration > 0 ? duration : Infinity
       return lines
         .map((line, i) => {
           const t = stamps[i]
           if (typeof t === 'number' && Number.isFinite(t)) {
-            lastTime = Math.max(0, t)
+            lastTime = Math.min(maxDur, Math.max(0, t))
           } else {
-            lastTime += 2.5
+            lastTime = Math.min(maxDur, lastTime + 2.5)
           }
           return `[${formatLrcTimestamp(lastTime)}] ${line}`
         })
         .join('\n')
     },
-    [lines]
+    [duration, lines]
   )
 
   const finishRecording = useCallback(
@@ -234,12 +246,13 @@ export function LyricsSyncModal({
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [handleClose, handleStampLine, handleUndoStamp, isOpen, step])
 
-  // Keep playback rate synced to audio element
+  // Keep playback rate and volume synced to audio element
   useEffect(() => {
     if (audioRef.current) {
       audioRef.current.playbackRate = playbackRate
+      audioRef.current.volume = Math.max(0, Math.min(1, appVolume))
     }
-  }, [playbackRate, step, mediaUrl])
+  }, [appVolume, playbackRate, step, mediaUrl])
 
   // Pause audio whenever leaving record step or closing
   useEffect(() => {
@@ -255,13 +268,16 @@ export function LyricsSyncModal({
     if (!selectedTrack) return
     const q = `${selectedTrack.artist || ''} ${selectedTrack.title}`.trim()
     if (!q) return
+    const reqId = ++fetchReqRef.current
     setIsFetchingOnline(true)
     setFetchNote('')
     try {
       const url = `https://lrclib.net/api/search?q=${encodeURIComponent(q)}`
       const res = await fetch(url, { headers: { 'Lrclib-Client': 'omus v2.0.0' } })
+      if (fetchReqRef.current !== reqId) return
       if (!res.ok) throw new Error('HTTP error')
       const data = await res.json()
+      if (fetchReqRef.current !== reqId) return
       if (Array.isArray(data) && data.length > 0) {
         const match = data.find((r) => r.plainLyrics || r.syncedLyrics)
         const text =
@@ -276,14 +292,15 @@ export function LyricsSyncModal({
         setFetchNote('No lyrics found online for this track.')
       }
     } catch {
-      setFetchNote("Couldn't reach the lyrics server.")
+      if (fetchReqRef.current === reqId) setFetchNote("Couldn't reach the lyrics server.")
     } finally {
-      setIsFetchingOnline(false)
+      if (fetchReqRef.current === reqId) setIsFetchingOnline(false)
     }
   }
 
   const startRecording = () => {
     if (!selectedTrack || lines.length === 0) return
+    onPauseMain?.()
     setTimestamps(new Array(lines.length).fill(null))
     setActiveLineIdx(0)
     setCurrentTime(0)
@@ -291,10 +308,20 @@ export function LyricsSyncModal({
     requestAnimationFrame(() => {
       const el = audioRef.current
       if (!el) return
+      el.volume = Math.max(0, Math.min(1, appVolume))
       el.currentTime = 0
       el.playbackRate = playbackRate
       void el.play().catch(() => {})
     })
+  }
+
+  const resumeOrStartRecordStep = () => {
+    if (timestamps.length === lines.length && timestamps.some((t) => t !== null)) {
+      onPauseMain?.()
+      setStep('record')
+      return
+    }
+    startRecording()
   }
 
   const toggleAudioPlay = () => {
@@ -323,8 +350,15 @@ export function LyricsSyncModal({
     URL.revokeObjectURL(url)
   }
 
+  const hasRecordedProgress = step === 'record' || timestamps.some((t) => t !== null)
+
   return (
-    <div className="modal-overlay" onClick={handleClose}>
+    <div
+      className="modal-overlay"
+      onClick={() => {
+        if (!hasRecordedProgress) handleClose()
+      }}
+    >
       <div className="modal" style={{ maxWidth: 740 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -371,7 +405,7 @@ export function LyricsSyncModal({
             <button
               data-active={step === 'record'}
               disabled={!selectedTrack || lines.length === 0}
-              onClick={startRecording}
+              onClick={resumeOrStartRecordStep}
             >
               2. Time Lyrics
             </button>

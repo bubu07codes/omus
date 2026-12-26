@@ -71,6 +71,7 @@ export interface CustomAPI {
   reorderPlaylistTracks: (playlistId: string, trackIds: string[]) => Promise<boolean>
   updatePlaylist: (playlistId: string, data: Record<string, unknown>) => Promise<boolean>
   getPlaylistCovers: () => Promise<Record<string, string[]>>
+  getPlaylistCounts?: () => Promise<Record<string, number>>
   exportPlaylist: (playlistId: string) => Promise<boolean>
   importPlaylist: () => Promise<Playlist | null>
   getSettings: () => Promise<unknown>

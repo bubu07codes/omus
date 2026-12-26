@@ -9,6 +9,7 @@ import React, {
 } from 'react'
 import { installSlidingIndicators } from './utils/slidingIndicators'
 import { installCustomTooltips } from './utils/customTooltips'
+import { installNiceTyping, type NiceTypingIntensity } from './utils/niceTyping'
 import { LaunchSplash } from './components/LaunchSplash'
 import { LAUNCH_ANIM_OPTIONS, type LaunchAnimMode } from './constants/launchAnims'
 import { TAB_ANIM_OPTIONS, type TabAnimMode } from './constants/tabAnims'
@@ -221,6 +222,7 @@ interface SavedSettings {
   lastPositionSecs?: number
   playCounts?: Record<string, number>
   recentlyPlayed?: string[]
+  playHistory?: Record<string, PlayHistoryEntry>
   railCollapsed?: boolean
   railWidth?: number
   globalSearchEnabled?: boolean
@@ -229,6 +231,9 @@ interface SavedSettings {
   experimental3dButtons?: boolean
   launchAnim?: LaunchAnimMode
   tabAnim?: TabAnimMode
+  showTooltipShortcuts?: boolean
+  niceTyping?: boolean
+  niceTypingIntensity?: NiceTypingIntensity
   onboardingDone?: boolean
   watchedFolders?: string[]
   dockOpen?: boolean
@@ -470,6 +475,7 @@ export default function App() {
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null)
   const [playlistTracks, setPlaylistTracks] = useState<Track[]>([])
   const [playlistCovers, setPlaylistCovers] = useState<Record<string, string[]>>({})
+  const [playlistCounts, setPlaylistCounts] = useState<Record<string, number>>({})
   const [isAddTracksOpen, setIsAddTracksOpen] = useState(false)
   const [addSearch, setAddSearch] = useState('')
   const [addSelection, setAddSelection] = useState<Set<string>>(new Set())
@@ -478,6 +484,12 @@ export default function App() {
   // ---- Queue state ----
   const [queue, setQueue] = useState<Track[]>([])
   const [currentIndex, setCurrentIndex] = useState<number | null>(null)
+  const queueRef = useRef(queue)
+  const currentIndexRef = useRef(currentIndex)
+  useEffect(() => {
+    queueRef.current = queue
+    currentIndexRef.current = currentIndex
+  })
 
   // ---- Views & Navigation ----
   const [view, setView] = useState<
@@ -694,11 +706,6 @@ export default function App() {
   const [selectedSmartPlaylistId, setSelectedSmartPlaylistId] = useState<SmartPlaylistId | null>(
     null
   )
-  // In-Home album / artist detail navigation (e.g. clicking an album tile on
-  // the Home grid swaps the grid for this album's / artist's dedicated view).
-  const [homeDetail, setHomeDetail] = useState<
-    { kind: 'album'; key: string } | { kind: 'artist'; name: string } | null
-  >(null)
   const [songTransitionEnabled, setSongTransitionEnabled] = useState(true)
   const [songTransitionDuration, setSongTransitionDuration] = useState(1.5)
   const [gaplessEnabled, setGaplessEnabled] = useState(true)
@@ -714,6 +721,21 @@ export default function App() {
       return localStorage.getItem('omus.showTooltipShortcuts') !== 'false'
     } catch {
       return true
+    }
+  })
+  const [niceTyping, setNiceTyping] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('omus.niceTyping') !== 'false'
+    } catch {
+      return true
+    }
+  })
+  const [niceTypingIntensity, setNiceTypingIntensity] = useState<NiceTypingIntensity>(() => {
+    try {
+      const saved = localStorage.getItem('omus.niceTypingIntensity')
+      return saved === 'subtle' || saved === 'playful' ? saved : 'normal'
+    } catch {
+      return 'normal'
     }
   })
   const [minimizeToTray, setMinimizeToTray] = useState<boolean>(() => {
@@ -746,9 +768,24 @@ export default function App() {
   const [showOnboarding, setShowOnboarding] = useState(false)
   const [onboardingDone, setOnboardingDone] = useState(false)
   const [isFullscreenCover, setIsFullscreenCover] = useState(false)
+  const [isFullscreenClosing, setIsFullscreenClosing] = useState(false)
+  const fsCloseTimerRef = useRef<number | null>(null)
+  useEffect(() => {
+    if (!isFullscreenCover && fsCloseTimerRef.current) {
+      window.clearTimeout(fsCloseTimerRef.current)
+      fsCloseTimerRef.current = null
+    }
+    return () => {
+      if (fsCloseTimerRef.current) {
+        window.clearTimeout(fsCloseTimerRef.current)
+        fsCloseTimerRef.current = null
+      }
+    }
+  }, [isFullscreenCover])
   const openArtistPage = useCallback((name?: string | null) => {
     const clean = (name || '').trim()
     if (!clean) return
+    setIsFullscreenClosing(false)
     setIsFullscreenCover(false)
     setSelectedArtist(clean)
   }, [])
@@ -832,6 +869,7 @@ export default function App() {
     // Hide empty sections (unless the section has no .settings-row children at all)
     document.querySelectorAll('.settings-section').forEach((sec) => {
       const el = sec as HTMLElement
+      const cat = el.closest('.settings-cat') as HTMLElement | null
       if (tokens.length === 0) {
         el.dataset.searchHide = 'false'
         return
@@ -840,8 +878,13 @@ export default function App() {
       if (count !== undefined) {
         el.dataset.searchHide = count > 0 ? 'false' : 'true'
       } else {
-        const text = (el.textContent || '').toLowerCase()
-        el.dataset.searchHide = tokens.every((tok) => text.includes(tok)) ? 'false' : 'true'
+        const catHeading = cat?.querySelector('.settings-cat-title, h2, h3')?.textContent || ''
+        const text = `${el.textContent || ''} ${catHeading}`.toLowerCase()
+        const show = tokens.every((tok) => text.includes(tok))
+        el.dataset.searchHide = show ? 'false' : 'true'
+        if (cat && show) {
+          visiblePerCat.set(cat, (visiblePerCat.get(cat) || 0) + 1)
+        }
       }
     })
 
@@ -867,6 +910,7 @@ export default function App() {
   // ---- Playlist editing ----
   const [newPlaylistName, setNewPlaylistName] = useState('')
   const [isRenaming, setIsRenaming] = useState(false)
+  const cancelRenameRef = useRef(false)
   const [renameValue, setRenameValue] = useState('')
   const [optionsOpen, setOptionsOpen] = useState(false)
   const [playlistSort, setPlaylistSort] = useState<SortConfig>({ key: 'default', dir: 'asc' })
@@ -1012,6 +1056,7 @@ export default function App() {
   }, [tabAnim])
   useEffect(() => installSlidingIndicators(), [])
   useEffect(() => installCustomTooltips(), [])
+  useEffect(() => installNiceTyping(), [])
   const clampFrameGap = (v: number): number => Math.min(20, Math.max(0, Math.round(v)))
   const clampUiScale = (v: number): number =>
     Math.min(1.6, Math.max(0.7, Math.round(v * 100) / 100))
@@ -1132,8 +1177,22 @@ export default function App() {
     }
   }, [])
 
+  const contentRef = useRef<HTMLElement>(null)
+  const tabStageRef = useRef<HTMLDivElement>(null)
+  const tabAnimInstanceRef = useRef<Animation | null>(null)
+  const tabScrollRef = useRef<Map<string, number>>(new Map())
+  const tabAnimRef = useRef(tabAnim)
+  const tabSwitchDirRef = useRef(tabSwitchDir)
+  useEffect(() => {
+    tabAnimRef.current = tabAnim
+    tabSwitchDirRef.current = tabSwitchDir
+  })
+
   const navigateView = useCallback(
     (v: AppView) => {
+      if (contentRef.current) {
+        tabScrollRef.current.set(`${activeTabId}:${view}`, contentRef.current.scrollTop)
+      }
       setSelectedArtist(null)
       setView(v)
       setTabs((prev) =>
@@ -1144,13 +1203,13 @@ export default function App() {
                 view: v,
                 label: viewLabelFor(v),
                 playlistId: v === 'playlists' ? t.playlistId : null,
-                homeDetail: v === 'home' ? t.homeDetail : null
+                homeDetail: null
               }
             : t
         )
       )
     },
-    [activeTabId, viewLabelFor]
+    [activeTabId, view, viewLabelFor]
   )
 
   const handleSelectTab = useCallback(
@@ -1161,13 +1220,13 @@ export default function App() {
       const target = targetIdx >= 0 ? tabs[targetIdx] : undefined
       if (!target) return
       if (contentRef.current) {
-        tabScrollRef.current.set(activeTabId, contentRef.current.scrollTop)
+        tabScrollRef.current.set(`${activeTabId}:${view}`, contentRef.current.scrollTop)
       }
+      setSelectedArtist(null)
       setTabSwitchDir(targetIdx > currentIdx ? 'right' : 'left')
       setTabAnimKey((k) => k + 1)
       setActiveTabId(tabId)
       setView(target.view)
-      setHomeDetail(target.homeDetail ?? null)
       if (target.view === 'playlists' && target.playlistId) {
         setSelectedPlaylistId(target.playlistId)
         void window.api.getPlaylistTracks(target.playlistId).then(setPlaylistTracks)
@@ -1176,104 +1235,95 @@ export default function App() {
         setPlaylistTracks([])
       }
     },
-    [tabs, activeTabId]
+    [tabs, activeTabId, view]
   )
-
-  const contentRef = useRef<HTMLElement>(null)
-  const tabStageRef = useRef<HTMLDivElement>(null)
-  const tabAnimInstanceRef = useRef<Animation | null>(null)
-  const tabScrollRef = useRef<Map<string, number>>(new Map())
 
   useLayoutEffect(() => {
     const el = contentRef.current
     if (!el) return
-    el.scrollTo(0, tabScrollRef.current.get(activeTabId) ?? 0)
+    el.scrollTo(0, tabScrollRef.current.get(`${activeTabId}:${view}`) ?? 0)
   }, [activeTabId, view])
 
   useLayoutEffect(() => {
     const stage = tabStageRef.current
-    if (!stage || tabAnimKey === 0 || tabAnim === 'off' || tabSwitchDir === 'none') return
+    const animMode = tabAnimRef.current
+    const dir = tabSwitchDirRef.current
+    if (!stage || tabAnimKey === 0 || animMode === 'off' || dir === 'none') return
     if (document.documentElement.classList.contains('is-window-resizing')) return
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
 
     tabAnimInstanceRef.current?.cancel()
-    stage.style.opacity = '0'
+    const dirSign = dir === 'left' ? -1 : 1
+    let keyframes: Keyframe[]
+    let duration = 220
+    let easing = 'cubic-bezier(0.16, 1, 0.3, 1)'
 
-    let cancelled = false
-    const raf = window.requestAnimationFrame(() => {
-      if (cancelled) return
-      stage.style.opacity = ''
-      const dirSign = tabSwitchDir === 'left' ? -1 : 1
-      let keyframes: Keyframe[]
-      let duration = 230
-      let easing = 'cubic-bezier(0.16, 1, 0.3, 1)'
-
-      switch (tabAnim) {
-        case 'slide':
-          keyframes = [
-            { opacity: 0, transform: `translate3d(${22 * dirSign}px, 0, 0)` },
-            { opacity: 1, transform: 'translate3d(0, 0, 0)' }
-          ]
-          break
-        case 'rise':
-          keyframes = [
-            { opacity: 0, transform: 'translate3d(0, 14px, 0)' },
-            { opacity: 1, transform: 'translate3d(0, 0, 0)' }
-          ]
-          break
-        case 'zoom':
-          keyframes = [
-            { opacity: 0, transform: 'scale(0.978)' },
-            { opacity: 1, transform: 'scale(1)' }
-          ]
-          duration = 210
-          break
-        case 'blur':
-          keyframes = [
-            { opacity: 0, filter: 'blur(4px)', transform: 'scale(0.99)' },
-            { opacity: 1, filter: 'blur(0px)', transform: 'scale(1)' }
-          ]
-          duration = 240
-          break
-        case 'fade':
-        default:
-          keyframes = [{ opacity: 0 }, { opacity: 1 }]
-          duration = 150
-          easing = 'ease-out'
-          break
-      }
-
-      tabAnimInstanceRef.current = stage.animate(keyframes, {
-        duration,
-        easing,
-        fill: 'none'
-      })
-    })
-
-    return () => {
-      cancelled = true
-      window.cancelAnimationFrame(raf)
-      stage.style.opacity = ''
+    switch (animMode) {
+      case 'slide':
+        keyframes = [
+          { opacity: 0, transform: `translate3d(${22 * dirSign}px, 0, 0)` },
+          { opacity: 1, transform: 'translate3d(0, 0, 0)' }
+        ]
+        break
+      case 'rise':
+        keyframes = [
+          { opacity: 0, transform: 'translate3d(0, 14px, 0)' },
+          { opacity: 1, transform: 'translate3d(0, 0, 0)' }
+        ]
+        break
+      case 'zoom':
+        keyframes = [
+          { opacity: 0, transform: 'scale(0.978)' },
+          { opacity: 1, transform: 'scale(1)' }
+        ]
+        duration = 200
+        break
+      case 'blur':
+        keyframes = [
+          { opacity: 0, filter: 'blur(4px)', transform: 'scale(0.99)' },
+          { opacity: 1, filter: 'blur(0px)', transform: 'scale(1)' }
+        ]
+        duration = 230
+        break
+      case 'fade':
+      default:
+        keyframes = [{ opacity: 0 }, { opacity: 1 }]
+        duration = 140
+        easing = 'ease-out'
+        break
     }
-  }, [tabAnimKey, tabAnim, tabSwitchDir])
+
+    tabAnimInstanceRef.current = stage.animate(keyframes, {
+      duration,
+      easing,
+      fill: 'none'
+    })
+  }, [tabAnimKey])
 
   const handleCloseTab = useCallback(
     (tabId: string) => {
       if (tabs.length <= 1) return
-      tabScrollRef.current.delete(tabId)
+      const prefix = `${tabId}:`
+      for (const k of Array.from(tabScrollRef.current.keys())) {
+        if (k.startsWith(prefix)) tabScrollRef.current.delete(k)
+      }
       const idx = tabs.findIndex((t) => t.id === tabId)
       const nextTabs = tabs.filter((t) => t.id !== tabId)
       setTabs(nextTabs)
       if (tabId === activeTabId) {
         const fallback = nextTabs[Math.max(0, idx - 1)] || nextTabs[0]
         if (fallback) {
+          setSelectedArtist(null)
           setTabSwitchDir('left')
           setTabAnimKey((k) => k + 1)
           setActiveTabId(fallback.id)
           setView(fallback.view)
-          setHomeDetail(fallback.homeDetail ?? null)
           if (fallback.view === 'playlists' && fallback.playlistId) {
             setSelectedPlaylistId(fallback.playlistId)
             void window.api.getPlaylistTracks(fallback.playlistId).then(setPlaylistTracks)
+          } else if (fallback.view === 'playlists') {
+            setSelectedPlaylistId(null)
+            setPlaylistTracks([])
           }
         }
       }
@@ -1284,22 +1334,22 @@ export default function App() {
   const handleNewTab = useCallback(
     (initialView: AppView = 'home') => {
       if (contentRef.current) {
-        tabScrollRef.current.set(activeTabId, contentRef.current.scrollTop)
+        tabScrollRef.current.set(`${activeTabId}:${view}`, contentRef.current.scrollTop)
       }
       const id = `tab_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
       const newTab: WorkspaceTab = { id, view: initialView, label: viewLabelFor(initialView) }
+      setSelectedArtist(null)
       setTabs((prev) => [...prev, newTab])
       setTabSwitchDir('right')
       setTabAnimKey((k) => k + 1)
       setActiveTabId(id)
       setView(initialView)
-      setHomeDetail(null)
       if (initialView === 'playlists') {
         setSelectedPlaylistId(null)
         setPlaylistTracks([])
       }
     },
-    [activeTabId, viewLabelFor]
+    [activeTabId, view, viewLabelFor]
   )
 
   const handleToggleDock = useCallback(
@@ -1464,6 +1514,17 @@ export default function App() {
       /* ignore */
     }
   }, [showTooltipShortcuts])
+
+  useEffect(() => {
+    document.documentElement.dataset.niceTyping = String(niceTyping)
+    document.documentElement.dataset.niceTypingIntensity = niceTypingIntensity
+    try {
+      localStorage.setItem('omus.niceTyping', String(niceTyping))
+      localStorage.setItem('omus.niceTypingIntensity', niceTypingIntensity)
+    } catch {
+      /* ignore */
+    }
+  }, [niceTyping, niceTypingIntensity])
 
   useEffect(() => {
     try {
@@ -1712,18 +1773,37 @@ export default function App() {
 
   // Opening / closing the fullscreen view resets its chrome so it always starts
   // hidden at rest and never leaks a pending hide-timer between sessions.
-  const toggleFullscreen = (): void => {
+  const closeFullscreen = useCallback((): void => {
+    clearFsHideTimer()
+    setFsUiVisible(false)
+    if (!isFullscreenCover) {
+      setIsFullscreenClosing(false)
+      return
+    }
+    setIsFullscreenClosing(true)
+    if (fsCloseTimerRef.current) window.clearTimeout(fsCloseTimerRef.current)
+    fsCloseTimerRef.current = window.setTimeout(() => {
+      fsCloseTimerRef.current = null
+      setIsFullscreenClosing(false)
+      setIsFullscreenCover(false)
+    }, 220)
+  }, [isFullscreenCover])
+
+  const toggleFullscreen = useCallback((): void => {
     clearFsHideTimer()
     setFsUiVisible(false)
     setTrackSlideDir('none')
-    setIsFullscreenCover((v) => !v)
-  }
-
-  const closeFullscreen = (): void => {
-    clearFsHideTimer()
-    setFsUiVisible(false)
-    setIsFullscreenCover(false)
-  }
+    if (isFullscreenCover && !isFullscreenClosing) {
+      closeFullscreen()
+    } else {
+      if (fsCloseTimerRef.current) {
+        window.clearTimeout(fsCloseTimerRef.current)
+        fsCloseTimerRef.current = null
+      }
+      setIsFullscreenClosing(false)
+      setIsFullscreenCover(true)
+    }
+  }, [isFullscreenCover, isFullscreenClosing, closeFullscreen])
 
   // ---- Mini player mode ----
   // Dock/undock the window. The main process shrinks the window to an
@@ -1735,8 +1815,12 @@ export default function App() {
       return
     }
     // Never leave the fullscreen now-playing view open inside the tiny window.
-    // (Inlined closeFullscreen so the callback keeps a clean, stable dep list.)
     clearFsHideTimer()
+    if (fsCloseTimerRef.current) {
+      window.clearTimeout(fsCloseTimerRef.current)
+      fsCloseTimerRef.current = null
+    }
+    setIsFullscreenClosing(false)
     setFsUiVisible(false)
     setIsFullscreenCover(false)
     setIsMini(true)
@@ -1848,8 +1932,8 @@ export default function App() {
 
   // ----- Auto-fetch lyrics when a track has none (toggleable in Settings) -----
   const maybeAutoFetchLyrics = useCallback(
-    (track: Track) => {
-      if (autoFetchLyrics && track && !(track.lyrics || '').trim()) {
+    (track: Track, enabledOverride?: boolean) => {
+      if ((enabledOverride ?? autoFetchLyrics) && track && !(track.lyrics || '').trim()) {
         fetchLyricsFromOnline(track).then((lrc) => {
           if (lrc) persistLyrics(track, lrc)
         })
@@ -1886,9 +1970,10 @@ export default function App() {
 
   // ----- Load track at index -----
   const loadAndPlayIndex = useCallback(
-    async (index: number, customQueue?: Track[]) => {
+    async (index: number, customQueue?: Track[], keepSlideDir = false) => {
       const targetQueue = customQueue || queue
       if (index < 0 || index >= targetQueue.length) return
+      if (!keepSlideDir) setTrackSlideDir('none')
       if (customQueue) setQueue(customQueue)
 
       const track = targetQueue[index]
@@ -1906,7 +1991,7 @@ export default function App() {
   const advanceToNext = useCallback(() => {
     if (currentIndex === null || queue.length === 0) return
     if (repeatMode === 'one') {
-      loadAndPlayIndex(currentIndex)
+      loadAndPlayIndex(currentIndex, undefined, true)
       return
     }
     setTrackSlideDir('next')
@@ -1917,13 +2002,13 @@ export default function App() {
       }
       let nextIdx = Math.floor(Math.random() * queue.length)
       while (nextIdx === currentIndex) nextIdx = Math.floor(Math.random() * queue.length)
-      loadAndPlayIndex(nextIdx)
+      loadAndPlayIndex(nextIdx, undefined, true)
       return
     }
     const nextIdx = currentIndex + 1
     if (nextIdx >= queue.length) {
       if (repeatMode === 'all') {
-        loadAndPlayIndex(0)
+        loadAndPlayIndex(0, undefined, true)
         return
       }
       if (autoContinue && currentTrack && library.length > 1) {
@@ -1931,13 +2016,13 @@ export default function App() {
         const similar = pickSimilarTracks(currentTrack, library, excludeIds, playCounts, 8)
         if (similar.length > 0) {
           const nextQueue = [...queue, ...similar]
-          loadAndPlayIndex(queue.length, nextQueue)
+          loadAndPlayIndex(queue.length, nextQueue, true)
           addToast('Auto-Continue', `Queued ${similar.length} similar tracks`, 'info')
         }
       }
       return
     }
-    loadAndPlayIndex(nextIdx)
+    loadAndPlayIndex(nextIdx, undefined, true)
   }, [
     currentIndex,
     queue,
@@ -1955,7 +2040,7 @@ export default function App() {
     setTrackSlideDir('next')
     if (currentIndex === null || queue.length === 0) return
     if (repeatMode === 'one') {
-      loadAndPlayIndex(currentIndex)
+      loadAndPlayIndex(currentIndex, undefined, true)
       return
     }
     if (shuffleOn && queue.length > 1) {
@@ -1965,13 +2050,13 @@ export default function App() {
       }
       let nextIdx = Math.floor(Math.random() * queue.length)
       while (nextIdx === currentIndex) nextIdx = Math.floor(Math.random() * queue.length)
-      loadAndPlayIndex(nextIdx)
+      loadAndPlayIndex(nextIdx, undefined, true)
       return
     }
     const nextIdx = currentIndex + 1
     if (nextIdx >= queue.length) {
       if (repeatMode === 'all') {
-        loadAndPlayIndex(0)
+        loadAndPlayIndex(0, undefined, true)
         return
       }
       if (autoContinue && currentTrack && library.length > 1) {
@@ -1979,13 +2064,13 @@ export default function App() {
         const similar = pickSimilarTracks(currentTrack, library, excludeIds, playCounts, 8)
         if (similar.length > 0) {
           const nextQueue = [...queue, ...similar]
-          loadAndPlayIndex(queue.length, nextQueue)
+          loadAndPlayIndex(queue.length, nextQueue, true)
           addToast('Auto-Continue', `Queued ${similar.length} similar tracks`, 'info')
         }
       }
       return
     }
-    loadAndPlayIndex(nextIdx)
+    loadAndPlayIndex(nextIdx, undefined, true)
   }
 
   function handlePrev() {
@@ -1997,15 +2082,15 @@ export default function App() {
     setTrackSlideDir('prev')
     if (shuffleOn && shuffleHistoryRef.current.length > 0) {
       const prevIdx = shuffleHistoryRef.current.pop() as number
-      loadAndPlayIndex(prevIdx)
+      loadAndPlayIndex(prevIdx, undefined, true)
       return
     }
     const prevIdx = currentIndex - 1
     if (prevIdx < 0) {
-      if (repeatMode === 'all') loadAndPlayIndex(queue.length - 1)
+      if (repeatMode === 'all') loadAndPlayIndex(queue.length - 1, undefined, true)
       return
     }
-    loadAndPlayIndex(prevIdx)
+    loadAndPlayIndex(prevIdx, undefined, true)
   }
 
   // Latest references for the stable audio-engine callbacks (avoids stale closures).
@@ -2053,7 +2138,7 @@ export default function App() {
   }, [currentIndex, queue, repeatMode, shuffleOn, preloadNextTrack])
 
   const cueTrack = useCallback(
-    async (index: number, offsetSecs = 0, sourceQueue?: Track[]) => {
+    async (index: number, offsetSecs = 0, sourceQueue?: Track[], autoFetchOverride?: boolean) => {
       const targetQueue = sourceQueue || queue
       if (index < 0 || index >= targetQueue.length) return
       if (sourceQueue) setQueue(sourceQueue)
@@ -2061,7 +2146,7 @@ export default function App() {
       setCurrentIndex(index)
       setRawLyrics(track.lyrics || '')
       setOffsetMs(track.lyrics_offset || 0)
-      maybeAutoFetchLyrics(track)
+      maybeAutoFetchLyrics(track, autoFetchOverride)
 
       // Load the source and seek into the live audio engine without
       // auto-playing (resumes later on user play gesture).
@@ -2070,9 +2155,33 @@ export default function App() {
     [queue, setRawLyrics, setOffsetMs, cue, maybeAutoFetchLyrics]
   )
 
+  const initActionsRef = useRef({
+    applyEQPreset,
+    setPreampGain,
+    setEQBandGain,
+    handleVolumeChange,
+    setBalance,
+    cueTrack,
+    addToast,
+    setPlainScrollSpeed
+  })
+  useEffect(() => {
+    initActionsRef.current = {
+      applyEQPreset,
+      setPreampGain,
+      setEQBandGain,
+      handleVolumeChange,
+      setBalance,
+      cueTrack,
+      addToast,
+      setPlainScrollSpeed
+    }
+  })
+
   // ---- Initialization ----
   useEffect(() => {
     async function init() {
+      const actions = initActionsRef.current
       try {
         if (window.api) {
           const [storedTracks, storedPlaylists, savedSettings] = await Promise.all([
@@ -2133,6 +2242,19 @@ export default function App() {
               saved.tabAnim === 'off'
             )
               setTabAnim(saved.tabAnim)
+            if (typeof saved.showTooltipShortcuts === 'boolean') {
+              setShowTooltipShortcuts(saved.showTooltipShortcuts)
+            }
+            if (typeof saved.niceTyping === 'boolean') {
+              setNiceTyping(saved.niceTyping)
+            }
+            if (
+              saved.niceTypingIntensity === 'subtle' ||
+              saved.niceTypingIntensity === 'normal' ||
+              saved.niceTypingIntensity === 'playful'
+            ) {
+              setNiceTypingIntensity(saved.niceTypingIntensity)
+            }
             if (saved.libraryLayout) setLibraryLayout(saved.libraryLayout)
             if (saved.libraryDensity) setLibraryDensity(saved.libraryDensity)
             if (saved.librarySortKey)
@@ -2141,7 +2263,7 @@ export default function App() {
                 dir: saved.librarySortDir === 'asc' ? 'asc' : 'desc'
               })
             if (typeof saved.showRemaining === 'boolean') setShowRemaining(saved.showRemaining)
-            if (typeof saved.volume === 'number') handleVolumeChange(saved.volume)
+            if (typeof saved.volume === 'number') actions.handleVolumeChange(saved.volume)
             if (typeof saved.shuffleOn === 'boolean') setShuffleOn(saved.shuffleOn)
             if (saved.repeatMode) setRepeatMode(saved.repeatMode)
             if (typeof saved.confirmBeforeDelete === 'boolean')
@@ -2181,17 +2303,19 @@ export default function App() {
             if (typeof saved.lyricBracketsSmall === 'boolean')
               setLyricBracketsSmall(saved.lyricBracketsSmall)
             if (saved.visualizerMode) setVisualizerMode(saved.visualizerMode)
-            if (saved.eqPreset) applyEQPreset(saved.eqPreset)
-            if (typeof saved.eqPreamp === 'number') setPreampGain(saved.eqPreamp)
+            if (saved.eqPreset) actions.applyEQPreset(saved.eqPreset)
+            if (typeof saved.eqPreamp === 'number') actions.setPreampGain(saved.eqPreamp, true)
             if (Array.isArray(saved.eqBands)) {
-              saved.eqBands.forEach((g, idx) => setEQBandGain(idx, g))
+              saved.eqBands.forEach((g, idx) => actions.setEQBandGain(idx, g, true))
             }
-            if (typeof saved.eqBalance === 'number') setBalance(saved.eqBalance)
+            if (typeof saved.eqBalance === 'number') actions.setBalance(saved.eqBalance)
             if (saved.lyricAnimation) setLyricAnimation(saved.lyricAnimation)
             if (saved.lyricWordSync) setLyricWordSync(saved.lyricWordSync)
             if (typeof saved.discordEnabled === 'boolean') setDiscordEnabled(saved.discordEnabled)
             if (saved.playCounts && typeof saved.playCounts === 'object')
               setPlayCounts((prev) => ({ ...prev, ...saved.playCounts }))
+            if (saved.playHistory && typeof saved.playHistory === 'object')
+              setPlayHistory(saved.playHistory)
             if (Array.isArray(saved.recentlyPlayed))
               setRecentlyPlayed(
                 saved.recentlyPlayed
@@ -2213,7 +2337,7 @@ export default function App() {
               setDockWidth(Math.min(480, Math.max(260, saved.dockWidth)))
             }
             if (typeof saved.plainLyricScrollSpeed === 'number') {
-              setPlainScrollSpeed(Math.max(0.4, Math.min(2.5, saved.plainLyricScrollSpeed)))
+              actions.setPlainScrollSpeed(Math.max(0.4, Math.min(2.5, saved.plainLyricScrollSpeed)))
             }
             if (typeof saved.globalSearchEnabled === 'boolean')
               setGlobalSearchEnabled(saved.globalSearchEnabled)
@@ -2231,7 +2355,7 @@ export default function App() {
                         const fresh = added.filter((t) => !existing.has(t.id))
                         return fresh.length > 0 ? [...fresh, ...prev] : prev
                       })
-                      addToast(
+                      actions.addToast(
                         `Synced ${added.length} new ${added.length === 1 ? 'track' : 'tracks'}`,
                         undefined,
                         'success'
@@ -2244,7 +2368,14 @@ export default function App() {
 
             if (saved.resumePlayback !== false && saved.lastTrackId && storedTracks.length > 0) {
               const idx = storedTracks.findIndex((t: Track) => t.id === saved.lastTrackId)
-              if (idx >= 0) cueTrack(idx, saved.lastPositionSecs || 0, storedTracks)
+              if (idx >= 0) {
+                actions.cueTrack(
+                  idx,
+                  saved.lastPositionSecs || 0,
+                  storedTracks,
+                  saved.autoFetchLyrics !== false
+                )
+              }
             }
           }
 
@@ -2263,14 +2394,19 @@ export default function App() {
       }
     }
     init()
-    // Load Google Fonts
-    const fontNames = PRESET_FONTS.map((f) => f.family).join('&family=')
+    // Load Google Fonts with full weight axes so bold/extrabold UI & lyrics
+    // use native font weights instead of DirectWrite faux-bolding.
+    const fontFamilies = PRESET_FONTS.map((f) => {
+      const encoded = encodeURIComponent(f.family).replace(/%20/g, '+')
+      const weights = f.family === 'Space Grotesk' ? '400;500;600;700' : '400;500;600;700;800'
+      return `family=${encoded}:wght@${weights}`
+    }).join('&')
     const linkId = 'dynamic-google-fonts'
     if (!document.getElementById(linkId)) {
       const link = document.createElement('link')
       link.id = linkId
       link.rel = 'stylesheet'
-      link.href = `https://fonts.googleapis.com/css2?family=${fontNames}&display=swap`
+      link.href = `https://fonts.googleapis.com/css2?${fontFamilies}&display=swap`
       document.head.appendChild(link)
     }
   }, [])
@@ -2283,17 +2419,41 @@ export default function App() {
   }
 
   // ---- Keyboard Shortcuts ----
-  const toggleLyricsView = () => {
+  const toggleLyricsView = useCallback(() => {
     if (view === 'lyrics') {
       navigateView(previousView || 'library')
     } else {
       setPreviousView(view as 'home' | 'library' | 'playlists' | 'discover' | 'queue' | 'settings')
       navigateView('lyrics')
     }
-  }
+  }, [view, previousView, navigateView])
+
+  const shortcutActionsRef = useRef({
+    togglePlay,
+    toggleMute,
+    seekRelative,
+    toggleLikeTrack,
+    toggleLyricsView,
+    navigateView,
+    closeFullscreen,
+    toggleFullscreen
+  })
+  useEffect(() => {
+    shortcutActionsRef.current = {
+      togglePlay,
+      toggleMute,
+      seekRelative,
+      toggleLikeTrack,
+      toggleLyricsView,
+      navigateView,
+      closeFullscreen,
+      toggleFullscreen
+    }
+  })
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const actions = shortcutActionsRef.current
       const activeEl = document.activeElement as HTMLElement | null
       const tag = activeEl?.tagName
       const isTextInput =
@@ -2367,6 +2527,7 @@ export default function App() {
         isUploadModalOpen ||
         isLibraryRefreshOpen ||
         isSleepTimerOpen ||
+        isAddTracksOpen ||
         tagEditorTrack ||
         isManualLyricsOpen ||
         isLyricsShareOpen ||
@@ -2376,34 +2537,86 @@ export default function App() {
       )
 
       if (e.key === 'Escape') {
+        if (contextMenu) {
+          setContextMenu(null)
+          return
+        }
+        if (albumContextMenu) {
+          setAlbumContextMenu(null)
+          return
+        }
+        if (confirmDialog) {
+          setConfirmDialog(null)
+          return
+        }
         if (isTextInput && !topOverlay) {
           activeEl?.blur()
           if (view === 'settings' && settingsSearch.trim()) setSettingsSearch('')
           return
         }
-        if (isFullscreenCover) {
-          if (fsHideTimerRef.current) {
-            window.clearTimeout(fsHideTimerRef.current)
-            fsHideTimerRef.current = null
-          }
-          setFsUiVisible(false)
-          setIsFullscreenCover(false)
+        if (isEqOpen) {
+          setIsEqOpen(false)
+          return
         }
-        if (isEqOpen) setIsEqOpen(false)
-        if (isSleepTimerOpen) setIsSleepTimerOpen(false)
-        if (isAboutOpen) setIsAboutOpen(false)
-        if (tagEditorTrack) setTagEditorTrack(null)
-        if (isManualLyricsOpen) setIsManualLyricsOpen(false)
-        if (isLyricsShareOpen) setIsLyricsShareOpen(false)
-        if (confirmDialog) setConfirmDialog(null)
-        if (videoDownloadPrompt && !videoDownloadPrompt.converting) setVideoDownloadPrompt(null)
-        if (isUploadModalOpen && !isParsing) setIsUploadModalOpen(false)
-        if (contextMenu) setContextMenu(null)
-        if (albumContextMenu) setAlbumContextMenu(null)
-        if (albumEditTarget) setAlbumEditTarget(null)
-        if (lyricsOptionsOpen) setLyricsOptionsOpen(false)
-        if (!anyBlockingModal && !isEqOpen && !isFullscreenCover && selectedArtist) {
+        if (isSleepTimerOpen) {
+          setIsSleepTimerOpen(false)
+          return
+        }
+        if (isAboutOpen) {
+          setIsAboutOpen(false)
+          return
+        }
+        if (tagEditorTrack) {
+          setTagEditorTrack(null)
+          return
+        }
+        if (isManualLyricsOpen) {
+          setIsManualLyricsOpen(false)
+          return
+        }
+        if (isLyricsShareOpen) {
+          setIsLyricsShareOpen(false)
+          return
+        }
+        if (isLyricsSyncOpen) {
+          setIsLyricsSyncOpen(false)
+          return
+        }
+        if (isLibraryRefreshOpen) {
+          setIsLibraryRefreshOpen(false)
+          return
+        }
+        if (themeEditorOpen) {
+          setThemeEditorOpen(false)
+          return
+        }
+        if (isAddTracksOpen) {
+          setIsAddTracksOpen(false)
+          return
+        }
+        if (albumEditTarget) {
+          setAlbumEditTarget(null)
+          return
+        }
+        if (videoDownloadPrompt) {
+          if (!videoDownloadPrompt.converting) setVideoDownloadPrompt(null)
+          return
+        }
+        if (isUploadModalOpen) {
+          if (!isParsing) setIsUploadModalOpen(false)
+          return
+        }
+        if (lyricsOptionsOpen) {
+          setLyricsOptionsOpen(false)
+          return
+        }
+        if (isFullscreenCover) {
+          actions.closeFullscreen()
+          return
+        }
+        if (selectedArtist) {
           setSelectedArtist(null)
+          return
         }
         return
       }
@@ -2419,58 +2632,57 @@ export default function App() {
       if (isMini) {
         if (e.code === 'Space') {
           e.preventDefault()
-          togglePlay()
+          void actions.togglePlay()
         } else if (e.code === 'ArrowLeft') {
           e.preventDefault()
-          e.shiftKey ? handlePrev() : seekRelative(-5)
+          if (e.shiftKey) handlePrevRef.current()
+          else actions.seekRelative(-5)
         } else if (e.code === 'ArrowRight') {
           e.preventDefault()
-          e.shiftKey ? handleNext() : seekRelative(5)
+          if (e.shiftKey) handleNextRef.current()
+          else actions.seekRelative(5)
         } else if (e.key === 'm' || e.key === 'M') {
           e.preventDefault()
-          toggleMute()
+          actions.toggleMute()
         }
         return
       }
 
       if (e.code === 'Space') {
         e.preventDefault()
-        togglePlay()
+        void actions.togglePlay()
       } else if (e.code === 'ArrowLeft') {
         e.preventDefault()
-        e.shiftKey ? handlePrev() : seekRelative(-5)
+        if (e.shiftKey) handlePrevRef.current()
+        else actions.seekRelative(-5)
       } else if (e.code === 'ArrowRight') {
         e.preventDefault()
-        e.shiftKey ? handleNext() : seekRelative(5)
+        if (e.shiftKey) handleNextRef.current()
+        else actions.seekRelative(5)
       } else if (e.key === 'l' || e.key === 'L') {
         e.preventDefault()
-        toggleLyricsView()
+        actions.toggleLyricsView()
       } else if (e.key === 's' || e.key === 'S') {
         e.preventDefault()
-        navigateView(view === 'settings' ? previousView || 'library' : 'settings')
+        actions.navigateView(view === 'settings' ? previousView || 'library' : 'settings')
       } else if (e.key === 'q' || e.key === 'Q') {
         e.preventDefault()
-        navigateView(view === 'queue' ? 'library' : 'queue')
+        actions.navigateView(view === 'queue' ? 'library' : 'queue')
       } else if (e.key === 'm' || e.key === 'M') {
         e.preventDefault()
-        toggleMute()
+        actions.toggleMute()
       } else if (e.key === 'j' || e.key === 'J') {
         e.preventDefault()
-        seekRelative(-10)
+        actions.seekRelative(-10)
       } else if (e.key === 'k' || e.key === 'K') {
         e.preventDefault()
-        seekRelative(10)
+        actions.seekRelative(10)
       } else if (e.key === 'h' || e.key === 'H') {
         e.preventDefault()
-        if (currentTrack) toggleLikeTrack(currentTrack.id)
+        if (currentTrack) actions.toggleLikeTrack(currentTrack.id)
       } else if (e.key === 'f' || e.key === 'F') {
         e.preventDefault()
-        if (fsHideTimerRef.current) {
-          window.clearTimeout(fsHideTimerRef.current)
-          fsHideTimerRef.current = null
-        }
-        setFsUiVisible(false)
-        setIsFullscreenCover((v) => !v)
+        actions.toggleFullscreen()
       } else if (e.key === 'e' || e.key === 'E') {
         e.preventDefault()
         setIsEqOpen((v) => !v)
@@ -2482,22 +2694,20 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [
-    isPlaying,
-    currentIndex,
-    queue,
     view,
     previousView,
-    isMuted,
+    settingsSearch,
     isFullscreenCover,
     isEqOpen,
     isSleepTimerOpen,
+    isAddTracksOpen,
     contextMenu,
+    albumContextMenu,
     lyricsOptionsOpen,
     showOnboarding,
     currentTrack,
     isMini,
     tabs,
-    tabs.length,
     activeTabId,
     handleSelectTab,
     handleNewTab,
@@ -2510,10 +2720,10 @@ export default function App() {
     isLibraryRefreshOpen,
     tagEditorTrack,
     isManualLyricsOpen,
+    isLyricsShareOpen,
     videoDownloadPrompt,
     confirmDialog,
     albumEditTarget,
-    albumContextMenu,
     selectedArtist
   ])
 
@@ -2560,6 +2770,7 @@ export default function App() {
       lyricDimLevel,
       lyricActiveScale,
       lyricUppercase,
+      lyricBracketsSmall,
       lyricWordSync,
       visualizerMode,
       eqPreset: currentEQPreset,
@@ -2572,6 +2783,7 @@ export default function App() {
       lastPositionSecs: Math.floor(currentTimeRef.current),
       playCounts,
       recentlyPlayed,
+      playHistory,
       railCollapsed,
       railWidth,
       globalSearchEnabled,
@@ -2580,6 +2792,9 @@ export default function App() {
       experimental3dButtons,
       launchAnim,
       tabAnim,
+      showTooltipShortcuts,
+      niceTyping,
+      niceTypingIntensity,
       // Only ever persist `true` (tour finished) — omitted while false so we never
       // stamp the flag onto existing users' settings and re-trigger the tour.
       onboardingDone: onboardingDone || undefined,
@@ -2628,6 +2843,7 @@ export default function App() {
       lyricDimLevel,
       lyricActiveScale,
       lyricUppercase,
+      lyricBracketsSmall,
       lyricWordSync,
       visualizerMode,
       currentEQPreset,
@@ -2639,6 +2855,7 @@ export default function App() {
       currentTrack,
       playCounts,
       recentlyPlayed,
+      playHistory,
       railCollapsed,
       railWidth,
       globalSearchEnabled,
@@ -2647,6 +2864,9 @@ export default function App() {
       experimental3dButtons,
       launchAnim,
       tabAnim,
+      showTooltipShortcuts,
+      niceTyping,
+      niceTypingIntensity,
       onboardingDone,
       watchedFolders,
       dockOpen,
@@ -2833,6 +3053,7 @@ export default function App() {
     lyricDimLevel,
     lyricActiveScale,
     lyricUppercase,
+    lyricBracketsSmall,
     lyricWordSync,
     visualizerMode,
     currentEQPreset,
@@ -2843,11 +3064,15 @@ export default function App() {
     discordEnabled,
     playCounts,
     recentlyPlayed,
+    playHistory,
     uiScale,
     frameGap,
     experimental3dButtons,
     launchAnim,
     tabAnim,
+    showTooltipShortcuts,
+    niceTyping,
+    niceTypingIntensity,
     onboardingDone,
     watchedFolders,
     dockOpen,
@@ -3215,9 +3440,12 @@ export default function App() {
 
   const refreshPlaylistCovers = useCallback(() => {
     window.api.getPlaylistCovers().then((m) => setPlaylistCovers(m || {}))
+    window.api.getPlaylistCounts?.().then((c) => setPlaylistCounts(c || {}))
   }, [])
 
   // ---- Global Download Queue ----
+  const cancelledDownloadIdsRef = useRef<Set<string>>(new Set())
+
   useEffect(() => {
     if (!window.api?.onDiscoverProgress) return
     return window.api.onDiscoverProgress((prog) => {
@@ -3232,6 +3460,7 @@ export default function App() {
   const startDownload = useCallback(
     async (item: DiscoverItem, silent = false): Promise<boolean> => {
       if (!window.api?.discoverDownload || activeDownloads[item.id]) return false
+      cancelledDownloadIdsRef.current.delete(item.id)
       setActiveDownloads((prev) => ({
         ...prev,
         [item.id]: { item, progress: { id: item.id, stage: 'resolving', percent: 0 } }
@@ -3252,12 +3481,12 @@ export default function App() {
           }
           return true
         }
-        if (!silent) {
+        if (!silent && !cancelledDownloadIdsRef.current.has(item.id)) {
           addToast('Download failed', `No downloadable audio found for "${item.title}"`, 'error')
         }
         return false
       } catch (err) {
-        if (!silent) {
+        if (!silent && !cancelledDownloadIdsRef.current.has(item.id)) {
           const rawMsg = err instanceof Error ? err.message : ''
           const cleanMsg = rawMsg
             .replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/i, '')
@@ -3266,6 +3495,7 @@ export default function App() {
         }
         return false
       } finally {
+        cancelledDownloadIdsRef.current.delete(item.id)
         setActiveDownloads((prev) => {
           const copy = { ...prev }
           delete copy[item.id]
@@ -3278,6 +3508,7 @@ export default function App() {
 
   const cancelDownload = useCallback(
     (id: string) => {
+      cancelledDownloadIdsRef.current.add(id)
       void window.api?.discoverCancel?.(id)
       setActiveDownloads((prev) => {
         const copy = { ...prev }
@@ -3297,7 +3528,14 @@ export default function App() {
         const success = await window.api.deleteTrack(trackId)
         if (success) {
           setLibrary((prev) => prev.filter((t) => t.id !== trackId))
-          setQueue((prev) => prev.filter((t) => t.id !== trackId))
+          const activeId =
+            currentIndexRef.current !== null ? queueRef.current[currentIndexRef.current]?.id : null
+          const nextQueue = queueRef.current.filter((t) => t.id !== trackId)
+          setQueue(nextQueue)
+          if (activeId) {
+            const nextIdx = nextQueue.findIndex((t) => t.id === activeId)
+            setCurrentIndex(nextIdx >= 0 ? nextIdx : null)
+          }
           setPlaylistTracks((prev) => prev.filter((t) => t.id !== trackId))
           refreshPlaylistCovers()
           addToast('Track deleted', undefined, 'info')
@@ -3475,13 +3713,13 @@ export default function App() {
   const handleGlobalOpenAlbum = useCallback(
     (key: string) => {
       setSelectedArtist(null)
-      setIsFullscreenCover(false)
+      closeFullscreen()
       setLibraryLayout('group')
       setSelectedLibraryAlbumKey(key)
       setLikedOnly(false)
       navigateView('library')
     },
-    [navigateView]
+    [navigateView, closeFullscreen]
   )
 
   const handleGlobalOpenArtist = useCallback(
@@ -3605,15 +3843,20 @@ export default function App() {
 
   useEffect(() => {
     refreshPlaylistCovers()
-  }, [playlists])
+  }, [playlists, refreshPlaylistCovers])
 
   const startRename = () => {
+    cancelRenameRef.current = false
     setRenameValue(selectedPlaylist?.name || '')
     setIsRenaming(true)
     setOptionsOpen(false)
   }
 
   const handleCommitRename = async () => {
+    if (cancelRenameRef.current) {
+      cancelRenameRef.current = false
+      return
+    }
     const name = renameValue.trim()
     if (!name) {
       setIsRenaming(false)
@@ -3806,9 +4049,14 @@ export default function App() {
     seek(seekTime)
   }
 
-  const handleProgressMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (duration <= 0 || !progressBarRef.current) return
-    const rect = progressBarRef.current.getBoundingClientRect()
+  const handleProgressMouseMove = (
+    e: React.MouseEvent<HTMLDivElement>,
+    refTarget?: React.RefObject<HTMLDivElement | null>
+  ) => {
+    const targetEl = refTarget?.current || progressBarRef.current
+    if (duration <= 0 || !targetEl) return
+    const rect = targetEl.getBoundingClientRect()
+    if (!rect.width) return
     const x = e.clientX - rect.left
     const percent = Math.max(0, Math.min(1, x / rect.width))
     setHoverSeekPercent(percent)
@@ -3930,6 +4178,7 @@ export default function App() {
     setBalance(0)
     setPlayCounts({})
     setRecentlyPlayed([])
+    setPlayHistory({})
     setRailCollapsed(false)
     setRailWidth(84)
     setGlobalSearchEnabled(true)
@@ -3938,6 +4187,9 @@ export default function App() {
     setExperimental3dButtons(false)
     setLaunchAnim('minimal')
     setTabAnim('slide')
+    setShowTooltipShortcuts(true)
+    setNiceTyping(true)
+    setNiceTypingIntensity('normal')
     addToast('Settings reset to defaults', undefined, 'info')
   }
 
@@ -4161,14 +4413,6 @@ export default function App() {
     return scored.sort((a, b) => b.plays - a.plays || a.name.localeCompare(b.name))
   }, [homeArtists, playCounts])
 
-  // Currently viewed album / artist (from homeDetail) resolved against the data.
-  const homeAlbumDetail =
-    homeDetail?.kind === 'album' ? homeAlbums.find((a) => a.key === homeDetail.key) || null : null
-  const homeArtistDetail =
-    homeDetail?.kind === 'artist'
-      ? homeArtists.find((a) => a.name === homeDetail.name) || null
-      : null
-
   // Spotlight track for the "Continue listening" hero: the most recent play,
   // otherwise whatever is currently loaded, otherwise the newest addition.
   const homeHeroTrack = homeRecentlyPlayed[0] || currentTrack || homeRecentAdded[0] || null
@@ -4247,17 +4491,18 @@ export default function App() {
       const clean = (albumName || '').trim()
       if (!clean) return
       setSelectedArtist(null)
-      setIsFullscreenCover(false)
+      closeFullscreen()
       const norm = clean.toLowerCase()
+      const searchNorm = norm === 'singles' ? 'unknown album' : norm
       const matched = libraryGroups.find(
-        (g) => g.key === clean || g.album.trim().toLowerCase() === norm
+        (g) => g.key === clean || g.album.trim().toLowerCase() === searchNorm
       )
       setLibraryLayout('group')
       setSelectedLibraryAlbumKey(matched ? matched.key : clean)
       setLikedOnly(false)
       navigateView('library')
     },
-    [libraryGroups, navigateView]
+    [libraryGroups, navigateView, closeFullscreen]
   )
 
   const handleGroupDrop = useCallback(
@@ -4288,18 +4533,114 @@ export default function App() {
   const selectedGradient = parseGradient(selectedPlaylist?.cover_gradient)
   const playlistTotalSecs = playlistTracks.reduce((s, t) => s + (t.duration || 0), 0)
   const heroCovers = playlistTracks.filter((t) => t.cover).slice(0, 4)
-  const addCandidates = library.filter((t) => !playlistTracks.some((pt) => pt.id === t.id))
-  const filteredAddCandidates = addCandidates.filter(
-    (t) =>
-      t.title.toLowerCase().includes(addSearch.toLowerCase()) ||
-      t.artist.toLowerCase().includes(addSearch.toLowerCase()) ||
-      t.album.toLowerCase().includes(addSearch.toLowerCase())
+  const addCandidates = useMemo(() => {
+    const inPlaylist = new Set(playlistTracks.map((pt) => pt.id))
+    return library.filter((t) => !inPlaylist.has(t.id))
+  }, [library, playlistTracks])
+  const filteredAddCandidates = useMemo(() => {
+    const q = addSearch.toLowerCase()
+    if (!q) return addCandidates
+    return addCandidates.filter(
+      (t) =>
+        t.title.toLowerCase().includes(q) ||
+        t.artist.toLowerCase().includes(q) ||
+        t.album.toLowerCase().includes(q)
+    )
+  }, [addCandidates, addSearch])
+  const filteredPlaylistTracks = useMemo(() => {
+    const q = detailSearch.toLowerCase()
+    if (!q) return playlistTracks
+    return playlistTracks.filter(
+      (t) =>
+        t.title.toLowerCase().includes(q) ||
+        t.artist.toLowerCase().includes(q) ||
+        t.album.toLowerCase().includes(q)
+    )
+  }, [playlistTracks, detailSearch])
+
+  const lyricSettings = useMemo<LyricAppearanceSettings>(
+    () => ({
+      lyricAnimation,
+      lyricAlignment,
+      lyricFontSize,
+      lyricLineGap,
+      lyricInactiveBlur,
+      lyricDimLevel,
+      lyricActiveScale,
+      lyricUppercase,
+      lyricBracketsSmall,
+      wordSyncMode: lyricWordSync
+    }),
+    [
+      lyricAnimation,
+      lyricAlignment,
+      lyricFontSize,
+      lyricLineGap,
+      lyricInactiveBlur,
+      lyricDimLevel,
+      lyricActiveScale,
+      lyricUppercase,
+      lyricBracketsSmall,
+      lyricWordSync
+    ]
   )
-  const filteredPlaylistTracks = playlistTracks.filter(
-    (t) =>
-      t.title.toLowerCase().includes(detailSearch.toLowerCase()) ||
-      t.artist.toLowerCase().includes(detailSearch.toLowerCase()) ||
-      t.album.toLowerCase().includes(detailSearch.toLowerCase())
+  const lyricShareLines = useMemo(() => parsedLyrics.map((l) => l.text), [parsedLyrics])
+  const handleOpenAbout = useCallback(() => setIsAboutOpen(true), [])
+  const handleOpenSettings = useCallback(() => navigateView('settings'), [navigateView])
+  const handleNewDefaultTab = useCallback(() => handleNewTab('home'), [handleNewTab])
+  const handleTogglePlayCb = useCallback(() => {
+    void togglePlay()
+  }, [togglePlay])
+  const handleSeekCb = useCallback((secs: number) => seek(secs), [seek])
+  const handleOpenEq = useCallback(() => setIsEqOpen(true), [])
+  const handleOpenSleepTimer = useCallback(() => setIsSleepTimerOpen(true), [])
+  const handleDockClose = useCallback(() => setDockOpen(false), [])
+  const handleDockPopOut = useCallback(
+    (targetView: AppView) => {
+      setDockOpen(false)
+      navigateView(targetView)
+    },
+    [navigateView]
+  )
+  const handleDockLoadQueueIndex = useCallback(
+    (idx: number, customQueue?: Track[]) => {
+      void loadAndPlayIndex(idx, customQueue)
+    },
+    [loadAndPlayIndex]
+  )
+  const handleDockTrackContextMenu = useCallback(
+    (e: React.MouseEvent, track: Track) => {
+      openTrackMenu(e, track, () => {
+        const qIdx = queueRef.current.findIndex((t) => t.id === track.id)
+        if (qIdx >= 0) void loadAndPlayIndex(qIdx)
+        else void loadAndPlayIndex(0, [track])
+      })
+    },
+    [openTrackMenu, loadAndPlayIndex]
+  )
+  const titleBarCenter = useMemo(
+    () =>
+      globalSearchEnabled ? (
+        <GlobalSearch
+          tracks={library}
+          playlists={playlists}
+          onPlayTrack={handleGlobalPlayTrack}
+          onOpenAlbum={handleGlobalOpenAlbum}
+          onOpenArtist={handleGlobalOpenArtist}
+          onOpenPlaylist={handleGlobalOpenPlaylist}
+          onSearchLibrary={handleGlobalSearchLibrary}
+        />
+      ) : undefined,
+    [
+      globalSearchEnabled,
+      library,
+      playlists,
+      handleGlobalPlayTrack,
+      handleGlobalOpenAlbum,
+      handleGlobalOpenArtist,
+      handleGlobalOpenPlaylist,
+      handleGlobalSearchLibrary
+    ]
   )
 
   const displayedPlaylistTracks = useMemo(() => {
@@ -4437,21 +4778,9 @@ export default function App() {
           view is open so only the cover, track info and lyrics take the screen. */}
       {!isFullscreenCover && (
         <TitleBar
-          onAbout={() => setIsAboutOpen(true)}
-          onSettings={() => navigateView('settings')}
-          center={
-            globalSearchEnabled ? (
-              <GlobalSearch
-                tracks={library}
-                playlists={playlists}
-                onPlayTrack={handleGlobalPlayTrack}
-                onOpenAlbum={handleGlobalOpenAlbum}
-                onOpenArtist={handleGlobalOpenArtist}
-                onOpenPlaylist={handleGlobalOpenPlaylist}
-                onSearchLibrary={handleGlobalSearchLibrary}
-              />
-            ) : undefined
-          }
+          onAbout={handleOpenAbout}
+          onSettings={handleOpenSettings}
+          center={titleBarCenter}
         />
       )}
 
@@ -4708,7 +5037,7 @@ export default function App() {
           dockPanel={dockPanel}
           onSelectTab={handleSelectTab}
           onCloseTab={handleCloseTab}
-          onNewTab={() => handleNewTab('home')}
+          onNewTab={handleNewDefaultTab}
           onToggleDock={handleToggleDock}
         />
 
@@ -4718,7 +5047,7 @@ export default function App() {
             ref={contentRef}
             className="content"
             onScroll={(e) => {
-              tabScrollRef.current.set(activeTabId, e.currentTarget.scrollTop)
+              tabScrollRef.current.set(`${activeTabId}:${view}`, e.currentTarget.scrollTop)
             }}
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
@@ -4752,10 +5081,14 @@ export default function App() {
                   onToggleLike={toggleLikeTrack}
                   onAddToQueue={(track) => {
                     setQueue((prev) => [...prev, track])
-                    addToast(`Added "${track.title}" to queue`, 'info')
+                    addToast('Added to queue', track.title, 'info')
                   }}
                   onTrackContextMenu={(e, track) =>
-                    openTrackMenu(e, track, () => void togglePlay())
+                    openTrackMenu(e, track, () => {
+                      const idx = library.findIndex((t) => t.id === track.id)
+                      if (idx >= 0) void loadAndPlayIndex(idx, library)
+                      else void loadAndPlayIndex(0, [track])
+                    })
                   }
                   onOpenAlbum={(albumName) => {
                     openAlbumPage(albumName)
@@ -4824,181 +5157,6 @@ export default function App() {
                         </button>
                       </div>
                     </>
-                  ) : homeDetail?.kind === 'album' && homeAlbumDetail ? (
-                    <div className="home-detail">
-                      <button
-                        className="btn-plain home-back"
-                        onClick={() => setHomeDetail(null)}
-                        style={{ marginBottom: 18, display: 'flex', alignItems: 'center', gap: 6 }}
-                      >
-                        Back to Home
-                      </button>
-                      <div className="home-detail-hero">
-                        <div className="home-detail-art">
-                          {(() => {
-                            const cover = homeAlbumDetail.tracks.find((t) => t.cover)?.cover
-                            return cover ? (
-                              <img src={cover} alt="" />
-                            ) : (
-                              <Music size={44} opacity={0.4} />
-                            )
-                          })()}
-                        </div>
-                        <div className="home-detail-info">
-                          <div className="home-detail-type">ALBUM</div>
-                          <h1 className="home-detail-title">{homeAlbumDetail.album}</h1>
-                          <p className="home-detail-sub">
-                            {homeAlbumDetail.artist} · {homeAlbumDetail.tracks.length}{' '}
-                            {homeAlbumDetail.tracks.length === 1 ? 'track' : 'tracks'} ·{' '}
-                            {formatTime(
-                              homeAlbumDetail.tracks.reduce((s, t) => s + (t.duration || 0), 0)
-                            )}
-                          </p>
-                          <div className="home-detail-actions">
-                            <button
-                              className="sp-play-btn"
-                              title="Play album"
-                              onClick={() => loadAndPlayIndex(0, homeAlbumDetail.tracks)}
-                            >
-                              <Play size={20} fill="currentColor" style={{ marginLeft: 2 }} />
-                            </button>
-                            <span className="home-detail-hint">Play album</span>
-                          </div>
-                        </div>
-                      </div>
-                      <div className="home-detail-list">
-                        {homeAlbumDetail.tracks.map((t, i) => (
-                          <div
-                            key={t.id}
-                            className="tile-row"
-                            onClick={() => loadAndPlayIndex(i, homeAlbumDetail.tracks)}
-                            onContextMenu={(e) =>
-                              openTrackMenu(e, t, () => loadAndPlayIndex(i, homeAlbumDetail.tracks))
-                            }
-                            title={`${t.title} — ${t.artist || 'Unknown Artist'}`}
-                          >
-                            <span className="tile-row-idx">{i + 1}</span>
-                            <span className="tile-row-art">
-                              {t.cover ? (
-                                <img src={t.cover} alt="" />
-                              ) : (
-                                <Music size={16} opacity={0.4} />
-                              )}
-                            </span>
-                            <span className="tile-row-main">
-                              <span className="tile-row-title">{t.title}</span>
-                              <span className="tile-row-sub">{t.artist || 'Unknown Artist'}</span>
-                            </span>
-                            <span className="tile-row-time">{formatTime(t.duration)}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  ) : homeDetail?.kind === 'artist' && homeArtistDetail ? (
-                    <div className="home-detail">
-                      <button
-                        className="btn-plain home-back"
-                        onClick={() => setHomeDetail(null)}
-                        style={{ marginBottom: 18, display: 'flex', alignItems: 'center', gap: 6 }}
-                      >
-                        Back to Home
-                      </button>
-                      <div className="home-detail-hero">
-                        <div className="home-detail-art">
-                          {homeArtistDetail.covers.length > 0 ? (
-                            <img src={homeArtistDetail.covers[0]} alt="" />
-                          ) : (
-                            <Music size={44} opacity={0.4} />
-                          )}
-                        </div>
-                        <div className="home-detail-info">
-                          <div className="home-detail-type">ARTIST</div>
-                          <h1 className="home-detail-title">{homeArtistDetail.name}</h1>
-                          <p className="home-detail-sub">
-                            {homeArtistDetail.tracks.length}{' '}
-                            {homeArtistDetail.tracks.length === 1 ? 'track' : 'tracks'} ·{' '}
-                            {
-                              new Set(
-                                homeArtistDetail.tracks.map((t) => t.album || 'Unknown Album')
-                              ).size
-                            }{' '}
-                            {new Set(homeArtistDetail.tracks.map((t) => t.album || 'Unknown Album'))
-                              .size === 1
-                              ? 'album'
-                              : 'albums'}{' '}
-                            ·{' '}
-                            {formatTime(
-                              homeArtistDetail.tracks.reduce((s, t) => s + (t.duration || 0), 0)
-                            )}
-                          </p>
-                          <div className="home-detail-actions">
-                            <button
-                              className="sp-play-btn"
-                              title="Play all"
-                              onClick={() => loadAndPlayIndex(0, homeArtistDetail.tracks)}
-                            >
-                              <Play size={20} fill="currentColor" style={{ marginLeft: 2 }} />
-                            </button>
-                            <span className="home-detail-hint">Play all</span>
-                          </div>
-                        </div>
-                      </div>
-                      {(() => {
-                        const byAlbum = new Map<string, { album: string; tracks: Track[] }>()
-                        for (const t of homeArtistDetail.tracks) {
-                          const key = t.album || 'Unknown Album'
-                          if (!byAlbum.has(key)) byAlbum.set(key, { album: key, tracks: [] })
-                          byAlbum.get(key)!.tracks.push(t)
-                        }
-                        return Array.from(byAlbum.values()).map((alb) => (
-                          <section key={alb.album} className="home-detail-album">
-                            <div className="tile-head home-detail-album-head">
-                              <span className="home-detail-album-name">{alb.album}</span>
-                              <span className="home-detail-album-count">
-                                {alb.tracks.length} {alb.tracks.length === 1 ? 'track' : 'tracks'}
-                              </span>
-                            </div>
-                            <div className="home-detail-list">
-                              {alb.tracks.map((t, i) => (
-                                <div
-                                  key={t.id}
-                                  className="tile-row"
-                                  onClick={() => loadAndPlayIndex(i, alb.tracks)}
-                                  onContextMenu={(e) =>
-                                    openTrackMenu(e, t, () => loadAndPlayIndex(i, alb.tracks))
-                                  }
-                                  title={`${t.title} — ${t.artist || 'Unknown Artist'}`}
-                                >
-                                  <span className="tile-row-idx">{i + 1}</span>
-                                  <span className="tile-row-art">
-                                    {t.cover ? (
-                                      <img src={t.cover} alt="" />
-                                    ) : (
-                                      <Music size={16} opacity={0.4} />
-                                    )}
-                                  </span>
-                                  <span className="tile-row-main">
-                                    <span className="tile-row-title">{t.title}</span>
-                                    <span
-                                      className={`tile-row-sub${t.artist ? ' artist-link' : ''}`}
-                                      onClick={(e) => {
-                                        if (t.artist) {
-                                          e.stopPropagation()
-                                          openArtistPage(t.artist)
-                                        }
-                                      }}
-                                    >
-                                      {t.artist || 'Unknown Artist'}
-                                    </span>
-                                  </span>
-                                  <span className="tile-row-time">{formatTime(t.duration)}</span>
-                                </div>
-                              ))}
-                            </div>
-                          </section>
-                        ))
-                      })()}
-                    </div>
                   ) : (
                     <>
                       <div className="home-header">
@@ -5136,7 +5294,7 @@ export default function App() {
                                 <button
                                   className="sp-btn-icon"
                                   onClick={toggleFullscreen}
-                                  title="Fullscreen View(F)"
+                                  title="Fullscreen View (F)"
                                 >
                                   <Maximize2 size={16} />
                                 </button>
@@ -5153,7 +5311,7 @@ export default function App() {
                               <h3>Recently played</h3>
                               <button
                                 className="btn btn-ghost home-see-all btn-xs"
-                                onClick={() => setView('queue')}
+                                onClick={() => navigateView('queue')}
                                 title="Open queue / history"
                               >
                                 Queue
@@ -5220,7 +5378,7 @@ export default function App() {
                             <h3>Recently added</h3>
                             <button
                               className="btn btn-ghost home-see-all btn-xs"
-                              onClick={() => setView('library')}
+                              onClick={() => navigateView('library')}
                               title="View all library tracks"
                             >
                               See all
@@ -5340,7 +5498,7 @@ export default function App() {
                               onClick={() => {
                                 setSelectedLibraryAlbumKey(null)
                                 setLibraryLayout('group')
-                                setView('library')
+                                navigateView('library')
                               }}
                               title="View grouped by album"
                             >
@@ -5389,7 +5547,7 @@ export default function App() {
                               onClick={() => {
                                 setSelectedLibraryAlbumKey(null)
                                 setLibraryLayout('group')
-                                setView('library')
+                                navigateView('library')
                               }}
                               title="View all artists"
                             >
@@ -5435,7 +5593,7 @@ export default function App() {
                               <h3>Playlists</h3>
                               <button
                                 className="btn btn-ghost home-see-all btn-xs"
-                                onClick={() => setView('playlists')}
+                                onClick={() => navigateView('playlists')}
                                 title="View all playlists"
                               >
                                 See all
@@ -5445,13 +5603,14 @@ export default function App() {
                               {playlists.slice(0, 3).map((pl) => {
                                 const grad = playlistGradient(pl.id)
                                 const plCovers = playlistCovers[pl.id] || []
+                                const count = playlistCounts[pl.id] ?? 0
                                 return (
                                   <div
                                     key={pl.id}
                                     className="tile-row"
                                     onClick={() => {
                                       handleSelectPlaylist(pl.id)
-                                      setView('playlists')
+                                      navigateView('playlists')
                                     }}
                                     title={`Open ${pl.name}`}
                                   >
@@ -5476,8 +5635,7 @@ export default function App() {
                                     <span className="tile-row-main">
                                       <span className="tile-row-title">{pl.name}</span>
                                       <span className="tile-row-sub">
-                                        {plCovers.length}{' '}
-                                        {plCovers.length === 1 ? 'track' : 'tracks'}
+                                        {count} {count === 1 ? 'track' : 'tracks'}
                                       </span>
                                     </span>
                                   </div>
@@ -5602,7 +5760,7 @@ export default function App() {
                           onClick={() => setLibraryLayout('group')}
                           title="Albums view"
                         >
-                          <Rows3 size={14} />
+                          <Disc3 size={14} />
                         </button>
                       </div>
                     </div>
@@ -5674,7 +5832,7 @@ export default function App() {
                       <table className="track-table" data-density={libraryDensity}>
                         <thead>
                           <tr className="track-head-row">
-                            <span>#</span>
+                            <th style={{ textAlign: 'left', fontWeight: 'inherit' }}>#</th>
                             {(
                               [
                                 ['title', 'TITLE'],
@@ -5683,19 +5841,24 @@ export default function App() {
                                 ['duration', 'TIME']
                               ] as [LibrarySortField, string][]
                             ).map(([key, label]) => (
-                              <span
+                              <th
                                 key={key}
                                 onClick={() => cycleLibrarySort(key)}
                                 title={`Sort by ${label}`}
-                                style={{ cursor: 'pointer', userSelect: 'none' }}
+                                style={{
+                                  cursor: 'pointer',
+                                  userSelect: 'none',
+                                  textAlign: 'left',
+                                  fontWeight: 'inherit'
+                                }}
                               >
                                 {label}
                                 {librarySort.key === key &&
                                   (librarySort.dir === 'asc' ? ' ↑' : ' ↓')}
-                              </span>
+                              </th>
                             ))}
-                            <span />
-                            <span />
+                            <th aria-hidden="true" />
+                            <th aria-hidden="true" />
                           </tr>
                         </thead>
                         <tbody>
@@ -6093,7 +6256,8 @@ export default function App() {
                                   marginBottom: 16
                                 }}
                               >
-                                {activeSmart.subtitle} · {activeSmart.tracks.length} track(s)
+                                {activeSmart.subtitle} · {activeSmart.tracks.length}{' '}
+                                {activeSmart.tracks.length === 1 ? 'track' : 'tracks'}
                               </div>
                               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                                 <button
@@ -6194,7 +6358,19 @@ export default function App() {
                                       {track.artist || 'Unknown Artist'}
                                     </span>
                                   </div>
-                                  <div className="t-sub">{track.album || ''}</div>
+                                  <div className="t-sub">
+                                    <span
+                                      className={track.album ? 'album-link' : undefined}
+                                      onClick={(e) => {
+                                        if (track.album) {
+                                          e.stopPropagation()
+                                          openAlbumPage(track.album)
+                                        }
+                                      }}
+                                    >
+                                      {track.album || '—'}
+                                    </span>
+                                  </div>
                                   <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
                                     {formatTime(track.duration)}
                                   </span>
@@ -6210,7 +6386,7 @@ export default function App() {
                     <>
                       <div className="pl-topbar">
                         <div className="search-pill" style={{ maxWidth: 300 }}>
-                          <Search size={14} />
+                          <ListMusic size={14} />
                           <input
                             type="text"
                             placeholder="New playlist name..."
@@ -6339,7 +6515,8 @@ export default function App() {
                                 />
                                 <div className="pl-name">{pl.name}</div>
                                 <div className="pl-count">
-                                  {(playlistCovers[pl.id] || []).length} track(s)
+                                  {playlistCounts[pl.id] ?? 0}{' '}
+                                  {(playlistCounts[pl.id] ?? 0) === 1 ? 'track' : 'tracks'}
                                 </div>
                               </div>
                             )
@@ -6381,6 +6558,8 @@ export default function App() {
                                 onKeyDown={(e) => {
                                   if (e.key === 'Enter') handleCommitRename()
                                   if (e.key === 'Escape') {
+                                    e.stopPropagation()
+                                    cancelRenameRef.current = true
                                     setRenameValue(selectedPlaylist.name)
                                     setIsRenaming(false)
                                   }
@@ -6649,6 +6828,7 @@ export default function App() {
                   <DiscoverView
                     library={library}
                     activeDownloads={activeDownloads}
+                    appVolume={isMuted ? 0 : sliderVal}
                     onStartDownload={startDownload}
                     onCancelDownload={cancelDownload}
                     onPlayTrack={(track) => {
@@ -8348,6 +8528,52 @@ export default function App() {
                         </div>
                       </div>
                       <div className="settings-section">
+                        <div className="settings-row">
+                          <div className="settings-row-text">
+                            <div className="settings-row-title">Textbox typing effects</div>
+                            <div className="settings-row-desc">
+                              Animate typed, deleted, and cleared characters in textboxes
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="switch-label"
+                            onClick={() => setNiceTyping((v) => !v)}
+                            aria-label="Toggle textbox typing effects"
+                          >
+                            <span className="switch-track" data-active={niceTyping}>
+                              <span className="switch-knob" />
+                            </span>
+                          </button>
+                        </div>
+                        {niceTyping && (
+                          <div className="settings-row" style={{ marginTop: 12 }}>
+                            <div className="settings-row-text">
+                              <div className="settings-row-title">Typing effect intensity</div>
+                              <div className="settings-row-desc">
+                                How pronounced the character pop and fall animations look
+                              </div>
+                            </div>
+                            <div className="seg">
+                              {(['subtle', 'normal', 'playful'] as const).map((level) => (
+                                <button
+                                  key={level}
+                                  type="button"
+                                  data-active={niceTypingIntensity === level}
+                                  onClick={() => setNiceTypingIntensity(level)}
+                                >
+                                  {level === 'subtle'
+                                    ? 'Subtle'
+                                    : level === 'normal'
+                                      ? 'Normal'
+                                      : 'Playful'}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                      <div className="settings-section">
                         <div
                           style={{
                             display: 'flex',
@@ -8392,26 +8618,6 @@ export default function App() {
                               </div>
                             </button>
                           ))}
-                        </div>
-                      </div>
-                      <div className="settings-section">
-                        <div className="settings-row">
-                          <div className="settings-row-text">
-                            <div className="settings-row-title">Tooltip shortcuts</div>
-                            <div className="settings-row-desc">
-                              Show keyboard shortcut badges inside tooltips
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            className="switch-label"
-                            onClick={() => setShowTooltipShortcuts((v) => !v)}
-                            aria-label="Toggle tooltip shortcuts"
-                          >
-                            <span className="switch-track" data-active={showTooltipShortcuts}>
-                              <span className="switch-knob" />
-                            </span>
-                          </button>
                         </div>
                       </div>
                       <div className="settings-section">
@@ -8607,7 +8813,7 @@ export default function App() {
                             {[
                               { label: 'None', val: 0 },
                               { label: 'Tight', val: 4 },
-                              { label: 'Default', val: 6 },
+                              { label: 'Default', val: 8 },
                               { label: 'Airy', val: 10 }
                             ].map((preset) => (
                               <button
@@ -9253,12 +9459,9 @@ export default function App() {
               width={dockWidth}
               isResizing={dockResizing}
               onResizeStart={handleDockResizeStart}
-              onChangePanel={(p) => setDockPanel(p)}
-              onClose={() => setDockOpen(false)}
-              onPopOutToTab={(targetView) => {
-                setDockOpen(false)
-                navigateView(targetView)
-              }}
+              onChangePanel={setDockPanel}
+              onClose={handleDockClose}
+              onPopOutToTab={handleDockPopOut}
               currentTrack={currentTrack}
               isPlaying={isPlaying}
               queue={queue}
@@ -9273,34 +9476,22 @@ export default function App() {
               activeWordState={activeWordState}
               isSyncedLyrics={isSyncedLyrics}
               isFetchingLyrics={isFetchingCurrentLyrics}
-              lyricSettings={
-                {
-                  lyricAnimation,
-                  lyricAlignment,
-                  lyricFontSize,
-                  lyricLineGap,
-                  lyricInactiveBlur,
-                  lyricDimLevel,
-                  lyricActiveScale,
-                  lyricUppercase,
-                  lyricBracketsSmall,
-                  wordSyncMode: lyricWordSync
-                } satisfies LyricAppearanceSettings
-              }
-              onTogglePlay={() => void togglePlay()}
+              lyricSettings={lyricSettings}
+              onTogglePlay={handleTogglePlayCb}
               onToggleLike={toggleLikeTrack}
-              onLoadQueueIndex={(idx, customQueue) => void loadAndPlayIndex(idx, customQueue)}
+              onLoadQueueIndex={handleDockLoadQueueIndex}
               onRemoveFromQueue={handleRemoveFromQueue}
               onReorderQueue={handleReorderQueue}
               onShuffleQueue={handleShuffleQueue}
               onClearQueue={handleClearQueue}
-              onSeek={(secs) => seek(secs)}
-              onFetchLyrics={() => void handleFetchCurrentLyrics()}
-              onOpenEQ={() => setIsEqOpen(true)}
-              onOpenSleepTimer={() => setIsSleepTimerOpen(true)}
+              onSeek={handleSeekCb}
+              onFetchLyrics={handleFetchCurrentLyrics}
+              onOpenEQ={handleOpenEq}
+              onOpenSleepTimer={handleOpenSleepTimer}
               onOpenFullscreen={toggleFullscreen}
               onOpenArtist={openArtistPage}
               onOpenAlbum={openAlbumPage}
+              onTrackContextMenu={handleDockTrackContextMenu}
             />
           )}
         </div>
@@ -9382,7 +9573,7 @@ export default function App() {
           const target = e.target as HTMLElement
           if (
             target.closest(
-              'button, a, input, [role="slider"], .nice-slider-wrap, .sp-scrub-track, .sp-timeline, .artist-link'
+              'button, a, input, [role="slider"], .nice-slider-wrap, .sp-scrub-track, .sp-timeline, .artist-link, .sp-vol-group, .sp-actions-left'
             )
           ) {
             return
@@ -9605,7 +9796,9 @@ export default function App() {
             data-compact-soft-hide
             title={
               sleepTimer.active
-                ? `Sleep timer: ${Math.floor(sleepTimer.remainingSeconds / 60)}:${(sleepTimer.remainingSeconds % 60).toString().padStart(2, '0')}`
+                ? sleepTimer.mode === 'end_of_track'
+                  ? 'Sleep timer: End of track'
+                  : `Sleep timer: ${Math.floor(sleepTimer.remainingSeconds / 60)}:${(sleepTimer.remainingSeconds % 60).toString().padStart(2, '0')}`
                 : 'Sleep Timer'
             }
             data-active={sleepTimer.active}
@@ -9649,7 +9842,7 @@ export default function App() {
       {/* FULLSCREEN VIEW */}
       {isFullscreenCover && currentTrack && (
         <div
-          className={`fullscreen-visualizer${fsUiVisible ? ' fs-ui-visible' : ''}${fullscreenMode === 'cover' ? ' fs-cover-only' : ''}${fullscreenAmbience && fluidBgEnabled ? ' fs-ambience' : ''}`}
+          className={`fullscreen-visualizer${fsUiVisible ? ' fs-ui-visible' : ''}${fullscreenMode === 'cover' ? ' fs-cover-only' : ''}${fullscreenAmbience && fluidBgEnabled ? ' fs-ambience' : ''}${isFullscreenClosing ? ' is-closing' : ''}`}
           onMouseMove={wakeFsControls}
         >
           {fullscreenAmbience && fluidBgEnabled && (
@@ -9799,19 +9992,19 @@ export default function App() {
                     <LyricLine
                       key={i}
                       line={line}
-                      isActive={i === activeLyricIndex}
-                      isPast={i < activeLyricIndex}
+                      isActive={isSyncedLyrics && i === activeLyricIndex}
+                      isPast={isSyncedLyrics && i < activeLyricIndex}
                       lyricAnimation={lyricAnimation}
                       lyricAlignment={lyricAlignment}
                       lyricFontSize={lyricFontSize}
                       lyricLineGap={lyricLineGap}
-                      lyricInactiveBlur={lyricInactiveBlur}
-                      lyricDimLevel={lyricDimLevel}
+                      lyricInactiveBlur={isSyncedLyrics ? lyricInactiveBlur : 0}
+                      lyricDimLevel={isSyncedLyrics ? lyricDimLevel : 0.9}
                       lyricActiveScale={lyricActiveScale}
                       lyricUppercase={lyricUppercase}
                       lyricBracketsSmall={lyricBracketsSmall}
                       wordSyncMode={lyricWordSync}
-                      wordState={i === activeLyricIndex ? activeWordState : null}
+                      wordState={isSyncedLyrics && i === activeLyricIndex ? activeWordState : null}
                       variant="fullscreen"
                       onSeek={seek}
                     />
@@ -9881,6 +10074,8 @@ export default function App() {
                   ref={fullscreenProgressRef}
                   className="sp-scrub-track"
                   onClick={(e) => handleSeekAt(e, fullscreenProgressRef)}
+                  onMouseMove={(e) => handleProgressMouseMove(e, fullscreenProgressRef)}
+                  onMouseLeave={handleProgressMouseLeave}
                 >
                   <div className="sp-scrub-bg">
                     <div className="sp-scrub-fill" style={{ transform: `scaleX(${progress})` }} />
@@ -9891,8 +10086,29 @@ export default function App() {
                       <div className="sp-scrub-thumb" />
                     </div>
                   </div>
+                  {hoverSeekPercent !== null && hoverSeekSecs !== null && (
+                    <div
+                      className="sp-scrub-tooltip"
+                      style={{ left: `${hoverSeekPercent * 100}%` }}
+                    >
+                      {formatTime(hoverSeekSecs)}
+                    </div>
+                  )}
                 </div>
-                <span className="sp-time">{formatTime(duration)}</span>
+                <span
+                  className="sp-time"
+                  onClick={() => setShowRemaining((v) => !v)}
+                  title={
+                    showRemaining
+                      ? 'Show total duration (click for total)'
+                      : 'Show time remaining (click for remaining)'
+                  }
+                  style={{ cursor: 'pointer', userSelect: 'none' }}
+                >
+                  {showRemaining
+                    ? `-${formatTime(Math.max(0, duration - currentTime))}`
+                    : formatTime(duration)}
+                </span>
               </div>
             </div>
             <div className="sp-vol-group">
@@ -9978,7 +10194,9 @@ export default function App() {
                   </p>
                   <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
                     <button
-                      className="btn btn-primary"
+                      className={
+                        pendingUploads.length > 0 ? 'btn btn-secondary' : 'btn btn-primary'
+                      }
                       onClick={handleFileSelect}
                       disabled={isParsing}
                     >
@@ -10151,7 +10369,11 @@ export default function App() {
                 {pendingUploads.length > 0 ? 'Cancel' : 'Close'}
               </button>
               {pendingUploads.length > 0 && (
-                <button className="btn btn-primary" onClick={handleSaveUploads}>
+                <button
+                  className="btn btn-primary"
+                  data-primary-action="true"
+                  onClick={handleSaveUploads}
+                >
                   <Check size={14} /> Add {pendingUploads.length}{' '}
                   {pendingUploads.length > 1 ? 'songs' : 'song'}
                 </button>
@@ -10163,8 +10385,8 @@ export default function App() {
 
       {/* ADD TRACKS TO PLAYLIST MODAL */}
       {isAddTracksOpen && selectedPlaylist && (
-        <div className="modal-overlay">
-          <div className="modal" style={{ maxWidth: 640 }}>
+        <div className="modal-overlay" onClick={() => setIsAddTracksOpen(false)}>
+          <div className="modal" style={{ maxWidth: 640 }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
               <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800 }}>
                 Add tracks to &ldquo;{selectedPlaylist.name}&rdquo;
@@ -10295,7 +10517,7 @@ export default function App() {
         isOpen={isLyricsShareOpen}
         onClose={() => setIsLyricsShareOpen(false)}
         track={currentTrack}
-        lines={parsedLyrics.map((l) => l.text)}
+        lines={lyricShareLines}
         activeIndex={activeLyricIndex}
         addToast={addToast}
       />
@@ -10306,6 +10528,10 @@ export default function App() {
         onClose={() => setIsLyricsSyncOpen(false)}
         library={library}
         initialTrack={currentTrack}
+        appVolume={isMuted ? 0 : sliderVal}
+        onPauseMain={() => {
+          if (isPlaying) void togglePlay()
+        }}
         onSaveLyrics={(track, lrc) => {
           persistLyrics(track, lrc)
           addToast('Timed lyrics saved', undefined, 'success')
@@ -10406,8 +10632,18 @@ export default function App() {
                       await window.api?.deleteTrack?.(id)
                     }
                     setLibrary((prev) => prev.filter((t) => !ids.has(t.id)))
-                    setQueue((prev) => prev.filter((t) => !ids.has(t.id)))
+                    const activeId =
+                      currentIndexRef.current !== null
+                        ? queueRef.current[currentIndexRef.current]?.id
+                        : null
+                    const nextQueue = queueRef.current.filter((t) => !ids.has(t.id))
+                    setQueue(nextQueue)
+                    if (activeId) {
+                      const nextIdx = nextQueue.findIndex((t) => t.id === activeId)
+                      setCurrentIndex(nextIdx >= 0 ? nextIdx : null)
+                    }
                     setPlaylistTracks((prev) => prev.filter((t) => !ids.has(t.id)))
+                    refreshPlaylistCovers()
                     addToast(`Removed "${targetAlbum}"`, undefined, 'info')
                   }
                 })

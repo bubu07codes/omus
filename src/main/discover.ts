@@ -32,7 +32,7 @@ export interface LrclibCandidate {
   plainLyrics?: string
 }
 
-const USER_AGENT = 'omus/1.8.0 (https://github.com/bubu07codes/omus)'
+const USER_AGENT = 'omus/2.0.0 (https://github.com/bubu07codes/omus)'
 const LRCLIB_HEADERS = {
   'User-Agent': USER_AGENT,
   'Lrclib-Client': 'omus v2.0.0 (https://github.com/bubu07codes/omus)'
@@ -683,46 +683,61 @@ export async function getFfmpegPath(binDir: string): Promise<string | null> {
 export async function convertVideoToAudio(inputPath: string, ffmpegPath: string): Promise<string> {
   const parsed = path.parse(inputPath)
   const outputPath = path.join(parsed.dir, `${parsed.name}.m4a`)
-  // Fast remux first (no quality loss, near-instant); fallback to AAC encode if codec isn't m4a-compatible.
+  const tmpOutput = path.join(parsed.dir, `${parsed.name}.audio-tmp.m4a`)
   try {
-    await execFileAsync(
-      ffmpegPath,
-      ['-y', '-i', inputPath, '-vn', '-c:a', 'copy', '-movflags', '+faststart', outputPath],
-      { windowsHide: true, timeout: 120_000 }
-    )
-  } catch {
-    await execFileAsync(
-      ffmpegPath,
-      [
-        '-y',
-        '-i',
-        inputPath,
-        '-vn',
-        '-c:a',
-        'aac',
-        '-b:a',
-        '192k',
-        '-movflags',
-        '+faststart',
-        outputPath
-      ],
-      { windowsHide: true, timeout: 180_000 }
-    )
+    // Fast remux first (no quality loss, near-instant); fallback to AAC encode if codec isn't m4a-compatible.
+    try {
+      await execFileAsync(
+        ffmpegPath,
+        ['-y', '-i', inputPath, '-vn', '-c:a', 'copy', '-movflags', '+faststart', tmpOutput],
+        { windowsHide: true, timeout: 120_000 }
+      )
+    } catch {
+      await execFileAsync(
+        ffmpegPath,
+        [
+          '-y',
+          '-i',
+          inputPath,
+          '-vn',
+          '-c:a',
+          'aac',
+          '-b:a',
+          '192k',
+          '-movflags',
+          '+faststart',
+          tmpOutput
+        ],
+        { windowsHide: true, timeout: 180_000 }
+      )
+    }
+    const st = await fs.stat(tmpOutput)
+    if (!st.isFile() || st.size === 0) {
+      throw new Error('Converted audio file is empty')
+    }
+    if (path.resolve(outputPath) !== path.resolve(inputPath)) {
+      await fs.unlink(inputPath).catch(() => {})
+    }
+    try {
+      await fs.rename(tmpOutput, outputPath)
+    } catch {
+      await fs.unlink(outputPath).catch(() => {})
+      await fs.rename(tmpOutput, outputPath)
+    }
+    return outputPath
+  } catch (err) {
+    await fs.unlink(tmpOutput).catch(() => {})
+    throw err
   }
-  const st = await fs.stat(outputPath)
-  if (!st.isFile() || st.size === 0) {
-    throw new Error('Converted audio file is empty')
-  }
-  if (path.resolve(outputPath) !== path.resolve(inputPath)) {
-    await fs.unlink(inputPath).catch(() => {})
-  }
-  return outputPath
 }
 
 /** Fetches current trending tracks from the public Audius API. */
 export async function fetchAudiusTrending(limit = 24): Promise<DiscoverItem[]> {
   const url = `https://api.audius.co/v1/tracks/trending?limit=${limit}&app_name=omus`
-  const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT } })
+  const res = await fetch(url, {
+    headers: { 'User-Agent': USER_AGENT },
+    signal: AbortSignal.timeout(15_000)
+  })
   if (!res.ok) throw new Error(`Audius trending returned ${res.status}`)
   const json = (await res.json()) as { data?: unknown[] }
   if (!Array.isArray(json.data)) return []
@@ -759,7 +774,10 @@ export async function searchAudius(query: string, limit = 28): Promise<DiscoverI
   const q = query.trim()
   if (!q) return fetchAudiusTrending(24)
   const url = `https://api.audius.co/v1/tracks/search?query=${encodeURIComponent(q)}&limit=${limit}&app_name=omus`
-  const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT } })
+  const res = await fetch(url, {
+    headers: { 'User-Agent': USER_AGENT },
+    signal: AbortSignal.timeout(15_000)
+  })
   if (!res.ok) throw new Error(`Audius search returned ${res.status}`)
   const json = (await res.json()) as { data?: unknown[] }
   if (!Array.isArray(json.data)) return []
@@ -777,7 +795,10 @@ export async function searchArchive(query: string, limit = 20): Promise<Discover
   if (!q) return []
   const lucene = `mediatype:audio AND format:(MP3 OR "VBR MP3" OR FLAC OR "Ogg Vorbis" OR M4A) AND (${q})`
   const url = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(lucene)}&fl[]=identifier,title,creator&rows=${limit}&output=json`
-  const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT } })
+  const res = await fetch(url, {
+    headers: { 'User-Agent': USER_AGENT },
+    signal: AbortSignal.timeout(15_000)
+  })
   if (!res.ok) throw new Error(`Internet Archive search returned ${res.status}`)
   const json = (await res.json()) as { response?: { docs?: unknown[] } }
   const docs = json.response?.docs
@@ -825,7 +846,10 @@ export async function resolveDownloadUrl(
   }
 
   const metaUrl = `https://archive.org/metadata/${encodeURIComponent(item.id)}`
-  const res = await fetch(metaUrl, { headers: { 'User-Agent': USER_AGENT } })
+  const res = await fetch(metaUrl, {
+    headers: { 'User-Agent': USER_AGENT },
+    signal: AbortSignal.timeout(15_000)
+  })
   if (!res.ok) return null
   const json = (await res.json()) as { files?: Array<{ name?: string }> }
   const files = Array.isArray(json.files) ? json.files : []
@@ -856,30 +880,40 @@ export async function resolvePreviewUrl(
   if (item.source === 'youtube') {
     if (!ytDlpPath || !item.id) return null
     const ytUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(item.id)}`
-    try {
-      const stdout = await new Promise<string>((resolve, reject) => {
+    const baseArgs = [
+      '--no-playlist',
+      '--no-warnings',
+      '-f',
+      'bestaudio[ext=m4a][protocol^=http]/bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio[ext=webm][protocol^=http]/bestaudio/best',
+      '-g',
+      ytUrl
+    ]
+    const runGetUrl = (args: string[]): Promise<string | null> =>
+      new Promise<string>((resolve, reject) => {
         execFile(
           ytDlpPath,
-          [
-            '--no-playlist',
-            '--no-warnings',
-            '-f',
-            'bestaudio[ext=m4a][protocol^=http]/bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio[ext=webm][protocol^=http]/bestaudio/best',
-            '-g',
-            ytUrl
-          ],
+          args,
           { windowsHide: true, timeout: 20_000, maxBuffer: 1024 * 1024 },
           (err, out) => {
             if (err) reject(err)
             else resolve(out)
           }
         )
-      })
-      const firstLine = stdout
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .find((l) => l.startsWith('http'))
-      return firstLine || null
+      }).then(
+        (stdout) =>
+          stdout
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .find((l) => l.startsWith('http')) || null
+      )
+    try {
+      const direct = await runGetUrl(baseArgs)
+      if (direct) return direct
+    } catch {
+      // Retry with Android/Web player client when default client gets blocked (403/SABR)
+    }
+    try {
+      return await runGetUrl(['--extractor-args', 'youtube:player_client=android,web', ...baseArgs])
     } catch {
       return null
     }
@@ -909,7 +943,8 @@ export async function fetchLrclibLyrics(
       if (duration > 0) params.set('duration', String(Math.round(duration)))
 
       const exact = await fetch(`https://lrclib.net/api/get?${params.toString()}`, {
-        headers: LRCLIB_HEADERS
+        headers: LRCLIB_HEADERS,
+        signal: AbortSignal.timeout(15_000)
       })
       if (exact.ok) {
         const data = (await exact.json()) as LrclibCandidate
@@ -932,7 +967,10 @@ export async function fetchLrclibLyrics(
 
     const candidates: LrclibCandidate[] = []
     for (const searchUrl of searchUrls) {
-      const res = await fetch(searchUrl, { headers: LRCLIB_HEADERS })
+      const res = await fetch(searchUrl, {
+        headers: LRCLIB_HEADERS,
+        signal: AbortSignal.timeout(15_000)
+      })
       if (res.ok) {
         const hits = (await res.json()) as LrclibCandidate[]
         if (Array.isArray(hits)) candidates.push(...hits)
@@ -963,7 +1001,10 @@ export async function downloadCoverToDir(
 ): Promise<string | null> {
   if (!artworkUrl) return null
   try {
-    const res = await fetch(artworkUrl, { headers: { 'User-Agent': USER_AGENT } })
+    const res = await fetch(artworkUrl, {
+      headers: { 'User-Agent': USER_AGENT },
+      signal: AbortSignal.timeout(15_000)
+    })
     if (!res.ok) return null
     const buf = Buffer.from(await res.arrayBuffer())
     if (buf.length === 0) return null

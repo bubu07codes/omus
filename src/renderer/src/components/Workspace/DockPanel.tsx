@@ -62,6 +62,7 @@ interface DockPanelProps {
   onOpenFullscreen: () => void
   onOpenArtist?: (artistName: string) => void
   onOpenAlbum?: (albumName: string) => void
+  onTrackContextMenu?: (e: React.MouseEvent, track: Track) => void
 }
 
 const formatDuration = (secs: number): string => {
@@ -107,12 +108,15 @@ export const DockPanel = memo(function DockPanel({
   onOpenSleepTimer,
   onOpenFullscreen,
   onOpenArtist,
-  onOpenAlbum
+  onOpenAlbum,
+  onTrackContextMenu
 }: DockPanelProps): React.ReactElement {
   const dockLyricsListRef = useRef<HTMLDivElement | null>(null)
+  const userScrollUntilRef = useRef<number>(0)
 
   useEffect(() => {
     if (panel !== 'lyrics') return
+    if (Date.now() < userScrollUntilRef.current) return
     const activeEl = dockLyricsListRef.current?.querySelector('.lyric-line[data-active="true"]')
     if (activeEl instanceof HTMLElement) {
       activeEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -251,7 +255,7 @@ export const DockPanel = memo(function DockPanel({
                     isPlaying={isPlaying}
                     mode={visualizerMode}
                     accentColor="var(--accent)"
-                    width={Math.max(180, width - 48)}
+                    width={Math.min(Math.max(180, width - 48), 292)}
                     height={54}
                     barCount={24}
                   />
@@ -375,9 +379,10 @@ export const DockPanel = memo(function DockPanel({
               currentIndex={currentIndex}
               variant="sidebar"
               isVisible={panel === 'queue'}
-              onLoadIndex={(idx) => onLoadQueueIndex(idx)}
+              onLoadIndex={onLoadQueueIndex}
               onRemove={onRemoveFromQueue}
               onReorder={onReorderQueue}
+              onContextMenu={onTrackContextMenu ? (e, t) => onTrackContextMenu(e, t) : undefined}
               onOpenArtist={onOpenArtist}
             />
           )}
@@ -386,7 +391,16 @@ export const DockPanel = memo(function DockPanel({
 
       {/* LYRICS SIDE PANEL */}
       {panel === 'lyrics' && (
-        <div key="lyrics" className="dock-body">
+        <div
+          key="lyrics"
+          className="dock-body"
+          onWheel={() => {
+            userScrollUntilRef.current = Date.now() + 4000
+          }}
+          onPointerDown={() => {
+            userScrollUntilRef.current = Date.now() + 4000
+          }}
+        >
           <div className="dock-subhead">
             <div
               className="dock-subhead-meta"
@@ -489,6 +503,7 @@ export const DockPanel = memo(function DockPanel({
                     className="dock-track-row"
                     data-active={isCur}
                     onClick={() => onLoadQueueIndex(idx, likedTracks)}
+                    onContextMenu={(e) => onTrackContextMenu?.(e, t)}
                   >
                     <div className="dock-track-art">
                       {t.cover ? <img src={t.cover} alt="" loading="lazy" /> : <Music size={14} />}

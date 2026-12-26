@@ -77,7 +77,11 @@ async function downloadAndInstall(win: BrowserWindow | null, version: string): P
   }
 }
 
+let checkInFlight = false
+
 export async function checkForUpdates(win: BrowserWindow | null, manual = false): Promise<void> {
+  if (checkInFlight) return
+  checkInFlight = true
   try {
     // electron-updater only exists inside the installed (packaged) app; in a
     // development build there is nothing to install on top of.
@@ -165,5 +169,7 @@ export async function checkForUpdates(win: BrowserWindow | null, manual = false)
         detail: `${String(err)}\n\nYou can grab the latest installer manually from\nhttps://github.com/${OWNER}/${REPO}/releases/latest`
       })
     }
+  } finally {
+    checkInFlight = false
   }
 }

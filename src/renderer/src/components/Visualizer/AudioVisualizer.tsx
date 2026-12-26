@@ -25,6 +25,7 @@ export const AudioVisualizer = memo(function AudioVisualizer({
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const animFrameRef = useRef<number | null>(null)
   const smoothedRef = useRef<Float32Array>(new Float32Array(64))
+  const resolvedColorRef = useRef<string>('#ffffff')
 
   const resolveAccentColor = useCallback((raw: string): string => {
     if (!raw || !raw.trim()) return '#ffffff'
@@ -46,15 +47,38 @@ export const AudioVisualizer = memo(function AudioVisualizer({
   }, [])
 
   useEffect(() => {
+    const refreshColor = (): void => {
+      resolvedColorRef.current = resolveAccentColor(accentColor)
+    }
+    refreshColor()
+    const mo = new MutationObserver(refreshColor)
+    const shell = document.querySelector('.app-shell')
+    if (shell) mo.observe(shell, { attributes: true, attributeFilter: ['style', 'data-theme'] })
+    mo.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['style', 'data-theme']
+    })
+    return () => mo.disconnect()
+  }, [accentColor, resolveAccentColor])
+
+  useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas || mode === 'off') return
 
     const ctx = canvas.getContext('2d')
     if (!ctx) return
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2)
-    canvas.width = Math.round(width * dpr)
-    canvas.height = Math.round(height * dpr)
+    let dpr = Math.min(window.devicePixelRatio || 1, 2)
+    const syncCanvasSize = (): void => {
+      dpr = Math.min(window.devicePixelRatio || 1, 2)
+      const targetW = Math.round(width * dpr)
+      const targetH = Math.round(height * dpr)
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW
+        canvas.height = targetH
+      }
+    }
+    syncCanvasSize()
 
     let dataArray: Uint8Array<ArrayBuffer>
     let bufferLength = 0
@@ -69,25 +93,57 @@ export const AudioVisualizer = memo(function AudioVisualizer({
       smoothedRef.current = new Float32Array(barCount)
     }
 
-    const render = () => {
+    let isVisible = true
+
+    const render = (): void => {
+      animFrameRef.current = null
+      if (document.hidden || canvas.offsetWidth === 0 || canvas.offsetHeight === 0 || !isVisible) {
+        return
+      }
+      syncCanvasSize()
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       ctx.clearRect(0, 0, width, height)
-      const col = resolveAccentColor(accentColor)
+      const col = resolvedColorRef.current || '#ffffff'
 
       if (!analyserNode || !isPlaying) {
-        const numBars = Math.min(barCount, 32)
-        const gap = 2.5
-        const barWidth = Math.max(2, (width - (numBars - 1) * gap) / numBars)
-        ctx.fillStyle = 'rgba(128, 128, 128, 0.22)'
-        for (let i = 0; i < numBars; i++) {
+        let stillMoving = false
+        for (let i = 0; i < smoothedRef.current.length; i++) {
           smoothedRef.current[i] *= 0.8
-          const h = Math.max(2.5, smoothedRef.current[i] * height)
-          const x = i * (barWidth + gap)
-          ctx.beginPath()
-          ctx.roundRect(x, height - h, barWidth, h, 999)
-          ctx.fill()
+          if (smoothedRef.current[i] < 0.005) smoothedRef.current[i] = 0
+          else stillMoving = true
         }
-        if (smoothedRef.current.some((v) => v > 0.01) && !document.hidden) {
+
+        if (mode === 'wave') {
+          ctx.strokeStyle = 'rgba(128, 128, 128, 0.24)'
+          ctx.lineWidth = 2
+          ctx.lineCap = 'round'
+          ctx.beginPath()
+          ctx.moveTo(2, height / 2)
+          ctx.lineTo(width - 2, height / 2)
+          ctx.stroke()
+        } else if (mode === 'radial') {
+          const centerX = width / 2
+          const centerY = height / 2
+          const baseR = Math.min(centerX, centerY) * 0.44
+          ctx.strokeStyle = 'rgba(128, 128, 128, 0.24)'
+          ctx.lineWidth = 1.75
+          ctx.beginPath()
+          ctx.arc(centerX, centerY, baseR, 0, Math.PI * 2)
+          ctx.stroke()
+        } else {
+          const numBars = Math.min(barCount, 32)
+          const gap = 2.5
+          const barWidth = Math.max(2, (width - (numBars - 1) * gap) / numBars)
+          ctx.fillStyle = 'rgba(128, 128, 128, 0.22)'
+          for (let i = 0; i < numBars; i++) {
+            const h = Math.max(2.5, smoothedRef.current[i] * height)
+            const x = i * (barWidth + gap)
+            ctx.beginPath()
+            ctx.roundRect(x, height - h, barWidth, h, 999)
+            ctx.fill()
+          }
+        }
+        if (stillMoving && !document.hidden) {
           animFrameRef.current = requestAnimationFrame(render)
         }
         return
@@ -186,14 +242,46 @@ export const AudioVisualizer = memo(function AudioVisualizer({
         ctx.stroke()
       }
 
-      if (!document.hidden) {
+      if (!document.hidden && isVisible) {
         animFrameRef.current = requestAnimationFrame(render)
       }
     }
 
-    const onVisibilityChange = () => {
-      if (!document.hidden && isPlaying && animFrameRef.current === null) {
+    const scheduleIfActive = (): void => {
+      if (
+        !document.hidden &&
+        isVisible &&
+        animFrameRef.current === null &&
+        canvas.offsetWidth > 0 &&
+        canvas.offsetHeight > 0
+      ) {
         animFrameRef.current = requestAnimationFrame(render)
+      }
+    }
+
+    const ro = new ResizeObserver(() => {
+      syncCanvasSize()
+      scheduleIfActive()
+    })
+    ro.observe(canvas)
+
+    const io = new IntersectionObserver(
+      (entries) => {
+        isVisible = entries[0]?.isIntersecting ?? true
+        if (isVisible) {
+          scheduleIfActive()
+        } else if (animFrameRef.current !== null) {
+          cancelAnimationFrame(animFrameRef.current)
+          animFrameRef.current = null
+        }
+      },
+      { threshold: 0.01 }
+    )
+    io.observe(canvas)
+
+    const onVisibilityChange = (): void => {
+      if (!document.hidden) {
+        scheduleIfActive()
       } else if (document.hidden && animFrameRef.current !== null) {
         cancelAnimationFrame(animFrameRef.current)
         animFrameRef.current = null
@@ -204,12 +292,14 @@ export const AudioVisualizer = memo(function AudioVisualizer({
 
     return () => {
       document.removeEventListener('visibilitychange', onVisibilityChange)
+      ro.disconnect()
+      io.disconnect()
       if (animFrameRef.current !== null) {
         cancelAnimationFrame(animFrameRef.current)
         animFrameRef.current = null
       }
     }
-  }, [analyserNode, isPlaying, mode, accentColor, width, height, barCount, resolveAccentColor])
+  }, [analyserNode, isPlaying, mode, accentColor, width, height, barCount])
 
   if (mode === 'off') return null
 

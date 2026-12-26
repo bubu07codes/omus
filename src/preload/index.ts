@@ -76,6 +76,7 @@ contextBridge.exposeInMainWorld('api', {
   updatePlaylist: (playlistId: string, data: Record<string, unknown>) =>
     ipcRenderer.invoke('playlists:update', playlistId, data),
   getPlaylistCovers: () => ipcRenderer.invoke('playlists:covers'),
+  getPlaylistCounts: () => ipcRenderer.invoke('playlists:counts'),
   exportPlaylist: (playlistId: string) => ipcRenderer.invoke('playlists:export', playlistId),
   importPlaylist: () => ipcRenderer.invoke('playlists:import-m3u'),
   getSettings: () => ipcRenderer.invoke('settings:get'),

@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 
 export interface ContextMenuOption {
   label: string
@@ -28,25 +29,57 @@ export function ContextMenu({
   useLayoutEffect(() => {
     const el = menuRef.current
     if (!el) return
-    const rect = el.getBoundingClientRect()
+    const titlebarH =
+      parseInt(getComputedStyle(document.documentElement).getPropertyValue('--titlebar-h'), 10) || 0
     const margin = 8
-    const left = Math.max(margin, Math.min(x, window.innerWidth - rect.width - margin))
-    const top = Math.max(margin, Math.min(y, window.innerHeight - rect.height - margin))
+    const topSafe = Math.max(margin, titlebarH + 8)
+    const w = el.offsetWidth || 212
+    const h = el.offsetHeight || options.length * 42 + 16
+    const left = Math.max(margin, Math.min(x, window.innerWidth - w - margin))
+    const top = Math.max(topSafe, Math.min(y, window.innerHeight - h - margin))
     setPos({ left, top })
-  }, [x, y, options.length])
+  }, [x, y, options])
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
         e.stopPropagation()
         onClose()
+        return
+      }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+        const items = Array.from(
+          menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []
+        )
+        if (items.length === 0) return
+        e.preventDefault()
+        e.stopPropagation()
+        const activeIdx = items.findIndex((el) => el === document.activeElement)
+        let nextIdx = 0
+        if (e.key === 'Home') nextIdx = 0
+        else if (e.key === 'End') nextIdx = items.length - 1
+        else if (e.key === 'ArrowDown') nextIdx = activeIdx < 0 ? 0 : (activeIdx + 1) % items.length
+        else nextIdx = activeIdx <= 0 ? items.length - 1 : activeIdx - 1
+        items[nextIdx]?.focus()
       }
     }
+    const onScroll = (e: Event): void => {
+      if (menuRef.current && e.target instanceof Node && menuRef.current.contains(e.target)) return
+      onClose()
+    }
     window.addEventListener('keydown', onKeyDown, true)
-    return () => window.removeEventListener('keydown', onKeyDown, true)
+    window.addEventListener('resize', onClose)
+    window.addEventListener('blur', onClose)
+    window.addEventListener('scroll', onScroll, true)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('resize', onClose)
+      window.removeEventListener('blur', onClose)
+      window.removeEventListener('scroll', onScroll, true)
+    }
   }, [onClose])
 
-  return (
+  return createPortal(
     <>
       <div
         style={{ position: 'fixed', inset: 0, zIndex: 1050 }}
@@ -87,6 +120,7 @@ export function ContextMenu({
           </React.Fragment>
         ))}
       </div>
-    </>
+    </>,
+    document.body
   )
 }

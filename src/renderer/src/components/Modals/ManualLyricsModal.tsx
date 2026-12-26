@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { X, Search, Check, RefreshCw } from 'lucide-react'
 import { Track } from '../../types'
 
@@ -33,15 +33,19 @@ export function ManualLyricsModal({
   const [searchError, setSearchError] = useState('')
   const [customLrc, setCustomLrc] = useState('')
   const [activeTab, setActiveTab] = useState<'search' | 'paste'>('search')
-  const [prevTrackId, setPrevTrackId] = useState<string | null>(null)
+  const [wasOpen, setWasOpen] = useState(false)
+  const searchReqRef = useRef(0)
 
-  if (track && track.id !== prevTrackId) {
-    setPrevTrackId(track.id)
+  if (isOpen && track && !wasOpen) {
+    setWasOpen(true)
     setQuery('')
     setResults([])
     setHasSearched(false)
     setSearchError('')
-    setCustomLrc('')
+    setCustomLrc(track.lyrics || '')
+    setActiveTab('search')
+  } else if (!isOpen && wasOpen) {
+    setWasOpen(false)
   }
 
   useEffect(() => {
@@ -62,24 +66,28 @@ export function ManualLyricsModal({
     const q = query.trim() || `${track.artist} ${track.title}`.trim()
     if (!q) return
 
+    const reqId = ++searchReqRef.current
     setIsSearching(true)
     setHasSearched(true)
     setSearchError('')
     try {
       const url = `https://lrclib.net/api/search?q=${encodeURIComponent(q)}`
       const res = await fetch(url, { headers: { 'Lrclib-Client': 'omus v2.0.0' } })
+      if (searchReqRef.current !== reqId) return
       if (res.ok) {
         const data = await res.json()
+        if (searchReqRef.current !== reqId) return
         setResults(Array.isArray(data) ? data : [])
       } else {
         setResults([])
         setSearchError("Couldn't reach the lyrics server. Check your connection and try again.")
       }
     } catch {
+      if (searchReqRef.current !== reqId) return
       setResults([])
       setSearchError("Couldn't reach the lyrics server. Check your connection and try again.")
     } finally {
-      setIsSearching(false)
+      if (searchReqRef.current === reqId) setIsSearching(false)
     }
   }
 
@@ -95,10 +103,21 @@ export function ManualLyricsModal({
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal" style={{ maxWidth: 640 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <h3 style={{ margin: 0, fontSize: 16, fontWeight: 900 }}>
+          <h3
+            style={{
+              margin: 0,
+              fontSize: 16,
+              fontWeight: 900,
+              minWidth: 0,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+              paddingRight: 12
+            }}
+          >
             Find or Edit Lyrics — {track.title}
           </h3>
-          <button className="btn-plain" onClick={onClose}>
+          <button className="btn-plain" style={{ flexShrink: 0 }} onClick={onClose}>
             <X size={16} />
           </button>
         </div>
@@ -125,7 +144,13 @@ export function ManualLyricsModal({
                     placeholder={`Search (e.g. "${track.artist} ${track.title}")`}
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        void handleSearch()
+                      }
+                    }}
                   />
                 </div>
                 <button className="btn btn-primary" disabled={isSearching} onClick={handleSearch}>
@@ -164,38 +189,79 @@ export function ManualLyricsModal({
                 </div>
               ) : results.length > 0 ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {results.map((r) => (
-                    <div
-                      key={r.id}
-                      className="pl-track"
-                      style={{ padding: '10px 14px', borderRadius: 10 }}
-                      onClick={() => handleSelectResult(r)}
-                    >
-                      <div>
-                        <div style={{ fontWeight: 800, fontSize: 13 }}>{r.trackName || r.name}</div>
-                        <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-                          {r.artistName} {r.albumName ? `• ${r.albumName}` : ''}
+                  {results.map((r) => {
+                    const hasLyricsText = Boolean(r.syncedLyrics || r.plainLyrics)
+                    return (
+                      <div
+                        key={r.id}
+                        className="pl-track"
+                        style={{
+                          padding: '10px 14px',
+                          borderRadius: 10,
+                          opacity: hasLyricsText ? 1 : 0.65,
+                          cursor: hasLyricsText ? 'pointer' : 'default'
+                        }}
+                        onClick={() => hasLyricsText && handleSelectResult(r)}
+                      >
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div
+                            style={{
+                              fontWeight: 800,
+                              fontSize: 13,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap'
+                            }}
+                          >
+                            {r.trackName || r.name}
+                          </div>
+                          <div
+                            style={{
+                              fontSize: 11,
+                              color: 'var(--text-secondary)',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap'
+                            }}
+                          >
+                            {r.artistName} {r.albumName ? `• ${r.albumName}` : ''}
+                          </div>
+                        </div>
+                        <div
+                          style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}
+                        >
+                          <span
+                            style={{
+                              fontSize: 10,
+                              fontWeight: 700,
+                              padding: '2px 6px',
+                              borderRadius: 4,
+                              background: r.syncedLyrics
+                                ? 'rgba(34,197,94,0.15)'
+                                : 'rgba(128,128,128,0.15)',
+                              color: r.syncedLyrics ? '#22c55e' : 'var(--text-secondary)'
+                            }}
+                          >
+                            {r.syncedLyrics
+                              ? 'Synced'
+                              : r.plainLyrics
+                                ? 'Plain text'
+                                : 'Instrumental'}
+                          </span>
+                          <button
+                            className="btn btn-ghost btn-sm"
+                            disabled={!hasLyricsText}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              if (hasLyricsText) handleSelectResult(r)
+                            }}
+                          >
+                            Apply
+                          </button>
                         </div>
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <span
-                          style={{
-                            fontSize: 10,
-                            fontWeight: 700,
-                            padding: '2px 6px',
-                            borderRadius: 4,
-                            background: r.syncedLyrics
-                              ? 'rgba(34,197,94,0.15)'
-                              : 'rgba(128,128,128,0.15)',
-                            color: r.syncedLyrics ? '#22c55e' : 'var(--text-secondary)'
-                          }}
-                        >
-                          {r.syncedLyrics ? 'Synced' : 'Plain text'}
-                        </span>
-                        <button className="btn btn-ghost btn-sm">Apply</button>
-                      </div>
-                    </div>
-                  ))}
+                    )
+                  })}
                 </div>
               ) : (
                 <div className="pl-empty" style={{ border: 'none', padding: 20 }}>
@@ -237,6 +303,7 @@ export function ManualLyricsModal({
               />
               <button
                 className="btn btn-primary btn-sm"
+                style={{ marginTop: 12 }}
                 disabled={!customLrc.trim()}
                 onClick={() => {
                   onApplyLyrics(customLrc)

@@ -73,6 +73,10 @@ async function mediaArtworkDataUrl(src: string): Promise<string | null> {
   }
 }
 
+function applyDeckPlaybackRate(el: HTMLAudioElement | undefined, rate: number): void {
+  if (el) el.playbackRate = rate
+}
+
 export function useAudioEngine(
   onTrackEnded: () => void,
   onPrevTrack?: () => void,
@@ -89,8 +93,10 @@ export function useAudioEngine(
   >([])
   const activeDeckIdxRef = useRef<0 | 1>(0)
   const preloadedNextRef = useRef<{ track: Track; url: string } | null>(null)
+  const pendingPreloadRef = useRef<Track | null | undefined>(undefined)
   const fadeCleanupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const seamlessLockRef = useRef<boolean>(false)
+  const isCrossfadingRef = useRef<boolean>(false)
   const onTrackEndedRef = useRef(onTrackEnded)
   const onSeamlessAdvanceRef = useRef(onSeamlessAdvance)
   useEffect(() => {
@@ -100,11 +106,14 @@ export function useAudioEngine(
   const audioCtxRef = useRef<AudioContext | null>(null)
   const gainNodeRef = useRef<GainNode | null>(null)
   const preampNodeRef = useRef<GainNode | null>(null)
+  const eqPreampRef = useRef<number>(0)
   const eqFiltersRef = useRef<BiquadFilterNode[]>([])
+  const eqBandGainsRef = useRef<number[]>(EQ_FREQUENCIES.map(() => 0))
   const pannerNodeRef = useRef<StereoPannerNode | null>(null)
   const balanceRef = useRef<number>(0)
   const idleSuspendTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const playRequestIdRef = useRef<number>(0)
+  const mediaSessionReqIdRef = useRef<number>(0)
 
   const [isPlaying, setIsPlaying] = useState<boolean>(false)
   const [currentTime, setCurrentTime] = useState<number>(0)
@@ -114,6 +123,7 @@ export function useAudioEngine(
   // (e.g. graph init during startup resume) can read the restored value.
   const volumeRef = useRef<number>(0.8)
   const [isMuted, setIsMuted] = useState<boolean>(false)
+  const isMutedRef = useRef<boolean>(false)
   const [prevVolume, setPrevVolume] = useState<number>(0.8)
   const [playbackRate, setPlaybackRate] = useState<number>(1.0)
   const playbackRateRef = useRef<number>(1.0)
@@ -136,6 +146,9 @@ export function useAudioEngine(
     mode: 'duration',
     fadeVolume: true
   })
+  const sleepTimerRef = useRef<SleepTimerState>(sleepTimer)
+  const sleepRemainingRef = useRef<number>(0)
+  const sleepFadingRef = useRef<boolean>(false)
   const sleepTimerIntervalRef = useRef<NodeJS.Timeout | null>(null)
 
   // Song-to-song transition (overlapping crossfade + gapless preload)
@@ -157,6 +170,7 @@ export function useAudioEngine(
 
   const syncMediaSessionMetadata = useCallback((track: Track) => {
     if (!('mediaSession' in navigator)) return
+    const reqId = ++mediaSessionReqIdRef.current
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: track.title,
@@ -169,7 +183,7 @@ export function useAudioEngine(
     }
     if (track.cover && !MEDIA_ARTWORK_SAFE.test(track.cover)) {
       void mediaArtworkDataUrl(track.cover).then((dataUrl) => {
-        if (!dataUrl) return
+        if (!dataUrl || mediaSessionReqIdRef.current !== reqId) return
         try {
           navigator.mediaSession.metadata = new MediaMetadata({
             title: track.title,
@@ -181,6 +195,28 @@ export function useAudioEngine(
           /* non-fatal */
         }
       })
+    }
+  }, [])
+
+  const applyPreloadNow = useCallback((track: Track | null) => {
+    if (!track) {
+      preloadedNextRef.current = null
+      return
+    }
+    const url = window.api?.getMediaUrl ? window.api.getMediaUrl(track.filepath) : track.filepath
+    preloadedNextRef.current = { track, url }
+    const decks = decksRef.current
+    if (decks.length < 2) return
+    const standby = decks[activeDeckIdxRef.current === 0 ? 1 : 0]
+    if (!standby) return
+    if (standby.audioEl.src !== url) {
+      standby.audioEl.pause()
+      standby.audioEl.src = url
+      standby.audioEl.load()
+    }
+    if (audioCtxRef.current) {
+      standby.deckGain.gain.cancelScheduledValues(audioCtxRef.current.currentTime)
+      standby.deckGain.gain.setValueAtTime(0, audioCtxRef.current.currentTime)
     }
   }, [])
 
@@ -198,6 +234,7 @@ export function useAudioEngine(
       if (!incoming.audioEl.src || incoming.audioEl.readyState < 1) return
 
       seamlessLockRef.current = true
+      isCrossfadingRef.current = true
       preloadedNextRef.current = null
       if (fadeCleanupTimerRef.current) {
         clearTimeout(fadeCleanupTimerRef.current)
@@ -222,15 +259,16 @@ export function useAudioEngine(
       outgoing.deckGain.gain.setValueCurveAtTime(outCurve, now, actualFade)
 
       incoming.audioEl.currentTime = 0
-      incoming.audioEl.volume = volumeRef.current
+      incoming.audioEl.volume = 1
       incoming.audioEl.playbackRate = playbackRateRef.current
       incoming.deckGain.gain.cancelScheduledValues(now)
       incoming.deckGain.gain.setValueCurveAtTime(inCurve, now, actualFade)
 
-      // Also restore master gain in case an earlier tail-fade moved it
-      if (gainNodeRef.current) {
+      // Restore master gain only if not actively fading out for sleep timer
+      if (gainNodeRef.current && !sleepFadingRef.current) {
+        const target = calculateGain(isMutedRef.current ? 0 : volumeRef.current)
         gainNodeRef.current.gain.cancelScheduledValues(now)
-        gainNodeRef.current.gain.setValueAtTime(calculateGain(volumeRef.current), now)
+        gainNodeRef.current.gain.setValueAtTime(target, now)
       }
 
       activeDeckIdxRef.current = incomingIdx
@@ -249,16 +287,22 @@ export function useAudioEngine(
         () => {
           fadeCleanupTimerRef.current = null
           seamlessLockRef.current = false
+          isCrossfadingRef.current = false
           if (outgoingIdx !== activeDeckIdxRef.current) {
             outgoing.audioEl.pause()
             outgoing.audioEl.removeAttribute('src')
             outgoing.audioEl.load()
           }
+          if (pendingPreloadRef.current !== undefined) {
+            const pending = pendingPreloadRef.current
+            pendingPreloadRef.current = undefined
+            applyPreloadNow(pending)
+          }
         },
         actualFade * 1000 + 80
       )
     },
-    [syncMediaSessionMetadata]
+    [syncMediaSessionMetadata, applyPreloadNow]
   )
 
   // Initialize Dual-Deck Web Audio graph
@@ -271,14 +315,14 @@ export function useAudioEngine(
     const ctx = new AudioContextClass()
 
     const preamp = ctx.createGain()
-    preamp.gain.value = 1.0
+    preamp.gain.value = Math.pow(10, eqPreampRef.current / 20)
 
-    // Build 10 BiquadFilterNodes
-    const filters: BiquadFilterNode[] = EQ_FREQUENCIES.map(({ freq, type }) => {
+    // Build 10 BiquadFilterNodes initialized from persisted EQ gains
+    const filters: BiquadFilterNode[] = EQ_FREQUENCIES.map(({ freq, type }, idx) => {
       const f = ctx.createBiquadFilter()
       f.type = type
       f.frequency.value = freq
-      f.gain.value = 0
+      f.gain.value = eqBandGainsRef.current[idx] ?? 0
       f.Q.value = 1.4
       return f
     })
@@ -296,7 +340,7 @@ export function useAudioEngine(
     lastNode.connect(analyser)
 
     const masterGain = ctx.createGain()
-    masterGain.gain.value = calculateGain(volumeRef.current)
+    masterGain.gain.value = calculateGain(isMutedRef.current ? 0 : volumeRef.current)
     const panner = ctx.createStereoPanner()
     panner.pan.value = balanceRef.current
     analyser.connect(panner)
@@ -307,6 +351,7 @@ export function useAudioEngine(
       const audioEl = new Audio()
       audioEl.crossOrigin = 'anonymous'
       audioEl.preload = 'auto'
+      audioEl.volume = 1
       const source = ctx.createMediaElementSource(audioEl)
       const deckGain = ctx.createGain()
       deckGain.gain.value = deckIdx === 0 ? 1 : 0
@@ -337,6 +382,26 @@ export function useAudioEngine(
       })
       audioEl.addEventListener('ended', () => {
         if (deckIdx !== activeDeckIdxRef.current) return
+        const st = sleepTimerRef.current
+        if (st.active && st.mode === 'end_of_track') {
+          for (const d of decksRef.current) d.audioEl.pause()
+          sleepFadingRef.current = false
+          const inactive: SleepTimerState = {
+            ...st,
+            active: false,
+            remainingSeconds: 0
+          }
+          sleepTimerRef.current = inactive
+          setSleepTimer(inactive)
+          if (gainNodeRef.current) {
+            const now = ctx.currentTime
+            const target = calculateGain(isMutedRef.current ? 0 : volumeRef.current)
+            gainNodeRef.current.gain.cancelScheduledValues(now)
+            gainNodeRef.current.gain.setValueAtTime(target, now)
+          }
+          setIsPlaying(false)
+          return
+        }
         const standby = decksRef.current[deckIdx === 0 ? 1 : 0]
         if (gaplessRef.current && preloadedNextRef.current && standby?.audioEl.readyState >= 1) {
           performSeamlessSwap(deckIdx, 0.08)
@@ -356,7 +421,20 @@ export function useAudioEngine(
           audioEl.duration > 0 &&
           audioEl.currentTime > 0
         ) {
-          const remaining = audioEl.duration - audioEl.currentTime
+          const rate = Math.max(0.25, audioEl.playbackRate || 1)
+          const remaining = (audioEl.duration - audioEl.currentTime) / rate
+          const st = sleepTimerRef.current
+          if (st.active && st.mode === 'end_of_track') {
+            if (st.fadeVolume && remaining <= 15 && remaining > 0.04 && gainNodeRef.current) {
+              sleepFadingRef.current = true
+              const now = ctx.currentTime
+              gainNodeRef.current.gain.cancelScheduledValues(now)
+              gainNodeRef.current.gain.setValueAtTime(gainNodeRef.current.gain.value, now)
+              gainNodeRef.current.gain.linearRampToValueAtTime(0, now + remaining)
+            }
+            return
+          }
+
           const t = transitionRef.current
           const standby = decksRef.current[deckIdx === 0 ? 1 : 0]
           const hasPreloaded =
@@ -419,27 +497,16 @@ export function useAudioEngine(
     gainNodeRef.current = masterGain
   }, [performSeamlessSwap])
 
-  const preloadNextTrack = useCallback((track: Track | null) => {
-    if (!track) {
-      preloadedNextRef.current = null
-      return
-    }
-    const url = window.api?.getMediaUrl ? window.api.getMediaUrl(track.filepath) : track.filepath
-    preloadedNextRef.current = { track, url }
-    const decks = decksRef.current
-    if (decks.length < 2) return
-    const standby = decks[activeDeckIdxRef.current === 0 ? 1 : 0]
-    if (!standby) return
-    if (standby.audioEl.src !== url) {
-      standby.audioEl.pause()
-      standby.audioEl.src = url
-      standby.audioEl.load()
-    }
-    if (audioCtxRef.current) {
-      standby.deckGain.gain.cancelScheduledValues(audioCtxRef.current.currentTime)
-      standby.deckGain.gain.setValueAtTime(0, audioCtxRef.current.currentTime)
-    }
-  }, [])
+  const preloadNextTrack = useCallback(
+    (track: Track | null) => {
+      if (isCrossfadingRef.current || seamlessLockRef.current) {
+        pendingPreloadRef.current = track
+        return
+      }
+      applyPreloadNow(track)
+    },
+    [applyPreloadNow]
+  )
 
   // Play a track with streaming URL
   const playTrack = useCallback(
@@ -456,6 +523,8 @@ export function useAudioEngine(
         fadeCleanupTimerRef.current = null
       }
       seamlessLockRef.current = false
+      isCrossfadingRef.current = false
+      pendingPreloadRef.current = undefined
       const activeDeck = decks[activeDeckIdxRef.current]
       const standbyDeck = decks[activeDeckIdxRef.current === 0 ? 1 : 0]
       const audioEl = activeDeck.audioEl
@@ -473,7 +542,7 @@ export function useAudioEngine(
         if (playRequestIdRef.current !== reqId) return
       }
 
-      if (audioEl) audioEl.volume = volumeRef.current
+      audioEl.volume = 1
 
       setAudioError(null)
       setIsLoading(true)
@@ -490,7 +559,7 @@ export function useAudioEngine(
         audioEl.src === streamUrl && audioEl.readyState >= 1 && !audioEl.ended
 
       const g0 = gainNodeRef.current
-      const targetGain = calculateGain(volumeRef.current)
+      const targetGain = calculateGain(isMutedRef.current ? 0 : volumeRef.current)
 
       if (!alreadyLoadedThis) {
         // Micro-fade-out current audio before swapping src to prevent a hard waveform cut (click/pop)
@@ -518,7 +587,7 @@ export function useAudioEngine(
       } else if (startTime > 0) {
         audioEl.currentTime = startTime
       }
-      audioEl.playbackRate = playbackRate
+      audioEl.playbackRate = playbackRateRef.current
 
       try {
         await audioEl.play()
@@ -559,6 +628,7 @@ export function useAudioEngine(
           setIsPlaying(true)
         } catch {
           // Autoplay or decode failure handled by audio error listener
+          return
         }
       } finally {
         if (playRequestIdRef.current === reqId) {
@@ -568,21 +638,59 @@ export function useAudioEngine(
 
       if (playRequestIdRef.current !== reqId) return
 
-      // Smoothly ramp gain in: either the configured song transition or a 15ms anti-click micro-fade.
-      if (g0 && ctx) {
-        const t = transitionRef.current
-        const fadeSec = t.enabled && t.durationSec > 0 ? Math.min(t.durationSec, 4) : 0.015
+      // Smoothly ramp gain in when starting a fresh track; keep already-loaded playback steady
+      if (g0 && ctx && !sleepFadingRef.current) {
         const now = ctx.currentTime
-        g0.gain.cancelScheduledValues(now)
-        g0.gain.setValueAtTime(0, now)
-        g0.gain.linearRampToValueAtTime(targetGain, now + fadeSec)
+        if (alreadyLoadedThis) {
+          g0.gain.cancelScheduledValues(now)
+          g0.gain.setTargetAtTime(targetGain, now, 0.015)
+        } else {
+          const t = transitionRef.current
+          const fadeSec = t.enabled && t.durationSec > 0 ? Math.min(t.durationSec, 4) : 0.015
+          g0.gain.cancelScheduledValues(now)
+          g0.gain.setValueAtTime(0, now)
+          g0.gain.linearRampToValueAtTime(targetGain, now + fadeSec)
+        }
       }
 
       // Sync OS MediaSession metadata
       syncMediaSessionMetadata(track)
     },
-    [initAudioGraph, playbackRate, syncMediaSessionMetadata]
+    [initAudioGraph, syncMediaSessionMetadata]
   )
+
+  const restoreMasterGain = useCallback(() => {
+    const g = gainNodeRef.current
+    const ctx = audioCtxRef.current
+    if (!g || !ctx || sleepFadingRef.current) return
+    const now = ctx.currentTime
+    const target = calculateGain(isMutedRef.current ? 0 : volumeRef.current)
+    g.gain.cancelScheduledValues(now)
+    g.gain.setValueAtTime(target, now)
+  }, [])
+
+  const playOnly = useCallback(async () => {
+    initAudioGraph()
+    const audioEl = audioElRef.current
+    const ctx = audioCtxRef.current
+    if (!audioEl || !ctx) return
+    if (ctx.state === 'suspended') {
+      await ctx.resume()
+    }
+    if (!sleepTimerRef.current.active) {
+      sleepFadingRef.current = false
+    }
+    restoreMasterGain()
+    if (audioEl.paused) {
+      audioEl.play().catch(() => {})
+    }
+  }, [initAudioGraph, restoreMasterGain])
+
+  const pauseOnly = useCallback(() => {
+    const audioEl = audioElRef.current
+    if (!audioEl || audioEl.paused) return
+    audioEl.pause()
+  }, [])
 
   const togglePlay = useCallback(async () => {
     initAudioGraph()
@@ -595,11 +703,15 @@ export function useAudioEngine(
     }
 
     if (audioEl.paused) {
+      if (!sleepTimerRef.current.active) {
+        sleepFadingRef.current = false
+      }
+      restoreMasterGain()
       audioEl.play().catch(() => {})
     } else {
       audioEl.pause()
     }
-  }, [initAudioGraph])
+  }, [initAudioGraph, restoreMasterGain])
 
   // Load a track's source and seek (without auto-playing). Used to restore
   // "current track" + resume position on startup without an autoplay gesture.
@@ -616,6 +728,8 @@ export function useAudioEngine(
         fadeCleanupTimerRef.current = null
       }
       seamlessLockRef.current = false
+      isCrossfadingRef.current = false
+      pendingPreloadRef.current = undefined
       const activeDeck = decks[activeDeckIdxRef.current]
       const standbyDeck = decks[activeDeckIdxRef.current === 0 ? 1 : 0]
       const audioEl = activeDeck.audioEl
@@ -633,9 +747,12 @@ export function useAudioEngine(
       const g0 = gainNodeRef.current
       if (g0 && ctx) {
         g0.gain.cancelScheduledValues(ctx.currentTime)
-        g0.gain.setValueAtTime(calculateGain(volumeRef.current), ctx.currentTime)
+        g0.gain.setValueAtTime(
+          calculateGain(isMutedRef.current ? 0 : volumeRef.current),
+          ctx.currentTime
+        )
       }
-      if (audioEl) audioEl.volume = volumeRef.current
+      if (audioEl) audioEl.volume = 1
 
       if (ctx.state === 'suspended') {
         ctx.resume().catch(() => {})
@@ -646,88 +763,116 @@ export function useAudioEngine(
         ? window.api.getMediaUrl(track.filepath)
         : track.filepath
       audioEl.src = streamUrl
-      audioEl.playbackRate = playbackRate
+      audioEl.playbackRate = playbackRateRef.current
 
       return new Promise<void>((resolve) => {
         const onMeta = () => {
+          audioEl.removeEventListener('loadedmetadata', onMeta)
+          audioEl.removeEventListener('error', onErr)
           if (startTime > 0 && audioEl.duration && !isNaN(audioEl.duration)) {
             audioEl.currentTime = Math.min(startTime, audioEl.duration)
           }
           audioEl.pause()
           resolve()
         }
+        const onErr = () => {
+          audioEl.removeEventListener('loadedmetadata', onMeta)
+          audioEl.removeEventListener('error', onErr)
+          resolve()
+        }
         if (audioEl.readyState >= 1) onMeta()
-        else audioEl.addEventListener('loadedmetadata', onMeta, { once: true })
+        else {
+          audioEl.addEventListener('loadedmetadata', onMeta, { once: true })
+          audioEl.addEventListener('error', onErr, { once: true })
+        }
       })
     },
-    [initAudioGraph, playbackRate]
+    [initAudioGraph]
   )
 
-  const seek = useCallback((timeSecs: number) => {
-    const audioEl = audioElRef.current
-    if (!audioEl) return
-    const target = Math.max(0, Math.min(audioEl.duration || 0, timeSecs))
-    audioEl.currentTime = target
-    setCurrentTime(target)
-  }, [])
-
-  const seekRelative = useCallback((deltaSecs: number) => {
-    const audioEl = audioElRef.current
-    if (!audioEl) return
-    const target = Math.max(0, Math.min(audioEl.duration || 0, audioEl.currentTime + deltaSecs))
-    audioEl.currentTime = target
-    setCurrentTime(target)
-  }, [])
-
-  const handleVolumeChange = useCallback(
-    (v: number) => {
-      setVolume(v)
-      volumeRef.current = v
-      if (v > 0 && isMuted) setIsMuted(false)
-      const actual = calculateGain(v)
-      if (gainNodeRef.current && audioCtxRef.current) {
-        gainNodeRef.current.gain.setValueAtTime(actual, audioCtxRef.current.currentTime)
-      }
-      if (audioElRef.current) audioElRef.current.volume = v
+  const seek = useCallback(
+    (timeSecs: number) => {
+      const audioEl = audioElRef.current
+      if (!audioEl) return
+      const target = Math.max(0, Math.min(audioEl.duration || 0, timeSecs))
+      audioEl.currentTime = target
+      setCurrentTime(target)
+      restoreMasterGain()
     },
-    [isMuted]
+    [restoreMasterGain]
   )
+
+  const seekRelative = useCallback(
+    (deltaSecs: number) => {
+      const audioEl = audioElRef.current
+      if (!audioEl) return
+      const target = Math.max(0, Math.min(audioEl.duration || 0, audioEl.currentTime + deltaSecs))
+      audioEl.currentTime = target
+      setCurrentTime(target)
+      restoreMasterGain()
+    },
+    [restoreMasterGain]
+  )
+
+  const handleVolumeChange = useCallback((v: number) => {
+    setVolume(v)
+    volumeRef.current = v
+    if (v > 0 && isMutedRef.current) {
+      isMutedRef.current = false
+      setIsMuted(false)
+    }
+    const actual = calculateGain(v)
+    if (gainNodeRef.current && audioCtxRef.current) {
+      const now = audioCtxRef.current.currentTime
+      gainNodeRef.current.gain.cancelScheduledValues(now)
+      gainNodeRef.current.gain.setValueAtTime(actual, now)
+    }
+  }, [])
 
   const toggleMute = useCallback(() => {
-    if (isMuted) {
+    if (isMutedRef.current) {
+      isMutedRef.current = false
       setIsMuted(false)
       handleVolumeChange(prevVolume > 0 ? prevVolume : 0.8)
     } else {
-      setPrevVolume(volume)
+      setPrevVolume(volumeRef.current)
+      isMutedRef.current = true
       setIsMuted(true)
-      handleVolumeChange(0)
+      const actual = 0
+      if (gainNodeRef.current && audioCtxRef.current) {
+        const now = audioCtxRef.current.currentTime
+        gainNodeRef.current.gain.cancelScheduledValues(now)
+        gainNodeRef.current.gain.setValueAtTime(actual, now)
+      }
     }
-  }, [isMuted, prevVolume, volume, handleVolumeChange])
+  }, [prevVolume, handleVolumeChange])
 
   const handlePlaybackRateChange = useCallback((rate: number) => {
     setPlaybackRate(rate)
     playbackRateRef.current = rate
-    if (audioElRef.current) {
-      audioElRef.current.playbackRate = rate
+    for (const d of decksRef.current) {
+      applyDeckPlaybackRate(d.audioEl, rate)
     }
   }, [])
 
   // Equalizer controls
-  const setEQBandGain = useCallback((index: number, gain: number) => {
+  const setEQBandGain = useCallback((index: number, gain: number, preservePreset = false) => {
+    eqBandGainsRef.current[index] = gain
     setEqBands((prev) => {
       const next = [...prev]
       next[index] = { ...next[index], gain }
       return next
     })
-    setCurrentEQPreset('custom')
+    if (!preservePreset) setCurrentEQPreset('custom')
     if (eqFiltersRef.current[index] && audioCtxRef.current) {
       eqFiltersRef.current[index].gain.setValueAtTime(gain, audioCtxRef.current.currentTime)
     }
   }, [])
 
-  const setPreampGain = useCallback((preampDb: number) => {
+  const setPreampGain = useCallback((preampDb: number, preservePreset = false) => {
+    eqPreampRef.current = preampDb
     setEqPreamp(preampDb)
-    setCurrentEQPreset('custom')
+    if (!preservePreset) setCurrentEQPreset('custom')
     if (preampNodeRef.current && audioCtxRef.current) {
       const linear = Math.pow(10, preampDb / 20)
       preampNodeRef.current.gain.setValueAtTime(linear, audioCtxRef.current.currentTime)
@@ -737,6 +882,7 @@ export function useAudioEngine(
   const applyEQPreset = useCallback((presetId: string) => {
     const preset = EQ_PRESETS.find((p) => p.id === presetId) || EQ_PRESETS[0]
     setCurrentEQPreset(preset.id)
+    eqPreampRef.current = preset.preamp
     setEqPreamp(preset.preamp)
 
     if (preampNodeRef.current && audioCtxRef.current) {
@@ -744,6 +890,7 @@ export function useAudioEngine(
       preampNodeRef.current.gain.setValueAtTime(linear, audioCtxRef.current.currentTime)
     }
 
+    eqBandGainsRef.current = EQ_FREQUENCIES.map((_, idx) => preset.gains[idx] ?? 0)
     setEqBands((prev) =>
       prev.map((band, idx) => {
         const gain = preset.gains[idx] ?? 0
@@ -769,72 +916,117 @@ export function useAudioEngine(
   const startSleepTimer = useCallback(
     (minutes: number, mode: 'duration' | 'end_of_track' = 'duration', fadeVolume = true) => {
       if (sleepTimerIntervalRef.current) clearInterval(sleepTimerIntervalRef.current)
+      sleepFadingRef.current = false
 
       if (mode === 'end_of_track') {
-        setSleepTimer({
+        const nextState: SleepTimerState = {
           active: true,
           remainingSeconds: 0,
           targetMinutes: 0,
           mode: 'end_of_track',
           fadeVolume
-        })
+        }
+        sleepTimerRef.current = nextState
+        setSleepTimer(nextState)
         return
       }
 
-      const totalSecs = minutes * 60
-      setSleepTimer({
+      const totalSecs = Math.max(1, Math.round(minutes * 60))
+      sleepRemainingRef.current = totalSecs
+      const nextState: SleepTimerState = {
         active: true,
         remainingSeconds: totalSecs,
         targetMinutes: minutes,
         mode: 'duration',
         fadeVolume
-      })
+      }
+      sleepTimerRef.current = nextState
+      setSleepTimer(nextState)
 
       sleepTimerIntervalRef.current = setInterval(() => {
-        setSleepTimer((prev) => {
-          if (!prev.active || prev.remainingSeconds <= 1) {
-            if (sleepTimerIntervalRef.current) clearInterval(sleepTimerIntervalRef.current)
-            if (audioElRef.current) audioElRef.current.pause()
-            setIsPlaying(false)
-            return { ...prev, active: false, remainingSeconds: 0 }
+        const remaining = sleepRemainingRef.current
+        if (remaining <= 1) {
+          if (sleepTimerIntervalRef.current) {
+            clearInterval(sleepTimerIntervalRef.current)
+            sleepTimerIntervalRef.current = null
           }
-          // Optional gradual fade in last 20 seconds
-          if (
-            prev.fadeVolume &&
-            prev.remainingSeconds <= 20 &&
-            gainNodeRef.current &&
-            audioCtxRef.current
-          ) {
-            const fraction = prev.remainingSeconds / 20
-            gainNodeRef.current.gain.setValueAtTime(
-              calculateGain(volume * fraction),
-              audioCtxRef.current.currentTime
-            )
+          sleepRemainingRef.current = 0
+          sleepFadingRef.current = false
+          for (const d of decksRef.current) d.audioEl.pause()
+          setIsPlaying(false)
+          const doneState: SleepTimerState = {
+            ...sleepTimerRef.current,
+            active: false,
+            remainingSeconds: 0
           }
-          return { ...prev, remainingSeconds: prev.remainingSeconds - 1 }
-        })
+          sleepTimerRef.current = doneState
+          setSleepTimer(doneState)
+          if (gainNodeRef.current && audioCtxRef.current) {
+            const now = audioCtxRef.current.currentTime
+            const target = calculateGain(isMutedRef.current ? 0 : volumeRef.current)
+            gainNodeRef.current.gain.cancelScheduledValues(now)
+            gainNodeRef.current.gain.setValueAtTime(target, now)
+          }
+          return
+        }
+
+        // Optional gradual fade in last 20 seconds
+        if (
+          sleepTimerRef.current.fadeVolume &&
+          remaining <= 20 &&
+          gainNodeRef.current &&
+          audioCtxRef.current
+        ) {
+          sleepFadingRef.current = true
+          const fraction = remaining / 20
+          const now = audioCtxRef.current.currentTime
+          gainNodeRef.current.gain.cancelScheduledValues(now)
+          gainNodeRef.current.gain.setValueAtTime(
+            calculateGain((isMutedRef.current ? 0 : volumeRef.current) * fraction),
+            now
+          )
+        }
+
+        sleepRemainingRef.current = remaining - 1
+        const updated: SleepTimerState = {
+          ...sleepTimerRef.current,
+          remainingSeconds: remaining - 1
+        }
+        sleepTimerRef.current = updated
+        setSleepTimer(updated)
       }, 1000)
     },
-    [volume]
+    []
   )
 
   const cancelSleepTimer = useCallback(() => {
-    if (sleepTimerIntervalRef.current) clearInterval(sleepTimerIntervalRef.current)
-    setSleepTimer((prev) => ({ ...prev, active: false, remainingSeconds: 0 }))
-    if (gainNodeRef.current && audioCtxRef.current) {
-      gainNodeRef.current.gain.setValueAtTime(
-        calculateGain(volume),
-        audioCtxRef.current.currentTime
-      )
+    if (sleepTimerIntervalRef.current) {
+      clearInterval(sleepTimerIntervalRef.current)
+      sleepTimerIntervalRef.current = null
     }
-  }, [volume])
+    sleepRemainingRef.current = 0
+    sleepFadingRef.current = false
+    const cleared: SleepTimerState = {
+      ...sleepTimerRef.current,
+      active: false,
+      remainingSeconds: 0
+    }
+    sleepTimerRef.current = cleared
+    setSleepTimer(cleared)
+    if (gainNodeRef.current && audioCtxRef.current) {
+      const now = audioCtxRef.current.currentTime
+      const target = calculateGain(isMutedRef.current ? 0 : volumeRef.current)
+      gainNodeRef.current.gain.cancelScheduledValues(now)
+      gainNodeRef.current.gain.setValueAtTime(target, now)
+    }
+  }, [])
 
   // Setup Hardware & OS MediaSession Actions
   useEffect(() => {
     if (!('mediaSession' in navigator)) return
 
-    navigator.mediaSession.setActionHandler('play', () => togglePlay())
-    navigator.mediaSession.setActionHandler('pause', () => togglePlay())
+    navigator.mediaSession.setActionHandler('play', () => void playOnly())
+    navigator.mediaSession.setActionHandler('pause', () => pauseOnly())
     navigator.mediaSession.setActionHandler('seekbackward', () => seekRelative(-10))
     navigator.mediaSession.setActionHandler('seekforward', () => seekRelative(10))
     if (onPrevTrack) navigator.mediaSession.setActionHandler('previoustrack', onPrevTrack)
@@ -842,7 +1034,7 @@ export function useAudioEngine(
     navigator.mediaSession.setActionHandler('seekto', (details) => {
       if (typeof details.seekTime === 'number') seek(details.seekTime)
     })
-  }, [togglePlay, seekRelative, seek, onPrevTrack, onNextTrack])
+  }, [playOnly, pauseOnly, seekRelative, seek, onPrevTrack, onNextTrack])
 
   // Sync UI currentTime when returning to foreground
   useEffect(() => {
@@ -863,7 +1055,8 @@ export function useAudioEngine(
       if (fadeCleanupTimerRef.current) clearTimeout(fadeCleanupTimerRef.current)
       for (const d of decksRef.current) {
         d.audioEl.pause()
-        d.audioEl.src = ''
+        d.audioEl.removeAttribute('src')
+        d.audioEl.load()
       }
       if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
         audioCtxRef.current.close()

@@ -23,19 +23,3 @@ body {
   -webkit-font-smoothing: antialiased;
   text-rendering: auto;
 }
-
-/* Crisp custom scrollbar (unified with the app-wide GLOBAL_CSS) */
-::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
-}
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-::-webkit-scrollbar-thumb {
-  background: rgba(128, 128, 128, 0.22);
-  border-radius: 8px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(128, 128, 128, 0.4);
-}

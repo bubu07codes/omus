@@ -45,12 +45,16 @@ export function NiceSlider({
   const [dragging, setDragging] = useState(false)
   const [dragValue, setDragValue] = useState<number | null>(null)
   const [resetting, setResetting] = useState(false)
+  const pointerActiveRef = useRef(false)
+  const downPointRef = useRef<{ x: number; y: number } | null>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
+  const trackRef = useRef<HTMLDivElement>(null)
   const resetTimerRef = useRef<number | null>(null)
   const rafCommitRef = useRef<number | null>(null)
   const pendingValueRef = useRef<number | null>(null)
+  const dblHandledRef = useRef<boolean>(false)
   const range = max - min
-  const effectiveValue = dragging && dragValue !== null ? dragValue : value
+  const effectiveValue = dragValue !== null ? dragValue : value
   const pct = range > 0 ? Math.min(100, Math.max(0, ((effectiveValue - min) / range) * 100)) : 0
   const isVertical = Boolean(className?.includes('eq-range-vert'))
   const isBlocky = variant === 'blocky' && !isVertical
@@ -73,10 +77,16 @@ export function NiceSlider({
   const triggerReset = () => {
     if (defaultValue === undefined) return
     const clamped = Math.min(max, Math.max(min, defaultValue))
+    if (rafCommitRef.current !== null) {
+      window.cancelAnimationFrame(rafCommitRef.current)
+      rafCommitRef.current = null
+    }
+    pendingValueRef.current = null
     if (resetTimerRef.current !== null) {
       window.clearTimeout(resetTimerRef.current)
     }
     setResetting(true)
+    setDragValue(null)
     onChange(clamped)
     resetTimerRef.current = window.setTimeout(() => {
       setResetting(false)
@@ -85,7 +95,7 @@ export function NiceSlider({
   }
 
   const updateFromPointer = (clientX: number, clientY: number, isDragMove = false) => {
-    const el = wrapRef.current
+    const el = trackRef.current ?? wrapRef.current
     if (!el || range <= 0) return
     const rect = el.getBoundingClientRect()
     const ratio = isVertical
@@ -139,23 +149,39 @@ export function NiceSlider({
     }
     if (e.button !== 0) return
     e.preventDefault()
+    if (e.detail >= 2 && defaultValue !== undefined) {
+      dblHandledRef.current = true
+      triggerReset()
+      return
+    }
+    dblHandledRef.current = false
     if (resetTimerRef.current !== null) {
       window.clearTimeout(resetTimerRef.current)
       resetTimerRef.current = null
       setResetting(false)
     }
     e.currentTarget.setPointerCapture(e.pointerId)
-    setDragging(true)
+    pointerActiveRef.current = true
+    downPointRef.current = { x: e.clientX, y: e.clientY }
     updateFromPointer(e.clientX, e.clientY, false)
   }
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragging) return
+    if (!pointerActiveRef.current) return
+    if (!dragging && downPointRef.current) {
+      const dx = e.clientX - downPointRef.current.x
+      const dy = e.clientY - downPointRef.current.y
+      if (dx * dx + dy * dy >= 4) {
+        setDragging(true)
+      }
+    }
     updateFromPointer(e.clientX, e.clientY, true)
   }
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragging) return
+    if (!pointerActiveRef.current) return
+    pointerActiveRef.current = false
+    downPointRef.current = null
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId)
     }
@@ -231,6 +257,10 @@ export function NiceSlider({
       }
       onKeyDown={handleKeyDown}
       onDoubleClick={(e) => {
+        if (dblHandledRef.current) {
+          dblHandledRef.current = false
+          return
+        }
         if (defaultValue !== undefined) {
           e.preventDefault()
           e.stopPropagation()
@@ -248,7 +278,7 @@ export function NiceSlider({
         }
       }}
     >
-      <div className="nice-slider-track">
+      <div ref={trackRef} className="nice-slider-track">
         {isBlocky && (
           <div className="nice-slider-ticks" aria-hidden="true">
             {tickPositions.map((pos, i) => (
@@ -269,6 +299,8 @@ export function NiceSlider({
       </div>
       <input
         type="range"
+        tabIndex={-1}
+        aria-hidden="true"
         min={min}
         max={max}
         step={step}

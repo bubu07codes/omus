@@ -70,7 +70,14 @@ export function SleepTimerModal({
                   ? 'Playback will stop at'
                   : 'Playback will stop in'}
               </div>
-              <div style={{ fontSize: 32, fontWeight: 900, fontVariantNumeric: 'tabular-nums' }}>
+              <div
+                style={{
+                  fontSize: 32,
+                  fontWeight: 900,
+                  fontVariantNumeric: 'tabular-nums',
+                  marginBottom: 14
+                }}
+              >
                 {sleepTimer.mode === 'end_of_track'
                   ? 'End of Song'
                   : formatRemaining(sleepTimer.remainingSeconds)}
@@ -134,21 +141,27 @@ export function SleepTimerModal({
                   onChange={(e) => setCustomMinutes(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
+                      e.preventDefault()
+                      e.stopPropagation()
                       const mins = parseInt(customMinutes, 10)
-                      if (mins > 0) {
+                      if (Number.isFinite(mins) && mins >= 1 && mins <= 360) {
                         onStartTimer(mins, 'duration', fadeVolume)
                         onClose()
                       }
                     }
                   }}
-                  placeholder="Minutes..."
+                  placeholder="1 - 360 minutes..."
                 />
                 <button
                   className="btn btn-primary btn-sm"
-                  disabled={!parseInt(customMinutes, 10)}
+                  disabled={
+                    !Number.isFinite(parseInt(customMinutes, 10)) ||
+                    parseInt(customMinutes, 10) < 1 ||
+                    parseInt(customMinutes, 10) > 360
+                  }
                   onClick={() => {
                     const mins = parseInt(customMinutes, 10)
-                    if (mins > 0) {
+                    if (Number.isFinite(mins) && mins >= 1 && mins <= 360) {
                       onStartTimer(mins, 'duration', fadeVolume)
                       onClose()
                     }
@@ -163,7 +176,13 @@ export function SleepTimerModal({
                   <div className="settings-row-title">Gentle Fade-Out</div>
                   <div className="settings-row-desc">Fade volume smoothly before stopping.</div>
                 </div>
-                <button className="switch-label" onClick={() => setFadeVolume((v) => !v)}>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={fadeVolume}
+                  className="switch-label"
+                  onClick={() => setFadeVolume((v) => !v)}
+                >
                   <span className="switch-track" data-active={fadeVolume}>
                     <span className="switch-knob" />
                   </span>

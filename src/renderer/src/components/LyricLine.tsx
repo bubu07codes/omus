@@ -1,4 +1,4 @@
-import { memo } from 'react'
+import { memo, useMemo } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { LyricLine as LyricLineData, LyricAnimationType, LyricWordSyncMode } from '../types'
 import { getLineWordTokens, LyricWordState } from '../hooks/useLyrics'
@@ -60,7 +60,9 @@ function getLyricAnim(
         className: '',
         style: {
           ...base,
-          textShadow: isActive ? '0 0 3px var(--accent), 0 0 3px var(--accent)' : 'none',
+          textShadow: isActive
+            ? '0 0 4px color-mix(in srgb, var(--accent) 70%, transparent), 0 0 14px color-mix(in srgb, var(--accent) 35%, transparent)'
+            : 'none',
           transition: `${smooth}, text-shadow 0.55s ease`
         }
       }
@@ -186,16 +188,33 @@ export const LyricLine = memo(function LyricLine({
 
   // Word tokens: real word timings when the LRC has them, or evenly spread
   // words in "Estimate" mode — otherwise null and the line renders plain.
-  const tokens =
-    wordSyncMode === 'off' ? null : getLineWordTokens(line, wordSyncMode === 'interpolate')
+  const tokens = useMemo(
+    () => (wordSyncMode === 'off' ? null : getLineWordTokens(line, wordSyncMode === 'interpolate')),
+    [line, wordSyncMode]
+  )
 
   let content: ReactNode = renderBracketedText(line.text || '• • •', lyricBracketsSmall)
   if (tokens) {
+    let bracketDepth = 0
     content = (
       <span className="lyric-words">
         {tokens.map((token, i) => {
           // Whitespace between words: render verbatim, never highlighted.
-          if (token.index < 0) return renderBracketedText(token.text, lyricBracketsSmall)
+          if (token.index < 0) {
+            return (
+              <span
+                key={i}
+                className={bracketDepth > 0 && lyricBracketsSmall ? 'lyric-bracket' : undefined}
+              >
+                {token.text}
+              </span>
+            )
+          }
+
+          const opens = (token.text.match(/\(/g) || []).length
+          const closes = (token.text.match(/\)/g) || []).length
+          const inBrackets = bracketDepth > 0 || token.text.includes('(')
+          bracketDepth = Math.max(0, bracketDepth + opens - closes)
 
           const state: WordVisualState = isPast
             ? 'sung'
@@ -210,7 +229,7 @@ export const LyricLine = memo(function LyricLine({
           return (
             <span
               key={i}
-              className="lyric-word"
+              className={`lyric-word${inBrackets && lyricBracketsSmall ? ' lyric-bracket' : ''}`}
               data-state={state}
               // Progress through the word being sung. It only drives a
               // TRANSFORM on the ::after pill (never the text itself), so the
@@ -249,7 +268,7 @@ export const LyricLine = memo(function LyricLine({
         // Constant font-size in fullscreen: resizing the active line reflows the
         // whole panel on every line change and makes it visibly "jump".
         fontSize: effectiveFontSize,
-        fontWeight: isFullscreen ? 900 : isSidebar ? (isActive ? 800 : 700) : undefined,
+        fontWeight: isFullscreen ? 900 : isSidebar ? 700 : undefined,
         padding: isSidebar
           ? `${Math.max(3, Math.round(effectiveFontSize * lyricLineGap * 0.55))}px 6px`
           : `${lyricFontSize * lyricLineGap * (isFullscreen ? 0.9 : 1)}px 0`,

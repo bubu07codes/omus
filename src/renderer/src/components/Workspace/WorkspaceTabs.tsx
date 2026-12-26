@@ -1,4 +1,4 @@
-import React, { memo } from 'react'
+import React, { memo, useEffect, useRef } from 'react'
 import {
   Plus,
   X,
@@ -67,20 +67,46 @@ export const WorkspaceTabs = memo(function WorkspaceTabs({
   onNewTab,
   onToggleDock
 }: WorkspaceTabsProps): React.ReactElement {
+  const tablistRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    const activeEl = tablistRef.current?.querySelector<HTMLElement>('.ws-tab[data-active="true"]')
+    activeEl?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
+  }, [activeTabId, tabs.length])
+
   return (
     <div className="ws-tabbar">
-      <div className="ws-tabs-scroll" role="tablist">
+      <div
+        ref={tablistRef}
+        className="ws-tabs-scroll"
+        role="tablist"
+        onWheel={(e) => {
+          if (e.deltaY !== 0 && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+            e.currentTarget.scrollLeft += e.deltaY
+          }
+        }}
+      >
         {tabs.map((tab) => {
           const isActive = tab.id === activeTabId
           return (
             <div
               key={tab.id}
               role="tab"
+              tabIndex={isActive ? 0 : -1}
               aria-selected={isActive}
               className="ws-tab"
               data-active={isActive}
               onClick={() => onSelectTab(tab.id)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  onSelectTab(tab.id)
+                }
+              }}
               onMouseDown={(e) => {
+                if (e.button === 1 && tabs.length > 1) e.preventDefault()
+              }}
+              onAuxClick={(e) => {
                 if (e.button === 1 && tabs.length > 1) {
                   e.preventDefault()
                   onCloseTab(tab.id)

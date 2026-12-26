@@ -118,6 +118,13 @@ function connect(): void {
   }
 }
 
+function clampRpcText(value: string, max = 128): string {
+  const trimmed = value.trim()
+  if (!trimmed) return ''
+  if (trimmed.length === 1) return `${trimmed} `
+  return trimmed.length > max ? `${trimmed.slice(0, max - 1)}…` : trimmed
+}
+
 function syncActivity(activity: DiscordActivity): void {
   if (!client || !ready) return
   try {
@@ -132,17 +139,23 @@ function syncActivity(activity: DiscordActivity): void {
       })
     }
 
+    const detailsText = clampRpcText(activity.title || 'Nothing playing') || 'Nothing playing'
+    const stateRaw = activity.artist
+      ? `${activity.artist}${activity.album ? ` — ${activity.album}` : ''}`
+      : ''
+    const stateText = clampRpcText(stateRaw) || undefined
+    const largeText = clampRpcText(activity.album || activity.title || 'omus') || 'omus'
+    const smallText = clampRpcText(activity.isPlaying ? 'Playing on omus' : 'Paused') || 'omus'
+
     const payload: Record<string, unknown> = {
-      details: activity.title || 'Nothing playing',
-      state: activity.artist
-        ? `${activity.artist}${activity.album ? ` — ${activity.album}` : ''}`
-        : undefined,
+      details: detailsText,
+      state: stateText,
       startTimestamp: activity.isPlaying ? activity.startTimestamp : undefined,
       endTimestamp: activity.isPlaying ? activity.endTimestamp : undefined,
       largeImageKey: cachedArt || 'omus_logo',
-      largeImageText: activity.album || activity.title || 'omus',
+      largeImageText: largeText,
       smallImageKey: activity.isPlaying ? 'play' : 'pause',
-      smallImageText: activity.isPlaying ? 'Playing on omus' : 'Paused',
+      smallImageText: smallText,
       buttons: [{ label: 'Listening on omus', url: 'https://github.com/bubu07codes/omus' }],
       instance: false
     }

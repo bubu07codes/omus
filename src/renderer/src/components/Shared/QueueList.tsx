@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent } from 'react'
+import { memo, useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
 import { GripVertical, Music, X } from 'lucide-react'
 import type { Track } from '../../types'
 import { QueueCard } from '../TrackRows'
@@ -21,7 +21,7 @@ interface QueueListProps {
  * DockPanel. Handles drag-and-drop reordering and auto-scrolling so the
  * currently playing track appears near the top of the viewport.
  */
-export function QueueList({
+export const QueueList = memo(function QueueList({
   queue,
   currentIndex,
   variant,
@@ -50,17 +50,34 @@ export function QueueList({
     }
   }, [isVisible, currentIndex])
 
-  const resetDrag = (): void => {
+  const resetDrag = useCallback((): void => {
     setDragIdx(null)
     setOverIdx(null)
-  }
+  }, [])
 
-  const handleDropOn = (toIdx: number): void => {
-    if (dragIdx !== null && dragIdx !== toIdx) {
-      onReorder?.(dragIdx, toIdx)
-    }
-    resetDrag()
-  }
+  const handleDropOn = useCallback(
+    (toIdx: number): void => {
+      if (dragIdx !== null && dragIdx !== toIdx) {
+        onReorder?.(dragIdx, toIdx)
+      }
+      resetDrag()
+    },
+    [dragIdx, onReorder, resetDrag]
+  )
+
+  const handleCardContextMenu = useCallback(
+    (e: MouseEvent, t: Track, i: number): void => {
+      onContextMenu?.(e, t, i)
+    },
+    [onContextMenu]
+  )
+
+  const handleCardMove = useCallback(
+    (i: number, d: 'up' | 'down'): void => {
+      onMove?.(i, d)
+    },
+    [onMove]
+  )
 
   if (variant === 'main') {
     return (
@@ -75,8 +92,8 @@ export function QueueList({
             isDragging={dragIdx === idx}
             isOver={overIdx === idx && dragIdx !== null && dragIdx !== idx}
             onLoad={onLoadIndex}
-            onContextMenu={(e, t, i) => onContextMenu?.(e, t, i)}
-            onMove={(i, d) => onMove?.(i, d)}
+            onContextMenu={handleCardContextMenu}
+            onMove={handleCardMove}
             onRemove={onRemove}
             onDragStart={setDragIdx}
             onDragOver={setOverIdx}
@@ -116,6 +133,7 @@ export function QueueList({
             }}
             onDragEnd={resetDrag}
             onClick={() => onLoadIndex(idx)}
+            onContextMenu={(e) => onContextMenu?.(e, t, idx)}
           >
             {onReorder && (
               <span className="queue-grip" title="Drag to reorder" aria-hidden="true">
@@ -160,4 +178,4 @@ export function QueueList({
       })}
     </div>
   )
-}
+})

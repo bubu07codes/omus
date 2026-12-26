@@ -61,7 +61,7 @@ function buildSystemProps(): AptabaseEvent['systemProps'] {
     osVersion: os.release(),
     isDebug: !app.isPackaged,
     appVersion: app.getVersion(),
-    sdkVersion: 'omus-aptabase@1.0.0'
+    sdkVersion: 'omus-aptabase@2.0.0'
   }
 }
 
@@ -114,17 +114,21 @@ export async function flushAnalytics(timeoutMs = 5000): Promise<void> {
   if (!appKey || flushing || queue.length === 0) return
 
   flushing = true
-  const batch = queue.splice(0, BATCH_LIMIT)
   try {
-    await fetch(resolveEndpoint(appKey), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'App-Key': appKey
-      },
-      body: JSON.stringify(batch),
-      signal: AbortSignal.timeout(timeoutMs)
-    })
+    let batchesSent = 0
+    while (queue.length > 0 && batchesSent < 3) {
+      batchesSent++
+      const batch = queue.splice(0, BATCH_LIMIT)
+      await fetch(resolveEndpoint(appKey), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'App-Key': appKey
+        },
+        body: JSON.stringify(batch),
+        signal: AbortSignal.timeout(timeoutMs)
+      })
+    }
   } catch {
     // Silent by design — never surface network/analytics errors to users.
   } finally {

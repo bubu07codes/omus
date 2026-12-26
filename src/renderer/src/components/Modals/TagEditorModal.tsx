@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   X,
   FolderOpen,
@@ -37,16 +37,19 @@ export function TagEditorModal({
   const [cover, setCover] = useState(track?.cover || '')
   const [lyrics, setLyrics] = useState(track?.lyrics || '')
   const [isSaving, setIsSaving] = useState(false)
-  const [prevTrackId, setPrevTrackId] = useState<string | null>(null)
+  const [wasOpen, setWasOpen] = useState(false)
   const [isLyricsExpanded, setIsLyricsExpanded] = useState(false)
   const [showCoverSearch, setShowCoverSearch] = useState(false)
   const [coverQuery, setCoverQuery] = useState('')
   const [coverResults, setCoverResults] = useState<OnlineArtworkResult[]>([])
   const [isSearchingCover, setIsSearchingCover] = useState(false)
+  const [isApplyingCover, setIsApplyingCover] = useState(false)
   const [coverSearchDone, setCoverSearchDone] = useState(false)
+  const [errorMsg, setErrorMsg] = useState('')
+  const coverSearchReqRef = useRef(0)
 
-  if (track && track.id !== prevTrackId) {
-    setPrevTrackId(track.id)
+  if (isOpen && track && !wasOpen) {
+    setWasOpen(true)
     setTitle(track.title || '')
     setArtist(track.artist || '')
     setAlbum(track.album || '')
@@ -57,6 +60,9 @@ export function TagEditorModal({
     setCoverQuery(`${track.artist || ''} ${track.title || ''}`.trim())
     setCoverResults([])
     setCoverSearchDone(false)
+    setErrorMsg('')
+  } else if (!isOpen && wasOpen) {
+    setWasOpen(false)
   }
 
   useEffect(() => {
@@ -80,8 +86,31 @@ export function TagEditorModal({
     }
   }
 
+  const runCoverSearch = (queryStr: string): void => {
+    const q = queryStr.trim()
+    if (!q) return
+    const reqId = ++coverSearchReqRef.current
+    setIsSearchingCover(true)
+    setCoverSearchDone(false)
+    setErrorMsg('')
+    void searchOnlineArtwork(q)
+      .then((res) => {
+        if (coverSearchReqRef.current === reqId) setCoverResults(res)
+      })
+      .catch(() => {
+        if (coverSearchReqRef.current === reqId) setErrorMsg('Could not search online artwork.')
+      })
+      .finally(() => {
+        if (coverSearchReqRef.current === reqId) {
+          setIsSearchingCover(false)
+          setCoverSearchDone(true)
+        }
+      })
+  }
+
   const handleSave = async () => {
     setIsSaving(true)
+    setErrorMsg('')
     try {
       const updated: Track = {
         ...track,
@@ -93,6 +122,8 @@ export function TagEditorModal({
       }
       await onSave(updated)
       onClose()
+    } catch {
+      setErrorMsg('Failed to save track changes. Please try again.')
     } finally {
       setIsSaving(false)
     }
@@ -149,14 +180,7 @@ export function TagEditorModal({
                     const q = coverQuery.trim() || `${artist} ${title}`.trim()
                     if (q) {
                       setCoverQuery(q)
-                      setIsSearchingCover(true)
-                      setCoverSearchDone(false)
-                      void searchOnlineArtwork(q)
-                        .then((res) => setCoverResults(res))
-                        .finally(() => {
-                          setIsSearchingCover(false)
-                          setCoverSearchDone(true)
-                        })
+                      runCoverSearch(q)
                     }
                   }
                 }}
@@ -182,7 +206,11 @@ export function TagEditorModal({
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !isSaving) void handleSave()
+                  if (e.key === 'Enter' && !isSaving) {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    void handleSave()
+                  }
                 }}
               />
 
@@ -193,7 +221,11 @@ export function TagEditorModal({
                 value={artist}
                 onChange={(e) => setArtist(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !isSaving) void handleSave()
+                  if (e.key === 'Enter' && !isSaving) {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    void handleSave()
+                  }
                 }}
               />
 
@@ -203,7 +235,11 @@ export function TagEditorModal({
                 value={album}
                 onChange={(e) => setAlbum(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !isSaving) void handleSave()
+                  if (e.key === 'Enter' && !isSaving) {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    void handleSave()
+                  }
                 }}
               />
             </div>
@@ -229,16 +265,9 @@ export function TagEditorModal({
                     onChange={(e) => setCoverQuery(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
-                        const q = coverQuery.trim()
-                        if (!q) return
-                        setIsSearchingCover(true)
-                        setCoverSearchDone(false)
-                        void searchOnlineArtwork(q)
-                          .then((res) => setCoverResults(res))
-                          .finally(() => {
-                            setIsSearchingCover(false)
-                            setCoverSearchDone(true)
-                          })
+                        e.preventDefault()
+                        e.stopPropagation()
+                        runCoverSearch(coverQuery)
                       }
                     }}
                   />
@@ -247,18 +276,7 @@ export function TagEditorModal({
                   type="button"
                   className="btn btn-primary btn-sm"
                   disabled={isSearchingCover}
-                  onClick={() => {
-                    const q = coverQuery.trim()
-                    if (!q) return
-                    setIsSearchingCover(true)
-                    setCoverSearchDone(false)
-                    void searchOnlineArtwork(q)
-                      .then((res) => setCoverResults(res))
-                      .finally(() => {
-                        setIsSearchingCover(false)
-                        setCoverSearchDone(true)
-                      })
-                  }}
+                  onClick={() => runCoverSearch(coverQuery)}
                 >
                   {isSearchingCover ? <RefreshCw size={13} className="animate-spin" /> : 'Search'}
                 </button>
@@ -310,13 +328,27 @@ export function TagEditorModal({
                     <button
                       key={item.id}
                       type="button"
+                      disabled={isApplyingCover}
                       title={`${item.album || item.title} — ${item.artist}`}
                       onClick={async () => {
-                        const dataUrl = await fetchImageAsDataUrl(item.artworkUrl)
-                        setCover(dataUrl)
-                        if (!artist.trim() && item.artist) setArtist(item.artist)
-                        if (!album.trim() && item.album) setAlbum(item.album)
-                        setShowCoverSearch(false)
+                        if (!item.artworkUrl) return
+                        setIsApplyingCover(true)
+                        setErrorMsg('')
+                        try {
+                          const dataUrl = await fetchImageAsDataUrl(item.artworkUrl)
+                          if (dataUrl) {
+                            setCover(dataUrl)
+                            if (!artist.trim() && item.artist) setArtist(item.artist)
+                            if (!album.trim() && item.album) setAlbum(item.album)
+                            setShowCoverSearch(false)
+                          } else {
+                            setErrorMsg('Failed to download the selected cover.')
+                          }
+                        } catch {
+                          setErrorMsg('Failed to download the selected cover.')
+                        } finally {
+                          setIsApplyingCover(false)
+                        }
                       }}
                       style={{
                         border: '1px solid rgba(128,128,128,0.2)',
@@ -406,12 +438,19 @@ export function TagEditorModal({
             )}
           </div>
 
+          {errorMsg && (
+            <div style={{ fontSize: 12, color: '#f87171', marginBottom: 10, fontWeight: 600 }}>
+              {errorMsg}
+            </div>
+          )}
+
           <div
             style={{
               marginTop: 12,
               display: 'flex',
               alignItems: 'center',
-              justifyContent: 'space-between'
+              justifyContent: 'space-between',
+              gap: 12
             }}
           >
             <span
@@ -421,7 +460,8 @@ export function TagEditorModal({
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
-                maxWidth: 400
+                minWidth: 0,
+                flex: 1
               }}
               title={track.filepath}
             >
@@ -430,7 +470,13 @@ export function TagEditorModal({
             {onRevealInExplorer && (
               <button
                 className="btn-plain"
-                style={{ fontSize: 11, display: 'flex', alignItems: 'center', gap: 6 }}
+                style={{
+                  fontSize: 11,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  flexShrink: 0
+                }}
                 onClick={() => onRevealInExplorer(track.filepath)}
               >
                 <FolderOpen size={13} /> Show in Explorer
