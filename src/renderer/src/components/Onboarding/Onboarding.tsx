@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { Check, ChevronRight, FolderPlus, Maximize2, Play, Search, X } from 'lucide-react'
 import { PRESET_THEMES } from '../../constants/presets'
 import { Theme } from '../../types'
-import logoSvg from '../../../public/logo.svg'
+import logoSvg from '../../assets/logo.svg'
 
 interface OnboardingProps {
   currentThemeId: string

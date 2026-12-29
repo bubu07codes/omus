@@ -1,6 +1,6 @@
 import React, { memo, useEffect, useState } from 'react'
 import { Minus, Square, Copy, X, Settings } from 'lucide-react'
-import logoSvg from '../../public/logo.svg'
+import logoSvg from '../assets/logo.svg'
 
 const IS_WINDOWS = typeof window !== 'undefined' && window.api?.platform === 'win32'
 
