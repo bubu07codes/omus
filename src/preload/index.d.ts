@@ -94,6 +94,7 @@ export interface CustomAPI {
   // GitHub release checker ("Check for updates").
   checkForUpdates: () => void
   trackEvent: (eventName: string, props?: Record<string, string | number | boolean>) => void
+  setAnalyticsEnabled: (enabled: boolean) => void
   // Live auto-update progress pushed from the main process (download % etc.),
   // returns an unsubscribe function.
   onUpdateStatus: (

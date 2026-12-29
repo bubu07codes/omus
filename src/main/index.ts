@@ -24,7 +24,7 @@ import {
   type DiscordActivity
 } from './discordRPC'
 import { checkForUpdates } from './updater'
-import { trackEvent, flushAnalytics } from './analytics'
+import { trackEvent, flushAnalytics, setAnalyticsEnabled } from './analytics'
 import { initDatabaseSchema } from './db'
 import { initLogger, logError, logInfo } from './logger'
 import { encodeOcfg, decodeOcfg } from './ocfg'
@@ -2242,6 +2242,10 @@ app.whenReady().then(async () => {
       }
     }
   )
+
+  ipcMain.on('analytics:set-enabled', (_event, enabled: boolean) => {
+    setAnalyticsEnabled(Boolean(enabled))
+  })
 
   trackEvent('app_started')
 

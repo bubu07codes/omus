@@ -208,6 +208,7 @@ interface SavedSettings {
   shuffleOn?: boolean
   repeatMode?: 'off' | 'all' | 'one'
   confirmBeforeDelete?: boolean
+  analyticsEnabled?: boolean
   resumePlayback?: boolean
   autoFetchLyrics?: boolean
   showLyricsPreview?: boolean
@@ -795,6 +796,7 @@ export default function App() {
 
   // ---- Settings ----
   const [confirmBeforeDelete, setConfirmBeforeDelete] = useState(true)
+  const [analyticsEnabled, setAnalyticsEnabled] = useState(true)
   const [resumePlayback, setResumePlayback] = useState(true)
   const [autoFetchLyrics, setAutoFetchLyrics] = useState(true)
   const [showLyricsPreview, setShowLyricsPreview] = useState(true)
@@ -2391,6 +2393,10 @@ export default function App() {
             if (saved.repeatMode) setRepeatMode(saved.repeatMode)
             if (typeof saved.confirmBeforeDelete === 'boolean')
               setConfirmBeforeDelete(saved.confirmBeforeDelete)
+            if (typeof saved.analyticsEnabled === 'boolean') {
+              setAnalyticsEnabled(saved.analyticsEnabled)
+              window.api?.setAnalyticsEnabled?.(saved.analyticsEnabled)
+            }
             if (typeof saved.resumePlayback === 'boolean') setResumePlayback(saved.resumePlayback)
             if (typeof saved.autoFetchLyrics === 'boolean')
               setAutoFetchLyrics(saved.autoFetchLyrics)
@@ -2871,6 +2877,7 @@ export default function App() {
       shuffleOn,
       repeatMode,
       confirmBeforeDelete,
+      analyticsEnabled,
       resumePlayback,
       autoFetchLyrics,
       showLyricsPreview,
@@ -2945,6 +2952,7 @@ export default function App() {
       shuffleOn,
       repeatMode,
       confirmBeforeDelete,
+      analyticsEnabled,
       resumePlayback,
       autoFetchLyrics,
       showLyricsPreview,
@@ -3156,6 +3164,7 @@ export default function App() {
     shuffleOn,
     repeatMode,
     confirmBeforeDelete,
+    analyticsEnabled,
     resumePlayback,
     autoFetchLyrics,
     showLyricsPreview,
@@ -4281,6 +4290,8 @@ export default function App() {
     setShuffleOn(false)
     setRepeatMode('off')
     setConfirmBeforeDelete(true)
+    setAnalyticsEnabled(true)
+    window.api?.setAnalyticsEnabled?.(true)
     setResumePlayback(true)
     setAutoFetchLyrics(true)
     setShowLyricsPreview(true)
@@ -10023,6 +10034,32 @@ export default function App() {
                       className={`settings-cat${activeSettingsCat === 'advanced' ? ' active-cat' : ''}`}
                     >
                       <p className="eyebrow">Advanced</p>
+                      <div className="settings-section">
+                        <div className="settings-row">
+                          <div className="settings-row-text">
+                            <div className="settings-row-title">Anonymous usage analytics</div>
+                            <div className="settings-row-desc">
+                              Helps improve omus with completely anonymous, basic app usage data. No
+                              IP address, music library, or personal data is ever shared.
+                            </div>
+                          </div>
+                          <button
+                            className="switch-label"
+                            aria-label="Toggle anonymous usage analytics"
+                            onClick={() =>
+                              setAnalyticsEnabled((prev) => {
+                                const next = !prev
+                                window.api?.setAnalyticsEnabled?.(next)
+                                return next
+                              })
+                            }
+                          >
+                            <span className="switch-track" data-active={analyticsEnabled}>
+                              <span className="switch-knob" />
+                            </span>
+                          </button>
+                        </div>
+                      </div>
                       <div className="settings-section">
                         <label className="lbl-caps" style={{ fontSize: 12, marginBottom: 4 }}>
                           Backup &amp; Share Settings (.ocfg)

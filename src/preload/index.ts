@@ -111,6 +111,7 @@ contextBridge.exposeInMainWorld('api', {
   checkForUpdates: () => ipcRenderer.send('updates:check'),
   trackEvent: (eventName: string, props?: Record<string, string | number | boolean>) =>
     ipcRenderer.send('analytics:track', eventName, props),
+  setAnalyticsEnabled: (enabled: boolean) => ipcRenderer.send('analytics:set-enabled', enabled),
   // Live auto-update progress pushed back while a new version is downloaded
   // and installed (see src/main/updater.ts).
   onUpdateStatus: (

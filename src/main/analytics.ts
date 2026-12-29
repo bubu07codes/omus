@@ -53,6 +53,19 @@ const sessionId = `${Math.floor(Date.now() / 1000)}${Math.floor(Math.random() * 
 const queue: AptabaseEvent[] = []
 let flushTimer: NodeJS.Timeout | null = null
 let flushing = false
+let analyticsEnabled = true
+
+/** Enables or disables anonymous analytics. Disabling clears any queued events. */
+export function setAnalyticsEnabled(enabled: boolean): void {
+  analyticsEnabled = enabled
+  if (!enabled) {
+    queue.length = 0
+    if (flushTimer) {
+      clearTimeout(flushTimer)
+      flushTimer = null
+    }
+  }
+}
 
 function buildSystemProps(): AptabaseEvent['systemProps'] {
   return {
@@ -70,6 +83,7 @@ export function trackEvent(
   eventName: string,
   props?: Record<string, string | number | boolean>
 ): void {
+  if (!analyticsEnabled) return
   const appKey = resolveAppKey()
   if (!appKey) return
 
@@ -111,7 +125,7 @@ export async function flushAnalytics(timeoutMs = 5000): Promise<void> {
     flushTimer = null
   }
   const appKey = resolveAppKey()
-  if (!appKey || flushing || queue.length === 0) return
+  if (!analyticsEnabled || !appKey || flushing || queue.length === 0) return
 
   flushing = true
   try {
