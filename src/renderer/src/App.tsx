@@ -1793,16 +1793,14 @@ export default function App() {
 
   // ----- Navigation & Lyrics auto-scroll -----
   useEffect(() => {
-    if (activeLyricIndex < 0) return
+    // When before the first line (activeLyricIndex < 0), scroll line 0 into
+    // view without marking it active so there's no blank space at the top.
+    const targetIdx = activeLyricIndex >= 0 ? activeLyricIndex : 0
     if (view === 'lyrics') {
-      scrollLyricToCenter(lyricsContainerRef.current, lyricsTrackRef.current, activeLyricIndex)
+      scrollLyricToCenter(lyricsContainerRef.current, lyricsTrackRef.current, targetIdx)
     }
     if (isFullscreenCover) {
-      scrollLyricToCenter(
-        fullscreenLyricsRef.current,
-        fullscreenLyricsTrackRef.current,
-        activeLyricIndex
-      )
+      scrollLyricToCenter(fullscreenLyricsRef.current, fullscreenLyricsTrackRef.current, targetIdx)
     }
   }, [activeLyricIndex, view, isFullscreenCover, scrollLyricToCenter])
 
@@ -1812,36 +1810,29 @@ export default function App() {
   // looked choppy while the normal view glided.) Read the live index via the ref
   // so the snap only happens once, when the panel mounts.
   useEffect(() => {
-    if (isFullscreenCover && activeLyricIndexRef.current >= 0) {
+    if (isFullscreenCover) {
+      const targetIdx = activeLyricIndexRef.current >= 0 ? activeLyricIndexRef.current : 0
       scrollLyricToCenter(
         fullscreenLyricsRef.current,
         fullscreenLyricsTrackRef.current,
-        activeLyricIndexRef.current,
+        targetIdx,
         true
       )
     }
   }, [isFullscreenCover, scrollLyricToCenter])
 
-  // Reset the lyric panels to the top the instant a new track loads. Without
-  // this the panel stays wherever the previous song left it while the first
-  // line of the new song hasn't become active yet (instrumental intros, etc.).
-  // Re-applies the centering padding so the first line can still center later.
+  // Reset the lyric panels to the first line the instant a new track loads.
+  // Without this the panel stays wherever the previous song left it (or sits
+  // with a blank 42% top gap) while the first line hasn't become active yet.
   useEffect(() => {
     const pairs: [HTMLDivElement | null, HTMLDivElement | null][] = [
       [lyricsContainerRef.current, lyricsTrackRef.current],
       [fullscreenLyricsRef.current, fullscreenLyricsTrackRef.current]
     ]
     for (const [viewport, track] of pairs) {
-      if (!viewport || !track) continue
-      const padY = Math.round(viewport.clientHeight * 0.42)
-      track.style.paddingTop = `${padY}px`
-      track.style.paddingBottom = `${padY}px`
-      track.style.transition = 'none'
-      track.style.transform = 'translateY(0px)'
-      void track.offsetHeight
-      track.style.transition = ''
+      scrollLyricToCenter(viewport, track, 0, true)
     }
-  }, [currentTrack?.id])
+  }, [currentTrack?.id, scrollLyricToCenter])
 
   // Keep the ref in sync so resize-driven re-centering reads the live index.
   useEffect(() => {
@@ -1853,8 +1844,7 @@ export default function App() {
   // panel edges — re-center instantly whenever a mounted panel's box changes.
   useEffect(() => {
     const ro = new ResizeObserver(() => {
-      const idx = activeLyricIndexRef.current
-      if (idx < 0) return
+      const idx = activeLyricIndexRef.current >= 0 ? activeLyricIndexRef.current : 0
       if (view === 'lyrics') {
         scrollLyricToCenter(lyricsContainerRef.current, lyricsTrackRef.current, idx, true)
       }

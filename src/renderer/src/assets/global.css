@@ -2370,7 +2370,7 @@
   .fullscreen-visualizer .fs-chrome-bottom { transform: translateY(52px); }
   .fullscreen-visualizer .fs-chrome-fade { transform: none; }
   .fullscreen-visualizer.fs-ui-visible .fs-chrome { opacity: 1; transform: none; pointer-events: auto; }
-  .fullscreen-cover-side { display: flex; flex-direction: column; align-items: center; justify-content: center; justify-content: safe center; height: 100%; max-height: 72vh; }
+  .fullscreen-cover-side { width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; justify-content: safe center; height: 100%; max-height: 72vh; }
   /* The cover stays a rigid 1:1 square (flex-shrink: 0 — flex boxes would
      otherwise shrink only the height and squash the art). In Full (not
      Minimalistic) mode the artwork column only exists in the wide side-by-side
