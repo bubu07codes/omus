@@ -28,8 +28,10 @@ interface DiscoverViewProps {
   onStartDownload: (item: DiscoverItem, silent?: boolean) => Promise<boolean>
   onCancelDownload: (id: string) => void
   onPlayTrack: (track: Track) => void
+  onPreviewActiveChange?: (active: boolean) => void
   addToast: (title: string, message?: string, type?: 'success' | 'info' | 'error') => void
   appVolume?: number
+  externalQuery?: { id: number; query: string } | null
 }
 
 type DiscoverSource = 'youtube' | 'audius' | 'archive'
@@ -58,8 +60,10 @@ export const DiscoverView = memo(function DiscoverView({
   onStartDownload,
   onCancelDownload,
   onPlayTrack,
+  onPreviewActiveChange,
   addToast,
-  appVolume = 1
+  appVolume = 1,
+  externalQuery = null
 }: DiscoverViewProps): React.ReactElement {
   const [query, setQuery] = useState('')
   const [source, setSource] = useState<DiscoverSource>('youtube')
@@ -97,6 +101,9 @@ export const DiscoverView = memo(function DiscoverView({
   const previewAudioRef = useRef<HTMLAudioElement | null>(null)
   const previewTimerRef = useRef<number | null>(null)
   const previewReqIdRef = useRef<number>(0)
+  const isPreviewingRef = useRef<boolean>(false)
+  const onPreviewActiveChangeRef = useRef(onPreviewActiveChange)
+  onPreviewActiveChangeRef.current = onPreviewActiveChange
   const searchReqIdRef = useRef<number>(0)
   const playlistReqIdRef = useRef<number>(0)
   const batchCancelRef = useRef<boolean>(false)
@@ -107,7 +114,7 @@ export const DiscoverView = memo(function DiscoverView({
 
   const activeDownloadCount = Object.keys(activeDownloads).length
 
-  const stopPreview = (): void => {
+  const stopPreview = (suppressResume = false): void => {
     previewReqIdRef.current++
     if (previewTimerRef.current !== null) {
       window.clearInterval(previewTimerRef.current)
@@ -122,6 +129,12 @@ export const DiscoverView = memo(function DiscoverView({
       setPreviewId(null)
       setPreviewLoadingId(null)
       setPreviewRemaining(15)
+    }
+    if (isPreviewingRef.current) {
+      isPreviewingRef.current = false
+      if (!suppressResume) {
+        onPreviewActiveChangeRef.current?.(false)
+      }
     }
   }
 
@@ -141,6 +154,10 @@ export const DiscoverView = memo(function DiscoverView({
       audio.removeAttribute('src')
       audio.load()
       previewAudioRef.current = null
+      if (isPreviewingRef.current) {
+        isPreviewingRef.current = false
+        onPreviewActiveChangeRef.current?.(false)
+      }
     }
   }, [])
 
@@ -151,7 +168,7 @@ export const DiscoverView = memo(function DiscoverView({
   }, [appVolume])
 
   const handlePlayOwned = (track: Track): void => {
-    stopPreview()
+    stopPreview(true)
     onPlayTrack(track)
   }
 
@@ -160,19 +177,33 @@ export const DiscoverView = memo(function DiscoverView({
       stopPreview()
       return
     }
-    stopPreview()
+    const wasPreviewing = isPreviewingRef.current
+    stopPreview(true)
     const reqId = ++previewReqIdRef.current
     setPreviewLoadingId(item.id)
     try {
       const url = await window.api?.discoverPreviewUrl?.(item)
-      if (!mountedRef.current || previewReqIdRef.current !== reqId) return
+      if (!mountedRef.current || previewReqIdRef.current !== reqId) {
+        if (wasPreviewing) onPreviewActiveChangeRef.current?.(false)
+        return
+      }
       if (!url) {
         addToast('Preview unavailable', 'No playable audio stream found for this item.', 'error')
         setPreviewLoadingId(null)
+        if (wasPreviewing) onPreviewActiveChangeRef.current?.(false)
         return
       }
       const el = previewAudioRef.current
-      if (!el) return
+      if (!el) {
+        if (wasPreviewing) onPreviewActiveChangeRef.current?.(false)
+        return
+      }
+      if (!wasPreviewing) {
+        isPreviewingRef.current = true
+        onPreviewActiveChangeRef.current?.(true)
+      } else {
+        isPreviewingRef.current = true
+      }
       el.volume = Math.max(0, Math.min(1, appVolume))
       el.src = url
       el.currentTime = 0
@@ -251,6 +282,32 @@ export const DiscoverView = memo(function DiscoverView({
     }
   }, [])
 
+  const runSearchRef = useRef<
+    (q: string, targetSource: DiscoverSource, targetKind: DiscoverSearchKind) => Promise<void>
+  >(async () => {})
+  const latestSearchCtxRef = useRef<{
+    source: DiscoverSource
+    searchKind: DiscoverSearchKind
+    discoverAccepted: boolean
+  }>({ source, searchKind, discoverAccepted })
+
+  useEffect(() => {
+    latestSearchCtxRef.current = { source, searchKind, discoverAccepted }
+  }, [source, searchKind, discoverAccepted])
+
+  useEffect(() => {
+    if (!externalQuery?.query) return
+    setQuery(externalQuery.query)
+    if (latestSearchCtxRef.current.discoverAccepted) {
+      setShowGuide(false)
+      void runSearchRef.current(
+        externalQuery.query,
+        latestSearchCtxRef.current.source,
+        latestSearchCtxRef.current.searchKind
+      )
+    }
+  }, [externalQuery])
+
   const handleDownload = async (item: DiscoverItem, silent = false): Promise<boolean> => {
     if (previewId === item.id) stopPreview()
     return onStartDownload(item, silent)
@@ -294,6 +351,7 @@ export const DiscoverView = memo(function DiscoverView({
       if (mountedRef.current && searchReqIdRef.current === reqId) setIsLoading(false)
     }
   }
+  runSearchRef.current = runSearch
 
   const handleSourceChange = (nextSource: DiscoverSource): void => {
     if (nextSource === source) return
@@ -470,7 +528,7 @@ export const DiscoverView = memo(function DiscoverView({
               letterSpacing: '-0.01em'
             }}
           >
-            Get all your favourite songs online with omus discovery!
+            Get all your favorite songs online with omus discovery!
           </strong>
         </div>
         <div>1. Search any song, album, or playlist</div>
@@ -498,14 +556,14 @@ export const DiscoverView = memo(function DiscoverView({
             color: 'var(--text-secondary)'
           }}
         >
-          <strong style={{ color: 'var(--text-primary)' }}>Legal Notice:</strong> Discover only
-          makes public API calls to third-party providers on your behalf — omus itself does not
-          host, store, or distribute any media.{' '}
+          <strong style={{ color: 'var(--text-primary)' }}>How downloads work:</strong> Discover
+          connects directly from your device to public music catalogs — omus itself does not host,
+          store, or distribute any media.{' '}
           <strong style={{ color: 'var(--text-primary)' }}>
             You are solely responsible for what you search, preview, or download
           </strong>{' '}
           and for following your local copyright laws and provider terms. Using YouTube as a
-          provider requires installing the third-party <strong>yt-dlp</strong> add-on.
+          provider requires installing the optional <strong>yt-dlp</strong> helper tool.
         </div>
       </div>
 
@@ -587,11 +645,11 @@ export const DiscoverView = memo(function DiscoverView({
   )
 
   if (!discoverAccepted) {
-    return <div style={{ maxWidth: 1180 }}>{guideCard}</div>
+    return <div style={{ width: '100%' }}>{guideCard}</div>
   }
 
   return (
-    <div style={{ maxWidth: 1180 }}>
+    <div style={{ width: '100%' }}>
       <div className="discover-header">
         <div className="discover-title-row">
           <div>
@@ -599,8 +657,7 @@ export const DiscoverView = memo(function DiscoverView({
               Discover
             </h1>
             <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: 0 }}>
-              Search {SOURCE_LABELS[source]} for playlists, albums and tracks, everything
-              automatically.
+              Search and download songs, albums, and playlists straight to your library.
             </p>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -691,7 +748,7 @@ export const DiscoverView = memo(function DiscoverView({
                 onClick={() => handleSourceChange('archive')}
               >
                 <Globe size={13} />
-                Archive
+                Internet Archive
               </button>
             </div>
 
@@ -803,24 +860,33 @@ export const DiscoverView = memo(function DiscoverView({
             </span>
             <span>I agree to install yt-dlp and accept full responsibility</span>
           </button>
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            disabled={!ytDlpAgreed || isInstallingYtDlp}
-            onClick={() => void handleInstallYtDlp()}
-          >
-            {isInstallingYtDlp ? (
-              <>
-                <Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} />
-                Setting up…
-              </>
-            ) : (
-              <>
-                <Download size={14} />
-                Agree &amp; Enable YouTube
-              </>
-            )}
-          </button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-start' }}>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={!ytDlpAgreed || isInstallingYtDlp}
+              onClick={() => void handleInstallYtDlp()}
+            >
+              {isInstallingYtDlp ? (
+                <>
+                  <Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} />
+                  Setting up…
+                </>
+              ) : (
+                <>
+                  <Download size={14} />
+                  Agree &amp; Enable YouTube
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => handleSourceChange('audius')}
+            >
+              Use Audius instead
+            </button>
+          </div>
         </div>
       )}
 
@@ -1028,7 +1094,16 @@ export const DiscoverView = memo(function DiscoverView({
       )}
 
       {!showGuide && discoverAccepted && !needsYtDlpSetup && !selectedPlaylist && error && (
-        <div className="discover-empty">{error}</div>
+        <div className="discover-empty" style={{ gap: 10 }}>
+          <div>{error}</div>
+          <button
+            type="button"
+            className="btn btn-secondary btn-xs"
+            onClick={() => void runSearch(query, source, searchKind)}
+          >
+            Try again
+          </button>
+        </div>
       )}
 
       {!showGuide &&
@@ -1107,13 +1182,35 @@ export const DiscoverView = memo(function DiscoverView({
         !error &&
         !isLoading &&
         items.length === 0 && (
-          <div className="discover-empty">
-            <div style={{ marginBottom: 10 }}>
-              {(source === 'youtube' || source === 'archive') && !query.trim()
-                ? 'Search for a song, artist, or album — or try a quick vibe:'
-                : 'No results found. Try another search or switch source.'}
+          <div className="empty-hero-card" style={{ marginTop: 8 }}>
+            <div className="empty-hero-ico">
+              {(source === 'youtube' || source === 'archive') && !query.trim() ? (
+                <Sparkles size={17} />
+              ) : (
+                <Search size={17} />
+              )}
             </div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+            <h2 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: 'var(--text-primary)' }}>
+              {(source === 'youtube' || source === 'archive') && !query.trim()
+                ? 'Find new music'
+                : 'No results found'}
+            </h2>
+            <p
+              style={{
+                margin: '0 0 6px',
+                fontSize: 13,
+                color: 'var(--text-secondary)',
+                lineHeight: 1.45,
+                maxWidth: 520
+              }}
+            >
+              {(source === 'youtube' || source === 'archive') && !query.trim()
+                ? `Search ${SOURCE_LABELS[source]} for any song, artist, or album — or pick a quick vibe below.`
+                : 'Try a different search term or switch to another source.'}
+            </p>
+            <div
+              style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-start' }}
+            >
               {QUICK_PROMPTS.map((prompt) => (
                 <button
                   key={prompt}
@@ -1150,15 +1247,31 @@ export const DiscoverView = memo(function DiscoverView({
                 <div key={`${item.source}:${item.id}`} className="discover-card">
                   <div
                     className="discover-art"
-                    style={isPl || existing ? { cursor: 'pointer' } : undefined}
+                    style={
+                      isPl || existing || item.canPreview !== false
+                        ? { cursor: 'pointer' }
+                        : undefined
+                    }
                     onClick={
                       isPl
                         ? () => void handleOpenPlaylist(item)
                         : existing
                           ? () => handlePlayOwned(existing)
-                          : undefined
+                          : item.canPreview !== false
+                            ? () => void handleTogglePreview(item)
+                            : undefined
                     }
-                    title={isPl ? 'View playlist tracks' : existing ? 'Play track' : undefined}
+                    title={
+                      isPl
+                        ? 'View playlist tracks'
+                        : existing
+                          ? 'Play track'
+                          : item.canPreview !== false
+                            ? isPreviewing
+                              ? 'Stop preview'
+                              : 'Play 15s preview'
+                            : undefined
+                    }
                   >
                     {item.artworkUrl ? (
                       <img src={item.artworkUrl} alt="" loading="lazy" />
@@ -1199,68 +1312,72 @@ export const DiscoverView = memo(function DiscoverView({
                           ? formatDuration(item.duration)
                           : item.genre || item.source}
                     </span>
-                    {isPl ? (
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-xs"
-                        onClick={() => void handleOpenPlaylist(item)}
-                      >
-                        <ListMusic size={12} />
-                        View
-                      </button>
-                    ) : existing ? (
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-xs"
-                        onClick={() => handlePlayOwned(existing)}
-                      >
-                        <Play size={12} fill="currentColor" />
-                        Play
-                      </button>
-                    ) : prog ? (
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-xs"
-                        onClick={() => onCancelDownload(item.id)}
-                        title="Click to cancel download"
-                      >
-                        <Loader2 size={12} style={{ animation: 'spin 1s linear infinite' }} />
-                        {renderProgressLabel(prog)}
-                        <X size={11} />
-                      </button>
-                    ) : (
-                      <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
-                        {item.canPreview !== false && (
-                          <button
-                            type="button"
-                            className={isPreviewing ? 'btn btn-ghost btn-xs' : 'icon-btn xs'}
-                            title={
-                              isPreviewing ? `Stop preview (${previewRemaining}s)` : '15s preview'
-                            }
-                            onClick={() => void handleTogglePreview(item)}
-                          >
-                            {previewLoadingId === item.id ? (
-                              <Loader2 size={11} style={{ animation: 'spin 1s linear infinite' }} />
-                            ) : isPreviewing ? (
-                              <>
-                                <Pause size={11} />
-                                <span>{previewRemaining}s</span>
-                              </>
-                            ) : (
-                              <Play size={11} fill="currentColor" />
-                            )}
-                          </button>
-                        )}
+                    <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+                      {!isPl && !existing && !prog && item.canPreview !== false && (
                         <button
                           type="button"
-                          className="btn btn-ghost btn-xs"
-                          onClick={() => void handleDownload(item)}
+                          className={
+                            isPreviewing ? 'btn btn-ghost btn-xs btn-morph' : 'icon-btn xs'
+                          }
+                          title={
+                            isPreviewing ? `Stop preview (${previewRemaining}s)` : '15s preview'
+                          }
+                          onClick={() => void handleTogglePreview(item)}
                         >
-                          <Download size={12} />
-                          Download
+                          {previewLoadingId === item.id ? (
+                            <Loader2 size={11} style={{ animation: 'spin 1s linear infinite' }} />
+                          ) : isPreviewing ? (
+                            <span key="previewing" className="btn-morph-inner">
+                              <Pause size={11} />
+                              <span>{previewRemaining}s</span>
+                            </span>
+                          ) : (
+                            <Play size={11} fill="currentColor" />
+                          )}
                         </button>
-                      </div>
-                    )}
+                      )}
+                      <button
+                        type="button"
+                        className={
+                          existing
+                            ? 'btn btn-primary btn-xs btn-morph'
+                            : 'btn btn-ghost btn-xs btn-morph'
+                        }
+                        title={prog ? 'Click to cancel download' : undefined}
+                        onClick={
+                          isPl
+                            ? () => void handleOpenPlaylist(item)
+                            : existing
+                              ? () => handlePlayOwned(existing)
+                              : prog
+                                ? () => onCancelDownload(item.id)
+                                : () => void handleDownload(item)
+                        }
+                      >
+                        {isPl ? (
+                          <span key="view" className="btn-morph-inner">
+                            <ListMusic size={12} />
+                            View
+                          </span>
+                        ) : existing ? (
+                          <span key="play" className="btn-morph-inner">
+                            <Play size={12} fill="currentColor" />
+                            Play
+                          </span>
+                        ) : prog ? (
+                          <span key={`prog-${prog.stage}`} className="btn-morph-inner">
+                            <Loader2 size={12} style={{ animation: 'spin 1s linear infinite' }} />
+                            {renderProgressLabel(prog)}
+                            <X size={11} />
+                          </span>
+                        ) : (
+                          <span key="download" className="btn-morph-inner">
+                            <Download size={12} />
+                            Download
+                          </span>
+                        )}
+                      </button>
+                    </div>
                   </div>
                 </div>
               )
@@ -1287,15 +1404,31 @@ export const DiscoverView = memo(function DiscoverView({
                 <div key={`${item.source}:${item.id}`} className="discover-row">
                   <div
                     className="discover-row-art"
-                    style={isPl || existing ? { cursor: 'pointer' } : undefined}
+                    style={
+                      isPl || existing || item.canPreview !== false
+                        ? { cursor: 'pointer' }
+                        : undefined
+                    }
                     onClick={
                       isPl
                         ? () => void handleOpenPlaylist(item)
                         : existing
                           ? () => handlePlayOwned(existing)
-                          : undefined
+                          : item.canPreview !== false
+                            ? () => void handleTogglePreview(item)
+                            : undefined
                     }
-                    title={isPl ? 'View playlist tracks' : existing ? 'Play track' : undefined}
+                    title={
+                      isPl
+                        ? 'View playlist tracks'
+                        : existing
+                          ? 'Play track'
+                          : item.canPreview !== false
+                            ? isPreviewing
+                              ? 'Stop preview'
+                              : 'Play 15s preview'
+                            : undefined
+                    }
                   >
                     {item.artworkUrl ? (
                       <img src={item.artworkUrl} alt="" loading="lazy" />
@@ -1331,68 +1464,68 @@ export const DiscoverView = memo(function DiscoverView({
                         ? formatDuration(item.duration)
                         : item.source}
                   </span>
-                  {isPl ? (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-xs"
-                      onClick={() => void handleOpenPlaylist(item)}
-                    >
-                      <ListMusic size={12} />
-                      View
-                    </button>
-                  ) : existing ? (
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-xs"
-                      onClick={() => handlePlayOwned(existing)}
-                    >
-                      <Play size={12} fill="currentColor" />
-                      Play
-                    </button>
-                  ) : prog ? (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-xs"
-                      onClick={() => onCancelDownload(item.id)}
-                      title="Click to cancel download"
-                    >
-                      <Loader2 size={12} style={{ animation: 'spin 1s linear infinite' }} />
-                      {renderProgressLabel(prog)}
-                      <X size={11} />
-                    </button>
-                  ) : (
-                    <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
-                      {item.canPreview !== false && (
-                        <button
-                          type="button"
-                          className={isPreviewing ? 'btn btn-ghost btn-xs' : 'icon-btn xs'}
-                          title={
-                            isPreviewing ? `Stop preview (${previewRemaining}s)` : '15s preview'
-                          }
-                          onClick={() => void handleTogglePreview(item)}
-                        >
-                          {previewLoadingId === item.id ? (
-                            <Loader2 size={11} style={{ animation: 'spin 1s linear infinite' }} />
-                          ) : isPreviewing ? (
-                            <>
-                              <Pause size={11} />
-                              <span>{previewRemaining}s</span>
-                            </>
-                          ) : (
-                            <Play size={11} fill="currentColor" />
-                          )}
-                        </button>
-                      )}
+                  <div style={{ display: 'flex', gap: 5, alignItems: 'center', flexShrink: 0 }}>
+                    {!isPl && !existing && !prog && item.canPreview !== false && (
                       <button
                         type="button"
-                        className="btn btn-ghost btn-xs"
-                        onClick={() => void handleDownload(item)}
+                        className={isPreviewing ? 'btn btn-ghost btn-xs btn-morph' : 'icon-btn xs'}
+                        title={isPreviewing ? `Stop preview (${previewRemaining}s)` : '15s preview'}
+                        onClick={() => void handleTogglePreview(item)}
                       >
-                        <Download size={12} />
-                        Download
+                        {previewLoadingId === item.id ? (
+                          <Loader2 size={11} style={{ animation: 'spin 1s linear infinite' }} />
+                        ) : isPreviewing ? (
+                          <span key="previewing" className="btn-morph-inner">
+                            <Pause size={11} />
+                            <span>{previewRemaining}s</span>
+                          </span>
+                        ) : (
+                          <Play size={11} fill="currentColor" />
+                        )}
                       </button>
-                    </div>
-                  )}
+                    )}
+                    <button
+                      type="button"
+                      className={
+                        existing
+                          ? 'btn btn-primary btn-xs btn-morph'
+                          : 'btn btn-ghost btn-xs btn-morph'
+                      }
+                      title={prog ? 'Click to cancel download' : undefined}
+                      onClick={
+                        isPl
+                          ? () => void handleOpenPlaylist(item)
+                          : existing
+                            ? () => handlePlayOwned(existing)
+                            : prog
+                              ? () => onCancelDownload(item.id)
+                              : () => void handleDownload(item)
+                      }
+                    >
+                      {isPl ? (
+                        <span key="view" className="btn-morph-inner">
+                          <ListMusic size={12} />
+                          View
+                        </span>
+                      ) : existing ? (
+                        <span key="play" className="btn-morph-inner">
+                          <Play size={12} fill="currentColor" />
+                          Play
+                        </span>
+                      ) : prog ? (
+                        <span key={`prog-${prog.stage}`} className="btn-morph-inner">
+                          <Loader2 size={12} style={{ animation: 'spin 1s linear infinite' }} />
+                          {renderProgressLabel(prog)}
+                          <X size={11} />
+                        </span>
+                      ) : (
+                        <span key="download" className="btn-morph-inner">
+                          <Download size={12} />
+                          Download
+                        </span>
+                      )}
+                    </button>
+                  </div>
                 </div>
               )
             })}

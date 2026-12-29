@@ -27,7 +27,7 @@ const HIGHLIGHTS = [
   {
     icon: MicVocal,
     title: 'Lyrics & Timing Studio',
-    desc: 'Synced lyrics with a built-in .lrc editor.'
+    desc: 'Synced lyrics with a built-in lyric timing editor.'
   },
   {
     icon: PictureInPicture2,
@@ -37,7 +37,7 @@ const HIGHLIGHTS = [
   {
     icon: Sliders,
     title: '10-Band EQ & Ambience',
-    desc: 'Preamp, presets & gapless, click-free transitions.'
+    desc: '10-band equalizer, presets & seamless transitions.'
   }
 ]
 
@@ -379,7 +379,7 @@ export function AboutModal({ isOpen, onClose, openExternal }: AboutModalProps) {
       `}</style>
 
       <div className="about-card" onClick={(e) => e.stopPropagation()}>
-        <button className="about-close" onClick={onClose} title="Close">
+        <button className="about-close" onClick={onClose} title="Close (Esc)">
           <X size={15} />
         </button>
 
@@ -405,7 +405,11 @@ export function AboutModal({ isOpen, onClose, openExternal }: AboutModalProps) {
             <div className="about-title-row">
               <h2 className="about-title">omus</h2>
               <span className="about-version-pill">{appVersion ? `v${appVersion}` : 'v2.0.0'}</span>
-              <button className="about-author" onClick={() => go('https://github.com/bubu07codes')}>
+              <button
+                className="about-author"
+                title="Opens in browser"
+                onClick={() => go('https://github.com/bubu07codes')}
+              >
                 by bubu07
               </button>
             </div>
@@ -433,10 +437,18 @@ export function AboutModal({ isOpen, onClose, openExternal }: AboutModalProps) {
           })}
         </div>
         <div className="about-actions">
-          <button className="about-btn-primary" onClick={() => go(GITHUB_URL)}>
+          <button
+            className="about-btn-primary"
+            title="Opens GitHub repository in browser"
+            onClick={() => go(GITHUB_URL)}
+          >
             <Globe size={15} /> GitHub
           </button>
-          <button className="about-btn-secondary" onClick={() => go(ISSUES_URL)}>
+          <button
+            className="about-btn-secondary"
+            title="Opens issue tracker in browser"
+            onClick={() => go(ISSUES_URL)}
+          >
             <Bug size={14} /> Report Bug
           </button>
         </div>

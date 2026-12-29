@@ -20,6 +20,13 @@ interface SearchResult {
   plainLyrics?: string
 }
 
+const formatResultDuration = (secs: number): string => {
+  if (!secs || Number.isNaN(secs) || secs < 0) return ''
+  const m = Math.floor(secs / 60)
+  const s = Math.floor(secs % 60)
+  return `${m}:${s.toString().padStart(2, '0')}`
+}
+
 export function ManualLyricsModal({
   track,
   isOpen,
@@ -38,7 +45,7 @@ export function ManualLyricsModal({
 
   if (isOpen && track && !wasOpen) {
     setWasOpen(true)
-    setQuery('')
+    setQuery(`${track.artist || ''} ${track.title || ''}`.trim())
     setResults([])
     setHasSearched(false)
     setSearchError('')
@@ -117,7 +124,12 @@ export function ManualLyricsModal({
           >
             Find or Edit Lyrics — {track.title}
           </h3>
-          <button className="btn-plain" style={{ flexShrink: 0 }} onClick={onClose}>
+          <button
+            className="btn-plain"
+            style={{ flexShrink: 0 }}
+            onClick={onClose}
+            title="Close (Esc)"
+          >
             <X size={16} />
           </button>
         </div>
@@ -230,6 +242,17 @@ export function ManualLyricsModal({
                         <div
                           style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}
                         >
+                          {r.duration > 0 && (
+                            <span
+                              style={{
+                                fontSize: 11,
+                                color: 'var(--text-secondary)',
+                                fontVariantNumeric: 'tabular-nums'
+                              }}
+                            >
+                              {formatResultDuration(r.duration)}
+                            </span>
+                          )}
                           <span
                             style={{
                               fontSize: 10,
@@ -286,8 +309,8 @@ export function ManualLyricsModal({
                   lineHeight: 1.5
                 }}
               >
-                Word-by-word sync uses enhanced (A2) LRC — put a {'<mm:ss.xx>'} tag in front of
-                every word, e.g. {'[00:12.00]<00:12.00>Hel<00:12.40>lo'}.
+                Paste plain text lyrics, or timed {'[mm:ss.xx]'} lyrics. (Word-by-word{' '}
+                {'<mm:ss.xx>'} tags are also supported.)
               </div>
               <textarea
                 className="field"
@@ -297,29 +320,30 @@ export function ManualLyricsModal({
                   fontSize: 12,
                   resize: 'vertical'
                 }}
-                placeholder="[00:00.00] Synced LRC lyrics..."
+                placeholder="Paste lyrics here..."
                 value={customLrc}
                 onChange={(e) => setCustomLrc(e.target.value)}
               />
-              <button
-                className="btn btn-primary btn-sm"
-                style={{ marginTop: 12 }}
-                disabled={!customLrc.trim()}
-                onClick={() => {
-                  onApplyLyrics(customLrc)
-                  onClose()
-                }}
-              >
-                <Check size={14} /> Apply Custom Lyrics
-              </button>
             </div>
           )}
         </div>
 
-        <div className="modal-foot">
+        <div className="modal-foot" style={{ justifyContent: 'space-between' }}>
           <button className="btn-plain" onClick={onClose}>
             Close
           </button>
+          {activeTab === 'paste' && (
+            <button
+              className="btn btn-primary btn-sm"
+              disabled={!customLrc.trim()}
+              onClick={() => {
+                onApplyLyrics(customLrc)
+                onClose()
+              }}
+            >
+              <Check size={14} /> Apply Lyrics
+            </button>
+          )}
         </div>
       </div>
     </div>

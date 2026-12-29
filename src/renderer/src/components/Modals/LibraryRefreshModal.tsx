@@ -27,11 +27,12 @@ export function LibraryRefreshModal({
   const [wantCover, setWantCover] = useState(true)
   const [wantMetadata, setWantMetadata] = useState(true)
   const [overwriteExisting, setOverwriteExisting] = useState(false)
-  const [preset, setPreset] = useState<SongFilterPreset>('missing_any')
+  const [preset, setPreset] = useState<SongFilterPreset | null>('missing_any')
   const [search, setSearch] = useState('')
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
 
   const [isRunning, setIsRunning] = useState(false)
+  const [isStopping, setIsStopping] = useState(false)
   const [progressIdx, setProgressIdx] = useState(0)
   const [progressTotal, setProgressTotal] = useState(0)
   const [currentTitle, setCurrentTitle] = useState('')
@@ -62,6 +63,7 @@ export function LibraryRefreshModal({
     setSelectedIds(getMatchingIds('missing_any'))
     setSearch('')
     setIsRunning(false)
+    setIsStopping(false)
     setStats(null)
   } else if (!isOpen && wasOpen) {
     setWasOpen(false)
@@ -98,6 +100,7 @@ export function LibraryRefreshModal({
   }
 
   const toggleTrack = (id: string) => {
+    setPreset(null)
     setSelectedIds((prev) => {
       const next = new Set(prev)
       if (next.has(id)) next.delete(id)
@@ -111,6 +114,7 @@ export function LibraryRefreshModal({
     if (targets.length === 0 || (!wantLyrics && !wantCover && !wantMetadata)) return
 
     cancelRef.current = false
+    setIsStopping(false)
     setIsRunning(true)
     setProgressIdx(0)
     setProgressTotal(targets.length)
@@ -191,10 +195,11 @@ export function LibraryRefreshModal({
     }
 
     setIsRunning(false)
+    setIsStopping(false)
     setStats({ lyrics: lyricsCount, covers: coversCount, meta: metaCount })
     onToast(
       'Library refresh complete',
-      `${coversCount} covers · ${lyricsCount} lyrics · ${metaCount} tags updated`,
+      `${coversCount} covers · ${lyricsCount} lyrics · ${metaCount} song info updated`,
       'success'
     )
   }
@@ -239,9 +244,14 @@ export function LibraryRefreshModal({
         <div className="modal-head">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <Sparkles size={18} color="var(--accent)" />
-            <h3 style={{ margin: 0, fontSize: 16, fontWeight: 900 }}>Refresh Library</h3>
+            <div>
+              <h3 style={{ margin: 0, fontSize: 16, fontWeight: 900 }}>Refresh Library</h3>
+              <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 1 }}>
+                Automatically search online for missing lyrics, covers, and song details.
+              </div>
+            </div>
           </div>
-          <button className="btn-plain" disabled={isRunning} onClick={onClose} title="Close">
+          <button className="btn-plain" disabled={isRunning} onClick={onClose} title="Close (Esc)">
             <X size={16} />
           </button>
         </div>
@@ -290,6 +300,23 @@ export function LibraryRefreshModal({
                 </button>
               </div>
             </div>
+            {overwriteExisting && (
+              <div
+                style={{
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  color: '#f59e0b',
+                  background: 'rgba(245, 158, 11, 0.1)',
+                  border: '1px solid rgba(245, 158, 11, 0.28)',
+                  borderRadius: 8,
+                  padding: '6px 10px',
+                  marginBottom: 10
+                }}
+              >
+                Replace existing will overwrite any hand-edited covers, lyrics, or song info on
+                selected tracks.
+              </div>
+            )}
 
             <div
               style={{
@@ -374,15 +401,25 @@ export function LibraryRefreshModal({
                   type="button"
                   className="btn btn-ghost btn-xs"
                   disabled={isRunning}
-                  onClick={() => setSelectedIds(new Set(library.map((t) => t.id)))}
+                  onClick={() => {
+                    setPreset(null)
+                    setSelectedIds((prev) => {
+                      const next = new Set(prev)
+                      visibleTracks.forEach((t) => next.add(t.id))
+                      return next
+                    })
+                  }}
                 >
-                  Select all
+                  Select shown ({visibleTracks.length})
                 </button>
                 <button
                   type="button"
                   className="btn btn-ghost btn-xs"
                   disabled={isRunning}
-                  onClick={() => setSelectedIds(new Set())}
+                  onClick={() => {
+                    setPreset(null)
+                    setSelectedIds(new Set())
+                  }}
                 >
                   Clear
                 </button>
@@ -399,7 +436,10 @@ export function LibraryRefreshModal({
                 marginBottom: 10
               }}
             >
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-secondary)' }}>
+                  Quick select:
+                </span>
                 {(
                   [
                     ['missing_any', 'Missing Anything'],
@@ -552,6 +592,20 @@ export function LibraryRefreshModal({
                         </div>
                       </div>
                       <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
+                        {(!t.artist?.trim() || !t.album?.trim()) && (
+                          <span
+                            style={{
+                              fontSize: 10,
+                              fontWeight: 700,
+                              padding: '2px 7px',
+                              borderRadius: 999,
+                              background: 'rgba(245,158,11,0.14)',
+                              color: '#f59e0b'
+                            }}
+                          >
+                            Missing info
+                          </span>
+                        )}
                         <span
                           style={{
                             fontSize: 10,
@@ -654,7 +708,8 @@ export function LibraryRefreshModal({
               }}
             >
               <Check size={15} />
-              Updated {stats.covers} covers, {stats.lyrics} lyrics, and {stats.meta} metadata tags.
+              Updated {stats.covers} covers, {stats.lyrics} lyrics, and {stats.meta} song info
+              entries.
             </div>
           )}
         </div>
@@ -664,11 +719,13 @@ export function LibraryRefreshModal({
             <button
               type="button"
               className="btn btn-secondary"
+              disabled={isStopping}
               onClick={() => {
+                setIsStopping(true)
                 cancelRef.current = true
               }}
             >
-              Stop
+              {isStopping ? 'Stopping...' : 'Stop'}
             </button>
           ) : (
             <button type="button" className="btn-plain" onClick={onClose}>

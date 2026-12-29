@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useRef } from 'react'
+import React, { memo, useEffect, useRef, useState } from 'react'
 import {
   Heart,
   ListMusic,
@@ -46,6 +46,7 @@ interface DockPanelProps {
   activeWordState: LyricWordState | null
   isSyncedLyrics: boolean
   isFetchingLyrics: boolean
+  showLyricsPreview?: boolean
   lyricSettings: LyricAppearanceSettings
   // Actions
   onTogglePlay: () => void
@@ -54,12 +55,14 @@ interface DockPanelProps {
   onRemoveFromQueue: (idx: number) => void
   onReorderQueue?: (fromIdx: number, toIdx: number) => void
   onShuffleQueue: () => void
+  onShuffleLibrary?: () => void
   onClearQueue: () => void
   onSeek: (secs: number) => void
   onFetchLyrics: () => void
   onOpenEQ: () => void
   onOpenSleepTimer: () => void
   onOpenFullscreen: () => void
+  onOpenLyricsPage?: () => void
   onOpenArtist?: (artistName: string) => void
   onOpenAlbum?: (albumName: string) => void
   onTrackContextMenu?: (e: React.MouseEvent, track: Track) => void
@@ -94,6 +97,7 @@ export const DockPanel = memo(function DockPanel({
   activeWordState,
   isSyncedLyrics,
   isFetchingLyrics,
+  showLyricsPreview = true,
   lyricSettings,
   onTogglePlay,
   onToggleLike,
@@ -101,27 +105,88 @@ export const DockPanel = memo(function DockPanel({
   onRemoveFromQueue,
   onReorderQueue,
   onShuffleQueue,
+  onShuffleLibrary,
   onClearQueue,
   onSeek,
   onFetchLyrics,
   onOpenEQ,
   onOpenSleepTimer,
   onOpenFullscreen,
+  onOpenLyricsPage,
   onOpenArtist,
   onOpenAlbum,
   onTrackContextMenu
 }: DockPanelProps): React.ReactElement {
-  const dockLyricsListRef = useRef<HTMLDivElement | null>(null)
-  const userScrollUntilRef = useRef<number>(0)
+  const dockLyricsViewportRef = useRef<HTMLDivElement | null>(null)
+  const dockLyricsTrackRef = useRef<HTMLDivElement | null>(null)
+  const previewViewportRef = useRef<HTMLDivElement | null>(null)
+  const previewTrackRef = useRef<HTMLDivElement | null>(null)
+  const [confirmClear, setConfirmClear] = useState(false)
 
   useEffect(() => {
-    if (panel !== 'lyrics') return
-    if (Date.now() < userScrollUntilRef.current) return
-    const activeEl = dockLyricsListRef.current?.querySelector('.lyric-line[data-active="true"]')
-    if (activeEl instanceof HTMLElement) {
-      activeEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    if (!confirmClear) return
+    const timer = window.setTimeout(() => setConfirmClear(false), 2500)
+    return () => window.clearTimeout(timer)
+  }, [confirmClear])
+
+  useEffect(() => {
+    if (queue.length === 0 && confirmClear) setConfirmClear(false)
+  }, [queue.length, confirmClear])
+
+  const glideTrackToIndex = (
+    viewport: HTMLDivElement | null,
+    track: HTMLDivElement | null,
+    index: number,
+    centerRatio = 0.5,
+    padRatio = 0.42,
+    instant = false
+  ): void => {
+    if (!viewport || !track) return
+    const padY = Math.round(viewport.clientHeight * padRatio)
+    track.style.paddingTop = `${padY}px`
+    track.style.paddingBottom = `${padY}px`
+    const el = track.children[index] as HTMLElement | undefined
+    if (!el) return
+    const target = el.offsetTop - (viewport.clientHeight * centerRatio - el.clientHeight / 2)
+    const max = Math.max(0, track.scrollHeight - viewport.clientHeight)
+    const clamped = Math.max(0, Math.min(max, target))
+    if (instant) {
+      track.style.transition = 'none'
+      track.style.transform = `translateY(${-clamped}px)`
+      void track.offsetHeight
+      track.style.transition = ''
+    } else {
+      track.style.transform = `translateY(${-clamped}px)`
     }
-  }, [panel, activeLyricIndex])
+  }
+
+  useEffect(() => {
+    if (panel !== 'lyrics' || activeLyricIndex < 0) return
+    glideTrackToIndex(dockLyricsViewportRef.current, dockLyricsTrackRef.current, activeLyricIndex)
+  }, [panel, activeLyricIndex, parsedLyrics.length])
+
+  useEffect(() => {
+    if (panel !== 'nowplaying' || !showLyricsPreview || parsedLyrics.length === 0) return
+    const idx = activeLyricIndex >= 0 ? activeLyricIndex : 0
+    glideTrackToIndex(previewViewportRef.current, previewTrackRef.current, idx, 0.36, 0.25)
+  }, [panel, showLyricsPreview, activeLyricIndex, parsedLyrics.length])
+
+  useEffect(() => {
+    const pairs: [HTMLDivElement | null, HTMLDivElement | null, number][] = [
+      [dockLyricsViewportRef.current, dockLyricsTrackRef.current, 0.42],
+      [previewViewportRef.current, previewTrackRef.current, 0.25]
+    ]
+    for (const [viewport, track, padRatio] of pairs) {
+      if (!viewport || !track) continue
+      const padY = Math.round(viewport.clientHeight * padRatio)
+      track.style.paddingTop = `${padY}px`
+      track.style.paddingBottom = `${padY}px`
+      track.style.transition = 'none'
+      track.style.transform = 'translateY(0px)'
+      void track.offsetHeight
+      track.style.transition = ''
+    }
+  }, [currentTrack?.id])
 
   const popOutTarget: AppView | null =
     panel === 'queue' ? 'queue' : panel === 'lyrics' ? 'lyrics' : null
@@ -134,9 +199,6 @@ export const DockPanel = memo(function DockPanel({
         : panel === 'lyrics'
           ? 'Lyrics'
           : 'Liked Songs'
-
-  const activeLine = activeLyricIndex >= 0 ? parsedLyrics[activeLyricIndex]?.text : ''
-  const nextLine = activeLyricIndex >= 0 ? parsedLyrics[activeLyricIndex + 1]?.text : ''
 
   return (
     <aside
@@ -176,9 +238,21 @@ export const DockPanel = memo(function DockPanel({
       {panel === 'nowplaying' && (
         <div key="nowplaying" className="dock-body dock-nowplaying">
           {!currentTrack ? (
-            <div className="dock-empty">
+            <div className="dock-empty" style={{ gap: 10 }}>
               <Music size={42} />
               <div>Nothing playing right now</div>
+              <div style={{ fontSize: 12, color: 'var(--text-dim)', maxWidth: 200 }}>
+                Pick a song from your library to start listening.
+              </div>
+              {onShuffleLibrary && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  onClick={onShuffleLibrary}
+                >
+                  <Shuffle size={12} /> Shuffle Library
+                </button>
+              )}
             </div>
           ) : (
             <>
@@ -297,43 +371,72 @@ export const DockPanel = memo(function DockPanel({
                 </button>
               </div>
 
-              {parsedLyrics.length > 0 && (
-                <button
-                  type="button"
-                  className="dock-lyrics-preview"
-                  onClick={() => onChangePanel('lyrics')}
-                  title="Open full lyrics"
-                  style={
-                    {
-                      ...(albumColor ? { '--album-color': albumColor } : {}),
-                      textAlign: lyricSettings.lyricAlignment
-                    } as React.CSSProperties
-                  }
-                >
-                  {currentTrack.cover && (
-                    <span
-                      className="dock-lyrics-preview-bg"
-                      style={{
-                        backgroundImage: `url("${currentTrack.cover.replace(/"/g, '\\"')}")`
-                      }}
-                      aria-hidden="true"
-                    />
-                  )}
-                  <span className="dock-lyrics-preview-lbl">Lyrics preview</span>
-                  <span
-                    key={activeLyricIndex}
-                    className="dock-lyrics-preview-lines"
-                    style={{
-                      textTransform: lyricSettings.lyricUppercase ? 'uppercase' : undefined
-                    }}
+              <div
+                className="omus-collapse"
+                data-open={Boolean(showLyricsPreview && parsedLyrics.length > 0)}
+                aria-hidden={!(showLyricsPreview && parsedLyrics.length > 0)}
+              >
+                <div className="omus-collapse-inner">
+                  <button
+                    type="button"
+                    className="dock-lyrics-preview"
+                    tabIndex={showLyricsPreview && parsedLyrics.length > 0 ? 0 : -1}
+                    onClick={() =>
+                      onOpenLyricsPage ? onOpenLyricsPage() : onChangePanel('lyrics')
+                    }
+                    title="Open lyrics view"
+                    style={
+                      {
+                        ...(albumColor ? { '--album-color': albumColor } : {}),
+                        textAlign: lyricSettings.lyricAlignment
+                      } as React.CSSProperties
+                    }
                   >
-                    <span className="dock-lyrics-preview-line">
-                      {activeLine || parsedLyrics[0]?.text}
+                    {currentTrack.cover && (
+                      <span
+                        className="dock-lyrics-preview-bg"
+                        style={{
+                          backgroundImage: `url("${currentTrack.cover.replace(/"/g, '\\"')}")`
+                        }}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="dock-lyrics-preview-head">
+                      <span className="dock-lyrics-preview-lbl">Lyrics preview</span>
+                      <span className="dock-lyrics-preview-open">
+                        <Maximize2 size={11} />
+                      </span>
                     </span>
-                    <span className="dock-lyrics-preview-next">{nextLine || '\u00A0'}</span>
-                  </span>
-                </button>
-              )}
+                    <div ref={previewViewportRef} className="dock-lyrics-preview-viewport">
+                      <div
+                        ref={previewTrackRef}
+                        className="dock-lyrics-preview-track"
+                        style={{
+                          textTransform: lyricSettings.lyricUppercase ? 'uppercase' : undefined
+                        }}
+                      >
+                        {parsedLyrics.map((line, i) => {
+                          const isActive = isSyncedLyrics
+                            ? i === (activeLyricIndex >= 0 ? activeLyricIndex : 0)
+                            : i === 0
+                          const isPast =
+                            isSyncedLyrics && activeLyricIndex >= 0 && i < activeLyricIndex
+                          return (
+                            <div
+                              key={`${line.time}-${i}`}
+                              className="dock-lyrics-preview-item"
+                              data-active={isActive}
+                              data-past={isPast}
+                            >
+                              {line.text || '\u00A0'}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  </button>
+                </div>
+              </div>
             </>
           )}
         </div>
@@ -359,8 +462,17 @@ export const DockPanel = memo(function DockPanel({
                 <button
                   type="button"
                   className="icon-btn xs"
-                  onClick={onClearQueue}
-                  title="Clear queue"
+                  onClick={() => {
+                    if (!confirmClear) {
+                      setConfirmClear(true)
+                      return
+                    }
+                    setConfirmClear(false)
+                    onClearQueue()
+                  }}
+                  title={confirmClear ? 'Click again to clear queue' : 'Clear queue'}
+                  aria-label={confirmClear ? 'Click again to clear queue' : 'Clear queue'}
+                  style={confirmClear ? { color: 'var(--danger)' } : undefined}
                 >
                   <Trash2 size={13} />
                 </button>
@@ -369,9 +481,21 @@ export const DockPanel = memo(function DockPanel({
           </div>
 
           {queue.length === 0 ? (
-            <div className="dock-empty">
+            <div className="dock-empty" style={{ gap: 10 }}>
               <ListMusic size={24} />
               <div>Queue is empty</div>
+              <div style={{ fontSize: 12, color: 'var(--text-dim)', maxWidth: 200 }}>
+                Play songs or shuffle your library to fill Up Next.
+              </div>
+              {onShuffleLibrary && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  onClick={onShuffleLibrary}
+                >
+                  <Shuffle size={12} /> Shuffle Library
+                </button>
+              )}
             </div>
           ) : (
             <QueueList
@@ -391,16 +515,7 @@ export const DockPanel = memo(function DockPanel({
 
       {/* LYRICS SIDE PANEL */}
       {panel === 'lyrics' && (
-        <div
-          key="lyrics"
-          className="dock-body"
-          onWheel={() => {
-            userScrollUntilRef.current = Date.now() + 4000
-          }}
-          onPointerDown={() => {
-            userScrollUntilRef.current = Date.now() + 4000
-          }}
-        >
+        <div key="lyrics" className="dock-body" style={{ overflow: 'hidden', paddingBottom: 8 }}>
           <div className="dock-subhead">
             <div
               className="dock-subhead-meta"
@@ -425,55 +540,69 @@ export const DockPanel = memo(function DockPanel({
           </div>
 
           {!currentTrack ? (
-            <div className="dock-empty">
+            <div className="dock-empty" style={{ gap: 8 }}>
               <Mic2 size={24} />
-              <div>Play a song to view lyrics</div>
+              <div>Nothing playing</div>
+              <div style={{ fontSize: 12, color: 'var(--text-dim)', maxWidth: 200 }}>
+                Play a song to see synced lyrics here.
+              </div>
             </div>
           ) : parsedLyrics.length === 0 ? (
             <div className="dock-empty" style={{ gap: 10 }}>
               <Mic2 size={24} />
               <div>No lyrics loaded</div>
-              <button
-                type="button"
-                className="btn btn-secondary btn-xs"
-                disabled={isFetchingLyrics}
-                onClick={onFetchLyrics}
-              >
-                {isFetchingLyrics ? 'Searching...' : 'Find Lyrics'}
-              </button>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  disabled={isFetchingLyrics}
+                  onClick={onFetchLyrics}
+                >
+                  {isFetchingLyrics ? 'Searching...' : 'Find Lyrics'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
+                  onClick={() => onPopOutToTab('lyrics')}
+                >
+                  Open Lyrics
+                </button>
+              </div>
             </div>
           ) : (
             <div
-              ref={dockLyricsListRef}
-              className="dock-lyrics-list"
+              ref={dockLyricsViewportRef}
+              className="dock-lyrics-viewport"
               style={
                 {
                   textAlign: lyricSettings.lyricAlignment,
-                  '--lyric-active-scale': lyricSettings.lyricActiveScale
+                  '--lyric-active-scale': Math.min(lyricSettings.lyricActiveScale, 1.12)
                 } as React.CSSProperties
               }
             >
-              {parsedLyrics.map((line, i) => (
-                <LyricLine
-                  key={`${line.time}-${i}`}
-                  line={line}
-                  isActive={isSyncedLyrics && i === activeLyricIndex}
-                  isPast={isSyncedLyrics && i < activeLyricIndex}
-                  lyricAnimation={lyricSettings.lyricAnimation}
-                  lyricAlignment={lyricSettings.lyricAlignment}
-                  lyricFontSize={lyricSettings.lyricFontSize}
-                  lyricLineGap={lyricSettings.lyricLineGap}
-                  lyricInactiveBlur={isSyncedLyrics ? lyricSettings.lyricInactiveBlur : 0}
-                  lyricDimLevel={isSyncedLyrics ? lyricSettings.lyricDimLevel : 0.9}
-                  lyricActiveScale={lyricSettings.lyricActiveScale}
-                  lyricUppercase={lyricSettings.lyricUppercase}
-                  lyricBracketsSmall={lyricSettings.lyricBracketsSmall}
-                  wordSyncMode={lyricSettings.wordSyncMode}
-                  wordState={isSyncedLyrics && i === activeLyricIndex ? activeWordState : null}
-                  variant="sidebar"
-                  onSeek={onSeek}
-                />
-              ))}
+              <div ref={dockLyricsTrackRef} className="dock-lyrics-track">
+                {parsedLyrics.map((line, i) => (
+                  <LyricLine
+                    key={`${line.time}-${i}`}
+                    line={line}
+                    isActive={isSyncedLyrics && i === activeLyricIndex}
+                    isPast={isSyncedLyrics && i < activeLyricIndex}
+                    lyricAnimation={lyricSettings.lyricAnimation}
+                    lyricAlignment={lyricSettings.lyricAlignment}
+                    lyricFontSize={Math.min(lyricSettings.lyricFontSize, 22)}
+                    lyricLineGap={lyricSettings.lyricLineGap}
+                    lyricInactiveBlur={isSyncedLyrics ? lyricSettings.lyricInactiveBlur : 0}
+                    lyricDimLevel={isSyncedLyrics ? lyricSettings.lyricDimLevel : 0.9}
+                    lyricActiveScale={Math.min(lyricSettings.lyricActiveScale, 1.12)}
+                    lyricUppercase={lyricSettings.lyricUppercase}
+                    lyricBracketsSmall={lyricSettings.lyricBracketsSmall}
+                    wordSyncMode={lyricSettings.wordSyncMode}
+                    wordState={isSyncedLyrics && i === activeLyricIndex ? activeWordState : null}
+                    variant="sidebar"
+                    onSeek={onSeek}
+                  />
+                ))}
+              </div>
             </div>
           )}
         </div>
@@ -489,9 +618,12 @@ export const DockPanel = memo(function DockPanel({
           </div>
 
           {likedTracks.length === 0 ? (
-            <div className="dock-empty">
+            <div className="dock-empty" style={{ gap: 8 }}>
               <Heart size={24} />
               <div>No liked songs yet</div>
+              <div style={{ fontSize: 12, color: 'var(--text-dim)', maxWidth: 200 }}>
+                Click the heart on any song to save it here.
+              </div>
             </div>
           ) : (
             <div className="dock-list">

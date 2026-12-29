@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Check, ChevronRight, FolderPlus, Maximize2, Search, X } from 'lucide-react'
+import { Check, ChevronRight, FolderPlus, Maximize2, Play, Search, X } from 'lucide-react'
 import { PRESET_THEMES } from '../../constants/presets'
 import { Theme } from '../../types'
 import logoSvg from '../../../public/logo.svg'
@@ -48,7 +48,7 @@ const CSS = `
   }
   .onb-dots { display: flex; gap: 6px; align-items: center; }
   .onb-dot {
-    width: 7px; height: 7px; border-radius: 999px;
+    width: 7px; height: 7px; border-radius: 999px; border: none; padding: 0; cursor: pointer;
     background: rgba(128, 128, 128, 0.3);
     transition: width 0.2s ease, background 0.2s ease;
   }
@@ -136,7 +136,13 @@ export function Onboarding({
       if (e.key === 'Escape') {
         e.preventDefault()
         onComplete()
-      } else if (e.key === 'ArrowRight' || e.key === 'Enter') {
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault()
+        if (step < TOTAL_STEPS - 1) setStep((s) => s + 1)
+        else onComplete()
+      } else if (e.key === 'Enter') {
+        const target = e.target as HTMLElement | null
+        if (target?.closest('button, a, input, [role="button"]')) return
         e.preventDefault()
         if (step < TOTAL_STEPS - 1) setStep((s) => s + 1)
         else onComplete()
@@ -154,10 +160,22 @@ export function Onboarding({
       <style>{CSS}</style>
       <div className="onb-card">
         <div className="onb-top">
-          <div className="onb-dots" aria-label={`Step ${step + 1} of ${TOTAL_STEPS}`}>
-            {Array.from({ length: TOTAL_STEPS }).map((_, i) => (
-              <span key={i} className="onb-dot" data-active={i === step} />
-            ))}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div className="onb-dots" aria-label={`Step ${step + 1} of ${TOTAL_STEPS}`}>
+              {Array.from({ length: TOTAL_STEPS }).map((_, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  className="onb-dot"
+                  data-active={i === step}
+                  aria-label={`Go to step ${i + 1}`}
+                  onClick={() => setStep(i)}
+                />
+              ))}
+            </div>
+            <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-secondary)' }}>
+              {step + 1} / {TOTAL_STEPS}
+            </span>
           </div>
           <button type="button" className="btn-plain" onClick={onComplete} style={{ fontSize: 12 }}>
             Skip <X size={13} />
@@ -263,7 +281,15 @@ export function Onboarding({
               <div className="onb-list">
                 <div className="onb-row">
                   <span className="onb-row-left">
-                    <FolderPlus size={15} color="var(--accent)" /> Add music
+                    <Play size={15} color="var(--accent)" /> Play / pause
+                  </span>
+                  <span className="onb-kbd-row">
+                    <kbd className="onb-kbd">Space</kbd>
+                  </span>
+                </div>
+                <div className="onb-row">
+                  <span className="onb-row-left">
+                    <FolderPlus size={15} color="var(--accent)" /> Add music (sidebar button)
                   </span>
                   <span className="onb-kbd-row">
                     <kbd className="onb-kbd">+</kbd>
@@ -303,13 +329,15 @@ export function Onboarding({
           ) : (
             <span
               style={{
-                fontSize: 12,
+                fontSize: 11.5,
                 color: 'var(--text-secondary)',
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 6
               }}
-            ></span>
+            >
+              ← / → to navigate · Esc to skip
+            </span>
           )}
 
           {step < TOTAL_STEPS - 1 ? (

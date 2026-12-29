@@ -1,4 +1,5 @@
 import React, {
+  Suspense,
   useState,
   useEffect,
   useLayoutEffect,
@@ -10,6 +11,7 @@ import React, {
 import { installSlidingIndicators } from './utils/slidingIndicators'
 import { installCustomTooltips } from './utils/customTooltips'
 import { installNiceTyping, type NiceTypingIntensity } from './utils/niceTyping'
+import { installMorphButtons } from './utils/morphButtons'
 import { LaunchSplash } from './components/LaunchSplash'
 import { LAUNCH_ANIM_OPTIONS, type LaunchAnimMode } from './constants/launchAnims'
 import { TAB_ANIM_OPTIONS, type TabAnimMode } from './constants/tabAnims'
@@ -51,6 +53,8 @@ import {
   Download,
   ImagePlus,
   ArrowDownAZ,
+  ArrowUp,
+  ArrowDown,
   Sliders,
   Moon,
   Upload,
@@ -94,14 +98,30 @@ import { useToast } from './hooks/useToast'
 import { AudioVisualizer } from './components/Visualizer/AudioVisualizer'
 import { EqualizerModal } from './components/Equalizer/EqualizerModal'
 import { ToastContainer } from './components/Toast/ToastContainer'
-import { TagEditorModal } from './components/Modals/TagEditorModal'
 import { SleepTimerModal } from './components/Modals/SleepTimerModal'
-import { ManualLyricsModal } from './components/Modals/ManualLyricsModal'
-import { LyricsSyncModal } from './components/Modals/LyricsSyncModal'
-import { LibraryRefreshModal } from './components/Modals/LibraryRefreshModal'
-import { AboutModal } from './components/Modals/AboutModal'
-import { ThemeCreatorModal } from './components/Modals/ThemeCreatorModal'
-import { LyricsShareModal } from './components/LyricsShareModal'
+const TagEditorModal = React.lazy(() =>
+  import('./components/Modals/TagEditorModal').then((m) => ({ default: m.TagEditorModal }))
+)
+const ManualLyricsModal = React.lazy(() =>
+  import('./components/Modals/ManualLyricsModal').then((m) => ({ default: m.ManualLyricsModal }))
+)
+const LyricsSyncModal = React.lazy(() =>
+  import('./components/Modals/LyricsSyncModal').then((m) => ({ default: m.LyricsSyncModal }))
+)
+const LibraryRefreshModal = React.lazy(() =>
+  import('./components/Modals/LibraryRefreshModal').then((m) => ({
+    default: m.LibraryRefreshModal
+  }))
+)
+const AboutModal = React.lazy(() =>
+  import('./components/Modals/AboutModal').then((m) => ({ default: m.AboutModal }))
+)
+const ThemeCreatorModal = React.lazy(() =>
+  import('./components/Modals/ThemeCreatorModal').then((m) => ({ default: m.ThemeCreatorModal }))
+)
+const LyricsShareModal = React.lazy(() =>
+  import('./components/LyricsShareModal').then((m) => ({ default: m.LyricsShareModal }))
+)
 import {
   buildSmartPlaylists,
   pickSimilarTracks,
@@ -118,7 +138,6 @@ import {
   playlistGradient,
   parseGradient
 } from './constants/presets'
-import { GLOBAL_CSS } from './constants/globalCss'
 import { isVideoFile } from './constants/media'
 import { PlaylistCoverArt } from './components/Shared/PlaylistCoverArt'
 import { TrackContextMenu, TrackMenuHandlers } from './components/Shared/TrackContextMenu'
@@ -131,7 +150,9 @@ import { TitleBar } from './components/TitleBar'
 import { MiniPlayer } from './components/MiniPlayer'
 import { GlobalSearch } from './components/GlobalSearch'
 import { LoadingScreen } from './components/LoadingScreen'
-import { Onboarding } from './components/Onboarding/Onboarding'
+const Onboarding = React.lazy(() =>
+  import('./components/Onboarding/Onboarding').then((m) => ({ default: m.Onboarding }))
+)
 import { NiceSlider } from './components/NiceSlider'
 import { ArtistView } from './components/ArtistView'
 import {
@@ -142,7 +163,9 @@ import {
   MorphShuffle,
   MorphVolume
 } from './components/MorphIcons'
-import { DiscoverView } from './components/Discover/DiscoverView'
+const DiscoverView = React.lazy(() =>
+  import('./components/Discover/DiscoverView').then((m) => ({ default: m.DiscoverView }))
+)
 import {
   WorkspaceTabs,
   type AppView,
@@ -187,6 +210,7 @@ interface SavedSettings {
   confirmBeforeDelete?: boolean
   resumePlayback?: boolean
   autoFetchLyrics?: boolean
+  showLyricsPreview?: boolean
   libraryOrder?: string[]
   songTransitionEnabled?: boolean
   songTransitionDuration?: number
@@ -266,6 +290,68 @@ const SETTINGS_CATS: {
   { id: 'advanced', label: 'Advanced', Icon: Code2 }
 ]
 
+const CrossfadeArt = React.memo(function CrossfadeArt({
+  trackKey,
+  cover,
+  slideDir
+}: {
+  trackKey: string
+  cover?: string | null
+  slideDir: 'next' | 'prev' | 'none'
+}) {
+  const [prev, setPrev] = useState<{
+    key: string
+    cover?: string | null
+    dir: 'next' | 'prev' | 'none'
+  } | null>(null)
+  const latestRef = useRef<{ key: string; cover?: string | null }>({ key: trackKey, cover })
+
+  useEffect(() => {
+    if (latestRef.current.key === trackKey) {
+      if (latestRef.current.cover !== cover) {
+        latestRef.current = { key: trackKey, cover }
+      }
+      return
+    }
+    const outgoing = latestRef.current
+    latestRef.current = { key: trackKey, cover }
+    setPrev({ key: outgoing.key, cover: outgoing.cover, dir: slideDir })
+    const timer = window.setTimeout(() => setPrev(null), 460)
+    return () => window.clearTimeout(timer)
+  }, [trackKey, cover, slideDir])
+
+  const renderMedia = (src?: string | null) =>
+    src ? (
+      <img src={src} alt="" />
+    ) : (
+      <div className="fs-cover-placeholder">
+        <Music size={100} opacity={0.3} />
+      </div>
+    )
+
+  return (
+    <>
+      {prev && (
+        <div
+          key={`out-${prev.key}`}
+          className="fs-cover-layer fs-cover-out"
+          data-slide={prev.dir}
+          aria-hidden="true"
+        >
+          {renderMedia(prev.cover)}
+        </div>
+      )}
+      <div
+        key={`in-${trackKey}`}
+        className={`fs-cover-layer${prev ? ' fs-cover-in' : ''}`}
+        data-slide={prev ? slideDir : 'none'}
+      >
+        {renderMedia(cover)}
+      </div>
+    </>
+  )
+})
+
 const FluidBackgroundLayer = React.memo(function FluidBackgroundLayer({
   cover,
   opacity,
@@ -273,7 +359,8 @@ const FluidBackgroundLayer = React.memo(function FluidBackgroundLayer({
   saturation,
   duration,
   softScrim,
-  mode = 'aurora'
+  mode = 'aurora',
+  paused = false
 }: {
   cover?: string | null
   opacity: number
@@ -282,6 +369,7 @@ const FluidBackgroundLayer = React.memo(function FluidBackgroundLayer({
   duration: string
   softScrim?: boolean
   mode?: 'aurora' | 'waves' | 'prism' | 'nebula'
+  paused?: boolean
 }) {
   const blurPx = Math.min(blur, 40)
   const satPct = Math.min(saturation, 200)
@@ -293,50 +381,67 @@ const FluidBackgroundLayer = React.memo(function FluidBackgroundLayer({
   // Motion speed (seconds per full animation cycle) parsed from the speed setting.
   const speedSecs = parseFloat(duration) || 22
 
+  // Crossfade between covers so track changes smoothly blend ambient colors
+  // instead of snapping in a single frame.
+  const [prevCover, setPrevCover] = useState<string | null | undefined>(undefined)
+  const [coverKey, setCoverKey] = useState(0)
+  const lastCoverRef = useRef<string | null | undefined>(cover)
+  useEffect(() => {
+    if (lastCoverRef.current === cover) return
+    const outgoing = lastCoverRef.current
+    lastCoverRef.current = cover
+    setPrevCover(outgoing)
+    setCoverKey((k) => k + 1)
+    const timer = window.setTimeout(() => setPrevCover(undefined), 900)
+    return () => window.clearTimeout(timer)
+  }, [cover])
+
   // Album-art based pieces: each mode renders deformed, heavily-blurred crops
   // of the cover art. When there's no cover we fall back to the class-level
   // gradient backgrounds defined in CSS.
-  const artBg = cover
-    ? {
-        backgroundImage: `url(${cover})`,
-        backgroundSize: 'cover',
-        backgroundPosition: 'center'
-      }
-    : undefined
+  const makeArtBg = (src?: string | null) =>
+    src
+      ? {
+          backgroundImage: `url(${src})`,
+          backgroundSize: 'cover',
+          backgroundPosition: 'center'
+        }
+      : undefined
 
   // Same cover, different crop focus per piece so the layers don't stack
   // identically — keeps the backdrop organic once blurred.
-  const artAt = (pos: string) => (cover ? { ...artBg, backgroundPosition: pos } : undefined)
+  const artAt = (pos: string, src?: string | null) =>
+    src ? { ...makeArtBg(src), backgroundPosition: pos } : undefined
 
-  const renderLayers = () => {
+  const renderLayers = (src?: string | null) => {
     if (mode === 'waves') {
       return (
         <div className="fb-waves">
           <div
             className="fb-wave fb-wave-1"
             style={{
-              ...artAt('center 40%'),
+              ...artAt('center 40%', src),
               animationDuration: `${Math.round(speedSecs * 0.9 * 10) / 10}s`
             }}
           />
           <div
             className="fb-wave fb-wave-2"
             style={{
-              ...artAt('20% 55%'),
+              ...artAt('20% 55%', src),
               animationDuration: `${Math.round(speedSecs * 1.2 * 10) / 10}s`
             }}
           />
           <div
             className="fb-wave fb-wave-3"
             style={{
-              ...artAt('75% 45%'),
+              ...artAt('75% 45%', src),
               animationDuration: `${Math.round(speedSecs * 1.5 * 10) / 10}s`
             }}
           />
           <div
             className="fb-wave fb-wave-4"
             style={{
-              ...artAt('50% 70%'),
+              ...artAt('50% 70%', src),
               animationDuration: `${Math.round(speedSecs * 1.8 * 10) / 10}s`
             }}
           />
@@ -349,21 +454,21 @@ const FluidBackgroundLayer = React.memo(function FluidBackgroundLayer({
           <div
             className="fb-prism-piece fb-prism-1"
             style={{
-              ...artAt('30% 45%'),
+              ...artAt('30% 45%', src),
               animationDuration: `${Math.round(speedSecs * 0.9 * 10) / 10}s`
             }}
           />
           <div
             className="fb-prism-piece fb-prism-2"
             style={{
-              ...artAt('65% 60%'),
+              ...artAt('65% 60%', src),
               animationDuration: `${Math.round(speedSecs * 1.2 * 10) / 10}s`
             }}
           />
           <div
             className="fb-prism-piece fb-prism-3"
             style={{
-              ...artAt('45% 35%'),
+              ...artAt('45% 35%', src),
               animationDuration: `${Math.round(speedSecs * 1.5 * 10) / 10}s`
             }}
           />
@@ -376,21 +481,21 @@ const FluidBackgroundLayer = React.memo(function FluidBackgroundLayer({
           <div
             className="fb-blob fb-blob-1"
             style={{
-              ...artAt('30% 45%'),
+              ...artAt('30% 45%', src),
               animationDuration: `${Math.round(speedSecs * 0.9 * 10) / 10}s`
             }}
           />
           <div
             className="fb-blob fb-blob-2"
             style={{
-              ...artAt('65% 60%'),
+              ...artAt('65% 60%', src),
               animationDuration: `${Math.round(speedSecs * 1.2 * 10) / 10}s`
             }}
           />
           <div
             className="fb-blob fb-blob-3"
             style={{
-              ...artAt('45% 35%'),
+              ...artAt('45% 35%', src),
               animationDuration: `${Math.round(speedSecs * 1.5 * 10) / 10}s`
             }}
           />
@@ -398,13 +503,13 @@ const FluidBackgroundLayer = React.memo(function FluidBackgroundLayer({
       )
     }
     // Aurora — the classic morphing cover-art orbs (default).
-    if (cover) {
+    if (src) {
       return (
         <>
           <div
             className="fluid-orb orb-1"
             style={{
-              backgroundImage: `url(${cover})`,
+              backgroundImage: `url(${src})`,
               animation: `fluidMorph1 ${duration} ease-in-out infinite`
             }}
           />
@@ -448,15 +553,24 @@ const FluidBackgroundLayer = React.memo(function FluidBackgroundLayer({
   return (
     <>
       <div
-        className="fluid-bg-container"
+        className={`fluid-bg-container${paused ? ' is-paused' : ''}`}
         style={{
           opacity: fillOpacity,
           filter,
-          transform: 'translateZ(0)',
           willChange: 'transform'
         }}
       >
-        {renderLayers()}
+        {prevCover !== undefined && (
+          <div key={`prev-${coverKey - 1}`} className="fluid-bg-xfade is-out">
+            {renderLayers(prevCover)}
+          </div>
+        )}
+        <div
+          key={`cur-${coverKey}`}
+          className={`fluid-bg-xfade${prevCover !== undefined ? ' is-in' : ''}`}
+        >
+          {renderLayers(cover)}
+        </div>
       </div>
       <div
         className="fluid-scrim"
@@ -683,6 +797,7 @@ export default function App() {
   const [confirmBeforeDelete, setConfirmBeforeDelete] = useState(true)
   const [resumePlayback, setResumePlayback] = useState(true)
   const [autoFetchLyrics, setAutoFetchLyrics] = useState(true)
+  const [showLyricsPreview, setShowLyricsPreview] = useState(true)
   const [customTrackOrder, setCustomTrackOrder] = useState<string[] | null>(null)
   const [isPruningLibrary, setIsPruningLibrary] = useState(false)
   const [watchedFolders, setWatchedFolders] = useState<string[]>([])
@@ -820,7 +935,26 @@ export default function App() {
   const [activeSettingsCat, setActiveSettingsCat] = useState('lyrics')
   const [settingsCatDir, setSettingsCatDir] = useState<'down' | 'up' | 'none'>('none')
   const [settingsSearch, setSettingsSearch] = useState('')
+  const [confirmResetSettings, setConfirmResetSettings] = useState(false)
+  const [confirmDeleteThemeId, setConfirmDeleteThemeId] = useState<string | null>(null)
+  const [discoverSearchRequest, setDiscoverSearchRequest] = useState<{
+    id: number
+    query: string
+  } | null>(null)
   const settingsSearchRef = useRef<HTMLInputElement>(null)
+  const settingsEmptyRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!confirmResetSettings) return
+    const t = window.setTimeout(() => setConfirmResetSettings(false), 3000)
+    return () => window.clearTimeout(t)
+  }, [confirmResetSettings])
+
+  useEffect(() => {
+    if (!confirmDeleteThemeId) return
+    const t = window.setTimeout(() => setConfirmDeleteThemeId(null), 3000)
+    return () => window.clearTimeout(t)
+  }, [confirmDeleteThemeId])
 
   // DOM-based settings search filtering:
   // - Matches only each row's title + description + category label (not button/option noise)
@@ -849,7 +983,8 @@ export default function App() {
 
       const titleEl = el.querySelector('.settings-row-title')
       const descEl = el.querySelector('.settings-row-desc')
-      const catHeading = cat?.querySelector('.settings-cat-title, h2, h3')?.textContent || ''
+      const catHeading =
+        cat?.querySelector('.settings-cat-title, .eyebrow, h2, h3')?.textContent || ''
       const haystack = (
         titleEl || descEl
           ? `${titleEl?.textContent || ''} ${descEl?.textContent || ''} ${catHeading}`
@@ -878,7 +1013,8 @@ export default function App() {
       if (count !== undefined) {
         el.dataset.searchHide = count > 0 ? 'false' : 'true'
       } else {
-        const catHeading = cat?.querySelector('.settings-cat-title, h2, h3')?.textContent || ''
+        const catHeading =
+          cat?.querySelector('.settings-cat-title, .eyebrow, h2, h3')?.textContent || ''
         const text = `${el.textContent || ''} ${catHeading}`.toLowerCase()
         const show = tokens.every((tok) => text.includes(tok))
         el.dataset.searchHide = show ? 'false' : 'true'
@@ -888,15 +1024,23 @@ export default function App() {
       }
     })
 
+    let totalCatsVisible = 0
     document.querySelectorAll('.settings-cat').forEach((c) => {
       const el = c as HTMLElement
       if (tokens.length === 0) {
         el.dataset.searchHide = 'false'
+        totalCatsVisible++
         return
       }
       const count = visiblePerCat.get(el) || 0
-      el.dataset.searchHide = count > 0 ? 'false' : 'true'
+      const visible = count > 0
+      el.dataset.searchHide = visible ? 'false' : 'true'
+      if (visible) totalCatsVisible++
     })
+    if (settingsEmptyRef.current) {
+      settingsEmptyRef.current.style.display =
+        tokens.length > 0 && totalCatsVisible === 0 ? 'flex' : 'none'
+    }
   }, [settingsSearch, view])
 
   // ---- Upload Flow ----
@@ -1057,6 +1201,7 @@ export default function App() {
   useEffect(() => installSlidingIndicators(), [])
   useEffect(() => installCustomTooltips(), [])
   useEffect(() => installNiceTyping(), [])
+  useEffect(() => installMorphButtons(), [])
   const clampFrameGap = (v: number): number => Math.min(20, Math.max(0, Math.round(v)))
   const clampUiScale = (v: number): number =>
     Math.min(1.6, Math.max(0.7, Math.round(v * 100) / 100))
@@ -1109,8 +1254,8 @@ export default function App() {
     { id: 'off', name: 'Off', hint: 'Line-by-line sync only.' },
     {
       id: 'auto',
-      name: 'Word tags',
-      hint: 'Highlight words when the lyrics carry word timings (enhanced / A2 LRC).'
+      name: 'Karaoke words',
+      hint: 'Highlight individual words as they are sung when word timings are available.'
     }
   ]
 
@@ -1446,18 +1591,6 @@ export default function App() {
   useEffect(() => {
     currentTimeRef.current = currentTime
   }, [currentTime])
-
-  // Inject GLOBAL_CSS once into <head> before paint so toggling Mini Mode never
-  // tears down and re-parses ~200KB of stylesheet rules.
-  useLayoutEffect(() => {
-    let styleEl = document.getElementById('omus-global-css') as HTMLStyleElement | null
-    if (!styleEl) {
-      styleEl = document.createElement('style')
-      styleEl.id = 'omus-global-css'
-      styleEl.textContent = GLOBAL_CSS
-      document.head.appendChild(styleEl)
-    }
-  }, [])
 
   // Suppress CSS layout transitions & pause fluid orb keyframes while the user
   // actively drags a window edge so resizing/moving stays locked at 60-120fps
@@ -2271,6 +2404,8 @@ export default function App() {
             if (typeof saved.resumePlayback === 'boolean') setResumePlayback(saved.resumePlayback)
             if (typeof saved.autoFetchLyrics === 'boolean')
               setAutoFetchLyrics(saved.autoFetchLyrics)
+            if (typeof saved.showLyricsPreview === 'boolean')
+              setShowLyricsPreview(saved.showLyricsPreview)
             if (Array.isArray(saved.libraryOrder)) setCustomTrackOrder(saved.libraryOrder)
             if (typeof saved.songTransitionEnabled === 'boolean')
               setSongTransitionEnabled(saved.songTransitionEnabled)
@@ -2748,6 +2883,7 @@ export default function App() {
       confirmBeforeDelete,
       resumePlayback,
       autoFetchLyrics,
+      showLyricsPreview,
       libraryOrder: customTrackOrder ?? undefined,
       songTransitionEnabled,
       songTransitionDuration,
@@ -2821,6 +2957,7 @@ export default function App() {
       confirmBeforeDelete,
       resumePlayback,
       autoFetchLyrics,
+      showLyricsPreview,
       songTransitionEnabled,
       songTransitionDuration,
       gaplessEnabled,
@@ -3031,6 +3168,7 @@ export default function App() {
     confirmBeforeDelete,
     resumePlayback,
     autoFetchLyrics,
+    showLyricsPreview,
     songTransitionEnabled,
     songTransitionDuration,
     gaplessEnabled,
@@ -3745,6 +3883,14 @@ export default function App() {
     [navigateView]
   )
 
+  const handleGlobalSearchDiscover = useCallback(
+    (q: string) => {
+      setDiscoverSearchRequest({ id: Date.now(), query: q })
+      navigateView('discover')
+    },
+    [navigateView]
+  )
+
   // ---- Sidebar resize (drag the rail's right edge) ----
   const handleRailResizeStart = (e: React.PointerEvent): void => {
     e.preventDefault()
@@ -4147,6 +4293,7 @@ export default function App() {
     setConfirmBeforeDelete(true)
     setResumePlayback(true)
     setAutoFetchLyrics(true)
+    setShowLyricsPreview(true)
     setCustomTrackOrder(null)
     setFluidBgEnabled(true)
     setFluidBgBlur(24)
@@ -4176,9 +4323,6 @@ export default function App() {
     setMinimizeToTray(false)
     applyEQPreset('flat')
     setBalance(0)
-    setPlayCounts({})
-    setRecentlyPlayed([])
-    setPlayHistory({})
     setRailCollapsed(false)
     setRailWidth(84)
     setGlobalSearchEnabled(true)
@@ -4591,6 +4735,30 @@ export default function App() {
   const handleTogglePlayCb = useCallback(() => {
     void togglePlay()
   }, [togglePlay])
+
+  const pausedForPreviewRef = useRef(false)
+  const isPlayingLiveRef = useRef(isPlaying)
+  const togglePlayLiveRef = useRef(togglePlay)
+
+  useEffect(() => {
+    isPlayingLiveRef.current = isPlaying
+    togglePlayLiveRef.current = togglePlay
+    if (isPlaying) pausedForPreviewRef.current = false
+  }, [isPlaying, togglePlay])
+
+  const handleDiscoverPreviewChange = useCallback((active: boolean) => {
+    if (active) {
+      if (isPlayingLiveRef.current) {
+        pausedForPreviewRef.current = true
+        void togglePlayLiveRef.current()
+      }
+    } else if (pausedForPreviewRef.current) {
+      pausedForPreviewRef.current = false
+      if (!isPlayingLiveRef.current) {
+        void togglePlayLiveRef.current()
+      }
+    }
+  }, [])
   const handleSeekCb = useCallback((secs: number) => seek(secs), [seek])
   const handleOpenEq = useCallback(() => setIsEqOpen(true), [])
   const handleOpenSleepTimer = useCallback(() => setIsSleepTimerOpen(true), [])
@@ -4629,6 +4797,7 @@ export default function App() {
           onOpenArtist={handleGlobalOpenArtist}
           onOpenPlaylist={handleGlobalOpenPlaylist}
           onSearchLibrary={handleGlobalSearchLibrary}
+          onSearchDiscover={handleGlobalSearchDiscover}
         />
       ) : undefined,
     [
@@ -4639,7 +4808,8 @@ export default function App() {
       handleGlobalOpenAlbum,
       handleGlobalOpenArtist,
       handleGlobalOpenPlaylist,
-      handleGlobalSearchLibrary
+      handleGlobalSearchLibrary,
+      handleGlobalSearchDiscover
     ]
   )
 
@@ -4711,6 +4881,17 @@ export default function App() {
     '--frame-gap': `${frameGap}px`,
     '--titlebar-h': `${TITLEBAR_H}px`
   } as React.CSSProperties
+
+  // Sync theme CSS custom properties onto :root so portals rendered on
+  // document.body (like ContextMenu and custom tooltips) inherit theme tokens.
+  useLayoutEffect(() => {
+    const docStyle = document.documentElement.style
+    for (const [key, val] of Object.entries(rootStyle)) {
+      if (key.startsWith('--') && val !== undefined) {
+        docStyle.setProperty(key, String(val))
+      }
+    }
+  })
 
   // Home bento flags: which tiles actually render. Every non-hero tile is
   // half-width and pairs into complete grid rows; when the conditional tiles
@@ -4821,6 +5002,7 @@ export default function App() {
           saturation={fluidBgSaturation}
           duration={fluidAnimDuration}
           mode={fluidBgMode}
+          paused={!isPlaying}
         />
       )}
 
@@ -4932,6 +5114,8 @@ export default function App() {
                 <button
                   key={id}
                   className="rail-btn"
+                  title={label}
+                  aria-label={label}
                   data-active={
                     id === 'library'
                       ? view === 'library' &&
@@ -4962,10 +5146,11 @@ export default function App() {
               <button
                 type="button"
                 className="icon-btn xs"
-                title="All playlists"
+                title="View all playlists"
+                aria-label="View all playlists"
                 onClick={() => navigateView('playlists')}
               >
-                <Plus size={12} />
+                <ChevronRight size={12} />
               </button>
             </div>
             <div className="rail-pl-list">
@@ -5016,9 +5201,11 @@ export default function App() {
           <button
             className="rail-fab primary"
             onClick={openImportTracks}
-            title="Add music (download online or import files)"
+            title="Add music files or folder"
+            aria-label="Add music"
           >
             <Plus size={16} />
+            {railWidth >= 140 && !railCollapsed && <span>Add Music</span>}
           </button>
         </div>
         <div
@@ -5131,7 +5318,7 @@ export default function App() {
                             <Plus size={18} />
                           </div>
                           <div className="home-empty-card-body">
-                            <div className="home-empty-card-title">Import</div>
+                            <div className="home-empty-card-title">Import Local Music</div>
                             <div className="home-empty-card-desc">
                               Add local audio files or scan a folder
                             </div>
@@ -5273,7 +5460,11 @@ export default function App() {
                                 <button
                                   className={`sp-heart-btn ${likedTrackIds.includes(homeHeroTrack.id) ? 'liked' : ''}`}
                                   onClick={() => toggleLikeTrack(homeHeroTrack.id)}
-                                  title="Like Track"
+                                  title={
+                                    likedTrackIds.includes(homeHeroTrack.id)
+                                      ? 'Remove from Liked'
+                                      : 'Like Track'
+                                  }
                                 >
                                   <Heart
                                     size={19}
@@ -5312,9 +5503,9 @@ export default function App() {
                               <button
                                 className="btn btn-ghost home-see-all btn-xs"
                                 onClick={() => navigateView('queue')}
-                                title="Open queue / history"
+                                title="Open Up Next queue"
                               >
-                                Queue
+                                Open Queue
                               </button>
                             </div>
                             <div className="tile-list">
@@ -5542,17 +5733,6 @@ export default function App() {
                           <div className="tile-head">
                             <Flame size={15} />
                             <h3>Top Artists</h3>
-                            <button
-                              className="btn btn-ghost home-see-all btn-xs"
-                              onClick={() => {
-                                setSelectedLibraryAlbumKey(null)
-                                setLibraryLayout('group')
-                                navigateView('library')
-                              }}
-                              title="View all artists"
-                            >
-                              See all
-                            </button>
                           </div>
                           <div className="tile-artists-row">
                             {homeArtistsRanked.slice(0, 3).map((a, i) => (
@@ -5654,6 +5834,24 @@ export default function App() {
               {!selectedArtist && view === 'library' && (
                 <div key="library" className="view-fade">
                   <div className="content-header" style={{ gap: 10 }}>
+                    <div
+                      style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginRight: 4 }}
+                    >
+                      <h1 className="page-title">
+                        {libraryLayout === 'group' && !likedOnly
+                          ? 'Albums'
+                          : likedOnly
+                            ? 'Liked Songs'
+                            : 'Library'}
+                      </h1>
+                      <span
+                        style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 600 }}
+                      >
+                        {libraryLayout === 'group' && !likedOnly
+                          ? `${libraryGroups.length} ${libraryGroups.length === 1 ? 'album' : 'albums'}`
+                          : `${filteredLibrary.length} ${filteredLibrary.length === 1 ? 'song' : 'songs'}`}
+                      </span>
+                    </div>
                     <div className="search-pill" style={{ maxWidth: 320 }}>
                       <Search size={15} />
                       <input
@@ -5662,6 +5860,17 @@ export default function App() {
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                       />
+                      {searchQuery && (
+                        <button
+                          type="button"
+                          className="icon-btn xs"
+                          title="Clear filter"
+                          aria-label="Clear filter"
+                          onClick={() => setSearchQuery('')}
+                        >
+                          <X size={12} />
+                        </button>
+                      )}
                     </div>
                     <div
                       style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}
@@ -5680,7 +5889,7 @@ export default function App() {
                         disabled={filteredLibrary.length === 0}
                         title="Shuffle all tracks"
                       >
-                        <Shuffle size={13} />
+                        <Shuffle size={13} /> Shuffle
                       </button>
                       <button
                         className="btn btn-ghost btn-sm btn-pill"
@@ -5717,34 +5926,46 @@ export default function App() {
                             dir: prev.dir === 'asc' ? 'desc' : 'asc'
                           }))
                         }
-                        title="Flip sort direction"
+                        title={
+                          librarySort.dir === 'asc'
+                            ? 'Ascending (click to flip)'
+                            : 'Descending (click to flip)'
+                        }
+                        aria-label="Flip sort direction"
                         style={{ padding: '6px 10px' }}
                       >
-                        {librarySort.dir === 'asc' ? '↑' : '↓'}
+                        {librarySort.dir === 'asc' ? (
+                          <ArrowUp size={13} />
+                        ) : (
+                          <ArrowDown size={13} />
+                        )}
                       </button>
                       {libraryLayout === 'table' && (
-                        <div className="seg">
+                        <div className="seg" role="group" aria-label="Row density">
                           <button
                             data-active={libraryDensity === 'comfortable'}
                             onClick={() => setLibraryDensity('comfortable')}
-                            title="Comfortable"
+                            title="Comfortable rows"
+                            aria-label="Comfortable rows"
                           >
                             <Rows2 size={14} />
                           </button>
                           <button
                             data-active={libraryDensity === 'compact'}
                             onClick={() => setLibraryDensity('compact')}
-                            title="Compact"
+                            title="Compact rows"
+                            aria-label="Compact rows"
                           >
                             <Rows3 size={14} />
                           </button>
                         </div>
                       )}
-                      <div className="seg">
+                      <div className="seg" role="group" aria-label="Library view mode">
                         <button
                           data-active={libraryLayout === 'table'}
                           onClick={() => setLibraryLayout('table')}
                           title="List view"
+                          aria-label="List view"
                         >
                           <LayoutList size={14} />
                         </button>
@@ -5752,6 +5973,7 @@ export default function App() {
                           data-active={libraryLayout === 'grid'}
                           onClick={() => setLibraryLayout('grid')}
                           title="Grid view"
+                          aria-label="Grid view"
                         >
                           <LayoutGrid size={14} />
                         </button>
@@ -5759,6 +5981,7 @@ export default function App() {
                           data-active={libraryLayout === 'group'}
                           onClick={() => setLibraryLayout('group')}
                           title="Albums view"
+                          aria-label="Albums view"
                         >
                           <Disc3 size={14} />
                         </button>
@@ -5770,18 +5993,18 @@ export default function App() {
                     library.length === 0 ? (
                       <div className="empty-hero-card">
                         <div className="empty-hero-ico">
-                          <Music size={26} />
+                          <Music size={18} />
                         </div>
-                        <h2 style={{ margin: 0, fontSize: 20, fontWeight: 900 }}>
+                        <h2 style={{ margin: 0, fontSize: 16, fontWeight: 800 }}>
                           Your library is ready
                         </h2>
                         <p
                           style={{
-                            margin: '0 0 10px',
-                            fontSize: 13.5,
+                            margin: '0 0 6px',
+                            fontSize: 13,
                             color: 'var(--text-secondary)',
-                            lineHeight: 1.5,
-                            maxWidth: 380
+                            lineHeight: 1.45,
+                            maxWidth: 480
                           }}
                         >
                           Download songs online or drop your local audio files and folders here to
@@ -5790,8 +6013,8 @@ export default function App() {
                         <div
                           style={{
                             display: 'flex',
-                            gap: 10,
-                            justifyContent: 'center',
+                            gap: 8,
+                            justifyContent: 'flex-start',
                             flexWrap: 'wrap'
                           }}
                         >
@@ -5812,7 +6035,7 @@ export default function App() {
                         style={{
                           display: 'flex',
                           flexDirection: 'column',
-                          alignItems: 'center',
+                          alignItems: 'flex-start',
                           gap: 10
                         }}
                       >
@@ -5825,7 +6048,39 @@ export default function App() {
                         </button>
                       </div>
                     ) : (
-                      <div className="pl-empty">No matching songs found in your library.</div>
+                      <div
+                        className="pl-empty"
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'flex-start',
+                          gap: 10
+                        }}
+                      >
+                        <div>
+                          No matching songs found
+                          {likedOnly ? ' in Liked Songs' : ' in your library'}.
+                        </div>
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-xs"
+                            onClick={() => {
+                              setSearchQuery('')
+                              setLikedOnly(false)
+                            }}
+                          >
+                            Clear filters
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-xs"
+                            onClick={() => navigateView('discover')}
+                          >
+                            Search in Discover
+                          </button>
+                        </div>
+                      </div>
                     )
                   ) : libraryLayout === 'table' ? (
                     <>
@@ -6003,7 +6258,7 @@ export default function App() {
                                     }}
                                   >
                                     <Plus size={14} />
-                                    Queue
+                                    Add to Queue
                                   </button>
                                   <button
                                     className="btn btn-ghost btn-sm"
@@ -6206,6 +6461,17 @@ export default function App() {
                             : activeSmart.id === 'forgotten-favorites'
                               ? Clock3
                               : Moon
+                      const smartCovers = Array.from(
+                        new Set(
+                          activeSmart.tracks
+                            .map((t) => t.cover)
+                            .filter((c): c is string => Boolean(c))
+                        )
+                      ).slice(0, 4)
+                      const smartTotalSecs = activeSmart.tracks.reduce(
+                        (acc, t) => acc + (t.duration || 0),
+                        0
+                      )
                       return (
                         <div>
                           <button
@@ -6218,55 +6484,73 @@ export default function App() {
                               gap: 6
                             }}
                           >
+                            <ArrowLeft size={14} />
                             Back to Playlists
                           </button>
 
                           <div className="pl-hero">
                             <div
-                              className="smart-pl-badge"
-                              style={{
-                                width: 120,
-                                height: 120,
-                                borderRadius: 20,
-                                background: `linear-gradient(135deg, ${activeSmart.gradient[0]}, ${activeSmart.gradient[1]})`
-                              }}
+                              className={
+                                smartCovers.length >= 2
+                                  ? 'pl-hero-cover collage'
+                                  : smartCovers.length === 1
+                                    ? 'pl-hero-cover image'
+                                    : 'pl-hero-cover gradient'
+                              }
+                              style={
+                                smartCovers.length === 0
+                                  ? {
+                                      background:
+                                        'linear-gradient(145deg, color-mix(in srgb, var(--accent) 34%, var(--card-bg)), color-mix(in srgb, var(--accent) 12%, var(--glass-bg)))'
+                                    }
+                                  : undefined
+                              }
                             >
-                              <SmartIcon size={44} />
+                              {smartCovers.length >= 2 ? (
+                                [0, 1, 2, 3].map((i) => (
+                                  <img key={i} src={smartCovers[i % smartCovers.length]} alt="" />
+                                ))
+                              ) : smartCovers.length === 1 ? (
+                                <img src={smartCovers[0]} alt="" />
+                              ) : (
+                                <SmartIcon
+                                  size={52}
+                                  style={{
+                                    color: 'color-mix(in srgb, var(--accent) 85%, #fff)'
+                                  }}
+                                />
+                              )}
+                              <div className="smart-hero-badge">
+                                <SmartIcon size={12} />
+                                <span>SMART MIX</span>
+                              </div>
                             </div>
-                            <div style={{ flex: 1 }}>
-                              <div
-                                style={{
-                                  fontSize: 11,
-                                  fontWeight: 800,
-                                  letterSpacing: '0.08em',
-                                  textTransform: 'uppercase',
-                                  color: 'var(--accent)',
-                                  marginBottom: 4
-                                }}
-                              >
-                                Smart Auto-Playlist
+                            <div style={{ flex: 1, minWidth: 220 }}>
+                              <div className="pl-hero-type">SMART AUTO-PLAYLIST</div>
+                              <h1 className="pl-hero-title">{activeSmart.name}</h1>
+                              <div className="pl-hero-meta" style={{ flexWrap: 'wrap' }}>
+                                <span>{activeSmart.subtitle}</span>
+                                <span>•</span>
+                                <span>
+                                  {activeSmart.tracks.length}{' '}
+                                  {activeSmart.tracks.length === 1 ? 'track' : 'tracks'}
+                                </span>
+                                {smartTotalSecs > 0 && (
+                                  <>
+                                    <span>•</span>
+                                    <span>{formatTime(smartTotalSecs)}</span>
+                                  </>
+                                )}
                               </div>
-                              <h2 style={{ margin: '0 0 6px', fontSize: 26, fontWeight: 900 }}>
-                                {activeSmart.name}
-                              </h2>
-                              <div
-                                style={{
-                                  fontSize: 13,
-                                  color: 'var(--text-secondary)',
-                                  marginBottom: 16
-                                }}
-                              >
-                                {activeSmart.subtitle} · {activeSmart.tracks.length}{' '}
-                                {activeSmart.tracks.length === 1 ? 'track' : 'tracks'}
-                              </div>
-                              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                              <div className="pl-hero-actions" style={{ flexWrap: 'wrap' }}>
                                 <button
                                   type="button"
-                                  className="btn btn-primary"
+                                  className="play-lg"
                                   disabled={activeSmart.tracks.length === 0}
                                   onClick={() => void loadAndPlayIndex(0, activeSmart.tracks)}
+                                  title="Play All"
                                 >
-                                  <Play size={14} /> Play All
+                                  <Play size={24} style={{ marginLeft: 3 }} />
                                 </button>
                                 <button
                                   type="button"
@@ -6371,10 +6655,25 @@ export default function App() {
                                       {track.album || '—'}
                                     </span>
                                   </div>
-                                  <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-                                    {formatTime(track.duration)}
-                                  </span>
-                                  <span />
+                                  <div className="t-time">{formatTime(track.duration)}</div>
+                                  <div>
+                                    <button
+                                      type="button"
+                                      className="row-action"
+                                      title="More options"
+                                      aria-label="More options"
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        openTrackMenu(
+                                          e,
+                                          track,
+                                          () => void loadAndPlayIndex(idx, activeSmart.tracks)
+                                        )
+                                      }}
+                                    >
+                                      <EllipsisVertical size={14} />
+                                    </button>
+                                  </div>
                                 </div>
                               ))}
                             </div>
@@ -6384,8 +6683,26 @@ export default function App() {
                     })()
                   ) : !selectedPlaylist ? (
                     <>
+                      <div className="pl-page-head">
+                        <div>
+                          <h1 className="page-title">Playlists</h1>
+                          <div className="pl-page-sub">
+                            {playlists.length} {playlists.length === 1 ? 'playlist' : 'playlists'} ·{' '}
+                            {smartPlaylists.filter((s) => s.tracks.length > 0).length} active smart
+                            mixes
+                          </div>
+                        </div>
+                        <button
+                          className="btn btn-ghost"
+                          onClick={handleImportPlaylist}
+                          title="Import a saved .m3u playlist file"
+                        >
+                          <Upload size={14} /> Import .m3u
+                        </button>
+                      </div>
+
                       <div className="pl-topbar">
-                        <div className="search-pill" style={{ maxWidth: 300 }}>
+                        <div className="search-pill" style={{ maxWidth: 320 }}>
                           <ListMusic size={14} />
                           <input
                             type="text"
@@ -6400,21 +6717,17 @@ export default function App() {
                           onClick={handleCreatePlaylist}
                           disabled={!newPlaylistName.trim()}
                         >
-                          <Plus size={14} /> Create
-                        </button>
-                        <button
-                          className="btn btn-ghost"
-                          onClick={handleImportPlaylist}
-                          title="Import .m3u playlist"
-                        >
-                          <Upload size={14} /> Import M3U
+                          <Plus size={14} /> Create Playlist
                         </button>
                       </div>
 
                       <div className="smart-pl-section">
-                        <p className="eyebrow" style={{ marginBottom: 10 }}>
-                          Smart Mixes
-                        </p>
+                        <div className="pl-section-head">
+                          <p className="eyebrow" style={{ margin: 0 }}>
+                            Smart Mixes
+                          </p>
+                          <span className="pl-section-hint">Auto-updated from your listening</span>
+                        </div>
                         <div className="smart-pl-grid">
                           {smartPlaylists.map((sp) => {
                             const SmartIcon =
@@ -6425,52 +6738,60 @@ export default function App() {
                                   : sp.id === 'forgotten-favorites'
                                     ? Clock3
                                     : Moon
+                            const covers = Array.from(
+                              new Set(
+                                sp.tracks.map((t) => t.cover).filter((c): c is string => Boolean(c))
+                              )
+                            ).slice(0, 4)
+                            const isEmpty = sp.tracks.length === 0
                             return (
                               <div
                                 key={sp.id}
                                 className="smart-pl-card"
+                                data-empty={isEmpty}
                                 onClick={() => setSelectedSmartPlaylistId(sp.id)}
                               >
                                 <div
-                                  style={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'space-between',
-                                    gap: 10
-                                  }}
+                                  className={
+                                    covers.length >= 2 ? 'smart-pl-cover collage' : 'smart-pl-cover'
+                                  }
                                 >
-                                  <div
-                                    className="smart-pl-badge"
-                                    style={{
-                                      background: `linear-gradient(135deg, ${sp.gradient[0]}, ${sp.gradient[1]})`
-                                    }}
-                                  >
-                                    <SmartIcon size={19} />
-                                  </div>
-                                  {sp.tracks.length > 0 && (
+                                  {covers.length >= 2 ? (
+                                    [0, 1, 2, 3].map((i) => (
+                                      <img key={i} src={covers[i % covers.length]} alt="" />
+                                    ))
+                                  ) : covers.length === 1 ? (
+                                    <img src={covers[0]} alt="" />
+                                  ) : (
+                                    <SmartIcon size={24} className="smart-pl-cover-icon" />
+                                  )}
+                                  {covers.length > 0 && (
+                                    <div className="smart-pl-corner-badge">
+                                      <SmartIcon size={12} />
+                                    </div>
+                                  )}
+                                  {!isEmpty && (
                                     <button
                                       type="button"
-                                      className="btn btn-ghost btn-xs"
+                                      className="smart-pl-play"
                                       title={`Play ${sp.name}`}
+                                      aria-label={`Play ${sp.name}`}
                                       onClick={(e) => {
                                         e.stopPropagation()
                                         void loadAndPlayIndex(0, sp.tracks)
                                       }}
                                     >
-                                      <Play size={12} /> Play
+                                      <Play size={14} style={{ marginLeft: 2 }} />
                                     </button>
                                   )}
                                 </div>
-                                <div>
-                                  <div style={{ fontSize: 14, fontWeight: 800 }}>{sp.name}</div>
-                                  <div
-                                    style={{
-                                      fontSize: 11.5,
-                                      color: 'var(--text-secondary)',
-                                      marginTop: 2
-                                    }}
-                                  >
-                                    {sp.tracks.length} track(s) · {sp.subtitle}
+                                <div className="smart-pl-meta">
+                                  <div className="smart-pl-name">{sp.name}</div>
+                                  <div className="smart-pl-sub">{sp.subtitle}</div>
+                                  <div className="smart-pl-count">
+                                    {isEmpty
+                                      ? 'Keep listening to unlock'
+                                      : `${sp.tracks.length} ${sp.tracks.length === 1 ? 'track' : 'tracks'}`}
                                   </div>
                                 </div>
                               </div>
@@ -6479,12 +6800,19 @@ export default function App() {
                         </div>
                       </div>
 
-                      <p className="eyebrow" style={{ marginBottom: 10 }}>
-                        Your Playlists
-                      </p>
+                      <div className="pl-section-head">
+                        <p className="eyebrow" style={{ margin: 0 }}>
+                          Your Playlists
+                        </p>
+                        {playlists.length > 0 && (
+                          <span className="pl-section-hint">
+                            {playlists.length} {playlists.length === 1 ? 'total' : 'total'}
+                          </span>
+                        )}
+                      </div>
                       {playlists.length === 0 ? (
                         <div className="pl-empty">
-                          No playlists yet. Type a name above to start.
+                          No playlists yet. Enter a name above to create one or import an .m3u file.
                         </div>
                       ) : (
                         <div className="pl-grid">
@@ -6531,6 +6859,7 @@ export default function App() {
                         onClick={handleBackToPlaylists}
                         style={{ marginBottom: 16, display: 'flex', alignItems: 'center', gap: 6 }}
                       >
+                        <ArrowLeft size={14} />
                         Back to Playlists
                       </button>
 
@@ -6607,6 +6936,18 @@ export default function App() {
                               title="Play All"
                             >
                               <Play size={24} style={{ marginLeft: 3 }} />
+                            </button>
+                            <button
+                              className="btn btn-ghost"
+                              disabled={playlistTracks.length === 0}
+                              onClick={() => {
+                                if (playlistTracks.length === 0) return
+                                const shuffled = [...playlistTracks].sort(() => Math.random() - 0.5)
+                                void loadAndPlayIndex(0, shuffled)
+                              }}
+                              title="Shuffle playlist"
+                            >
+                              <Shuffle size={14} /> Shuffle
                             </button>
                             <button className="btn btn-ghost" onClick={handleOpenAddTracks}>
                               <Plus size={14} /> Add Songs
@@ -6710,7 +7051,7 @@ export default function App() {
                                     </div>
                                     <div className="pl-opt-divider" />
                                     <div className="pl-opt-row" onClick={handleExportPlaylist}>
-                                      <Download size={15} /> Export as .m3u file
+                                      <Download size={15} /> Export Playlist (.m3u)
                                     </div>
                                     <div
                                       className="pl-opt-row danger"
@@ -6733,13 +7074,58 @@ export default function App() {
                               value={detailSearch}
                               onChange={(e) => setDetailSearch(e.target.value)}
                             />
+                            {detailSearch && (
+                              <button
+                                type="button"
+                                className="icon-btn xs"
+                                title="Clear search"
+                                aria-label="Clear search"
+                                onClick={() => setDetailSearch('')}
+                              >
+                                <X size={12} />
+                              </button>
+                            )}
                           </div>
                         </div>
                       </div>
 
                       {playlistTracks.length === 0 ? (
-                        <div className="pl-empty">
-                          This playlist is empty. Click &ldquo;Add Songs&rdquo; above to add tracks.
+                        <div
+                          className="pl-empty"
+                          style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            gap: 10
+                          }}
+                        >
+                          <div>This playlist doesn&apos;t have any songs yet.</div>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={handleOpenAddTracks}
+                          >
+                            <Plus size={14} /> Add Songs
+                          </button>
+                        </div>
+                      ) : displayedPlaylistTracks.length === 0 ? (
+                        <div
+                          className="pl-empty"
+                          style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            gap: 10
+                          }}
+                        >
+                          <div>No tracks matching &ldquo;{detailSearch.trim()}&rdquo;</div>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-xs"
+                            onClick={() => setDetailSearch('')}
+                          >
+                            Clear search
+                          </button>
                         </div>
                       ) : (
                         <div>
@@ -6825,23 +7211,28 @@ export default function App() {
               {/* DISCOVER VIEW */}
               {!selectedArtist && view === 'discover' && (
                 <div key="discover" className="view-fade">
-                  <DiscoverView
-                    library={library}
-                    activeDownloads={activeDownloads}
-                    appVolume={isMuted ? 0 : sliderVal}
-                    onStartDownload={startDownload}
-                    onCancelDownload={cancelDownload}
-                    onPlayTrack={(track) => {
-                      void loadAndPlayIndex(0, [track])
-                    }}
-                    addToast={addToast}
-                  />
+                  <Suspense fallback={null}>
+                    <DiscoverView
+                      library={library}
+                      activeDownloads={activeDownloads}
+                      appVolume={isMuted ? 0 : sliderVal}
+                      externalQuery={discoverSearchRequest}
+                      onStartDownload={startDownload}
+                      onCancelDownload={cancelDownload}
+                      onPlayTrack={(track) => {
+                        pausedForPreviewRef.current = false
+                        void loadAndPlayIndex(0, [track])
+                      }}
+                      onPreviewActiveChange={handleDiscoverPreviewChange}
+                      addToast={addToast}
+                    />
+                  </Suspense>
                 </div>
               )}
 
               {/* QUEUE VIEW */}
               {!selectedArtist && view === 'queue' && (
-                <div key="queue" className="view-fade" style={{ maxWidth: 760 }}>
+                <div key="queue" className="view-fade">
                   <div
                     style={{
                       display: 'flex',
@@ -6850,50 +7241,54 @@ export default function App() {
                       marginBottom: 20
                     }}
                   >
-                    <p className="eyebrow" style={{ margin: 0 }}>
-                      Up Next ({queue.length}
-                      {queue.length > 0 && currentIndex !== null
-                        ? ` · ${currentIndex + 1}/${queue.length}`
-                        : ''}
-                      )
-                    </p>
+                    <div>
+                      <h1 className="page-title">Up Next</h1>
+                      <p
+                        style={{
+                          margin: '2px 0 0',
+                          fontSize: 12.5,
+                          color: 'var(--text-secondary)'
+                        }}
+                      >
+                        {queue.length === 0
+                          ? 'No songs queued'
+                          : currentIndex !== null
+                            ? `Track ${currentIndex + 1} of ${queue.length}`
+                            : `${queue.length} ${queue.length === 1 ? 'track' : 'tracks'} in queue`}
+                      </p>
+                    </div>
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                       <button
-                        className="btn btn-ghost"
+                        className="btn btn-ghost btn-sm btn-pill"
                         data-active={autoContinue}
                         onClick={() => setAutoContinue((v) => !v)}
                         title="Automatically queue similar tracks when the queue finishes"
                         style={{
-                          padding: '6px 12px',
-                          fontSize: 11,
                           borderColor: autoContinue ? 'var(--accent)' : undefined,
                           color: autoContinue ? 'var(--accent)' : undefined
                         }}
                       >
-                        <InfinityIcon size={12} /> Auto-Continue {autoContinue ? 'On' : 'Off'}
+                        <InfinityIcon size={13} /> Auto-Continue {autoContinue ? 'On' : 'Off'}
                       </button>
                       {queue.length > 0 && (
                         <>
                           <button
-                            className="btn btn-ghost"
+                            className="btn btn-ghost btn-sm btn-pill"
                             onClick={handleShuffleQueue}
                             title="Shuffle upcoming tracks (keeps current)"
-                            style={{ padding: '6px 12px', fontSize: 11 }}
                           >
-                            <Shuffle size={12} /> Shuffle
+                            <Shuffle size={13} /> Shuffle
                           </button>
                           <button
-                            className="btn btn-ghost"
+                            className="btn btn-ghost btn-sm btn-pill"
                             onClick={handleDedupeQueue}
                             title="Remove duplicate tracks from queue"
-                            style={{ padding: '6px 12px', fontSize: 11 }}
                           >
                             Remove duplicates
                           </button>
                           <button
-                            className="btn btn-ghost"
+                            className="btn btn-ghost btn-sm btn-pill"
                             onClick={handleClearQueue}
-                            style={{ padding: '6px 12px', fontSize: 11 }}
                           >
                             Clear
                           </button>
@@ -6902,8 +7297,34 @@ export default function App() {
                     </div>
                   </div>
                   {queue.length === 0 ? (
-                    <div className="pl-empty">
-                      Queue is empty. Play a song or album from your library.
+                    <div
+                      className="pl-empty"
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        gap: 12
+                      }}
+                    >
+                      <div>Queue is empty. Play a song or album from your library.</div>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-xs"
+                          onClick={() => navigateView('library')}
+                        >
+                          Go to Library
+                        </button>
+                        {library.length > 0 && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-xs"
+                            onClick={handleShuffleLibrary}
+                          >
+                            <Shuffle size={12} /> Shuffle Library
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ) : (
                     <QueueList
@@ -6927,21 +7348,50 @@ export default function App() {
                 <div key="lyrics" className="lyrics-container-view view-fade">
                   <div className="lyrics-header-clean">
                     <div
-                      style={{ cursor: currentTrack ? 'context-menu' : 'default' }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 12,
+                        minWidth: 0,
+                        cursor: currentTrack ? 'context-menu' : 'default'
+                      }}
                       onContextMenu={(e) =>
                         currentTrack && openTrackMenu(e, currentTrack, () => togglePlay())
                       }
                     >
-                      <h2 style={{ margin: 0, fontSize: 20, fontWeight: 900 }}>
-                        {currentTrack ? currentTrack.title : 'Lyrics'}
-                      </h2>
-                      <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 3 }}>
-                        <span
-                          className={currentTrack?.artist ? 'artist-link' : undefined}
-                          onClick={() => openArtistPage(currentTrack?.artist)}
+                      {currentTrack && (
+                        <div
+                          className="art-thumb"
+                          style={{ width: 40, height: 40, borderRadius: 9 }}
                         >
-                          {currentTrack?.artist || 'Play a track to display synced lyrics'}
-                        </span>
+                          {currentTrack.cover && <img src={currentTrack.cover} alt="" />}
+                        </div>
+                      )}
+                      <div style={{ minWidth: 0 }}>
+                        {currentTrack ? (
+                          <h2
+                            style={{
+                              margin: 0,
+                              fontSize: 20,
+                              fontWeight: 900,
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis'
+                            }}
+                          >
+                            {currentTrack.title}
+                          </h2>
+                        ) : (
+                          <h1 className="page-title">Lyrics</h1>
+                        )}
+                        <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 2 }}>
+                          <span
+                            className={currentTrack?.artist ? 'artist-link' : undefined}
+                            onClick={() => openArtistPage(currentTrack?.artist)}
+                          >
+                            {currentTrack?.artist || 'Play a track to display synced lyrics'}
+                          </span>
+                        </div>
                       </div>
                     </div>
                     <div
@@ -6962,10 +7412,10 @@ export default function App() {
                           <button
                             className="btn btn-ghost"
                             onClick={() => setLyricsOptionsOpen((v) => !v)}
-                            title="Lyrics settings — sync offset, fetch & search"
-                            style={{ padding: '6px 10px' }}
+                            title="Lyrics settings — sync offset, search & timing studio"
+                            style={{ padding: '6px 12px' }}
                           >
-                            <Settings2 size={14} />
+                            <Settings2 size={14} /> Sync &amp; Options
                           </button>
                           {lyricsOptionsOpen && (
                             <>
@@ -6987,6 +7437,24 @@ export default function App() {
                                       }}
                                     >
                                       <span>Sync offset</span>
+                                      {offsetMs !== 0 && (
+                                        <button
+                                          type="button"
+                                          className="btn-plain btn-xs"
+                                          onClick={() => handleLyricOffsetSet(0)}
+                                        >
+                                          Reset
+                                        </button>
+                                      )}
+                                    </div>
+                                    <div
+                                      style={{
+                                        fontSize: 11,
+                                        color: 'var(--text-secondary)',
+                                        padding: '0 6px 4px'
+                                      }}
+                                    >
+                                      − appears earlier · + appears later
                                     </div>
                                     <div style={{ padding: '4px 6px 8px' }}>
                                       <NiceSlider
@@ -7053,8 +7521,8 @@ export default function App() {
                                 )}
                                 {/* Word-by-word (karaoke) sync */}
                                 <div className="pl-opt-label">
-                                  Word-by-word
-                                  {hasWordTimings ? ' · word tags found' : ''}
+                                  Karaoke word highlight
+                                  {hasWordTimings ? ' · available' : ''}
                                 </div>
                                 <div className="lyrics-options-row">
                                   {LYRIC_WORD_SYNC_OPTIONS.map((opt) => (
@@ -7078,7 +7546,7 @@ export default function App() {
                                       ? { opacity: 0.6, cursor: 'wait' }
                                       : undefined
                                   }
-                                  title="Search and fetch lyrics from LRCLIB"
+                                  title="Search online for synced lyrics"
                                 >
                                   <RefreshCw
                                     size={15}
@@ -7159,49 +7627,66 @@ export default function App() {
                           />
                         ))}
                       </div>
+                    ) : !currentTrack ? (
+                      <div className="empty-hero-card">
+                        <div className="empty-hero-ico">
+                          <Mic2 size={18} />
+                        </div>
+                        <h2 style={{ margin: 0, fontSize: 16, fontWeight: 800 }}>
+                          Nothing playing
+                        </h2>
+                        <p
+                          style={{
+                            margin: '0 0 6px',
+                            fontSize: 13,
+                            color: 'var(--text-secondary)',
+                            lineHeight: 1.45,
+                            maxWidth: 460
+                          }}
+                        >
+                          Play a song from your library to view synced lyrics here.
+                        </p>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm btn-pill"
+                          onClick={() => navigateView('library')}
+                        >
+                          Browse Library
+                        </button>
+                      </div>
                     ) : (
-                      <div
-                        style={{
-                          color: 'var(--text-secondary)',
-                          fontSize: 16,
-                          marginTop: 100,
-                          textAlign: 'center'
-                        }}
-                      >
-                        <Mic2
-                          size={42}
-                          style={{ opacity: 0.3, margin: '0 auto 16px', color: 'var(--accent)' }}
-                        />
+                      <div className="empty-hero-card">
+                        <div className="empty-hero-ico">
+                          <Mic2 size={18} />
+                        </div>
                         <div
                           style={{
                             fontWeight: 800,
-                            fontSize: 18,
-                            marginBottom: 8,
+                            fontSize: 16,
                             color: 'var(--text-primary)'
                           }}
                         >
-                          No synchronized lyrics available
+                          No synced lyrics found yet
                         </div>
                         <p
                           style={{
                             fontSize: 13,
-                            maxWidth: 420,
-                            margin: '0 auto 20px',
-                            opacity: 0.8
+                            maxWidth: 480,
+                            margin: '0 0 6px',
+                            color: 'var(--text-secondary)',
+                            lineHeight: 1.45
                           }}
                         >
-                          {currentTrack
-                            ? 'Click below to search and download synchronized LRC lyrics for this song.'
-                            : 'Select a song to display lyrics.'}
+                          Search online for synced lyrics, paste your own, or time them yourself.
                         </p>
                         {currentTrack && isFetchingCurrentLyrics && (
                           <div
                             style={{
                               display: 'flex',
                               flexDirection: 'column',
-                              alignItems: 'center',
-                              gap: 10,
-                              marginBottom: 18
+                              alignItems: 'flex-start',
+                              gap: 8,
+                              marginBottom: 10
                             }}
                             aria-busy="true"
                             aria-label="Searching lyrics"
@@ -7216,8 +7701,8 @@ export default function App() {
                           <div
                             style={{
                               display: 'flex',
-                              gap: 10,
-                              justifyContent: 'center',
+                              gap: 8,
+                              justifyContent: 'flex-start',
                               flexWrap: 'wrap'
                             }}
                           >
@@ -7304,6 +7789,35 @@ export default function App() {
                           </button>
                         )}
                       </div>
+                    </div>
+                    <p
+                      style={{
+                        margin: '-6px 0 14px',
+                        fontSize: 11.5,
+                        color: 'var(--text-secondary)'
+                      }}
+                    >
+                      Tip: Double-click or middle-click any slider to reset it to its default value.
+                    </p>
+                    <div
+                      ref={settingsEmptyRef}
+                      className="pl-empty"
+                      style={{
+                        display: 'none',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        gap: 10,
+                        marginBottom: 16
+                      }}
+                    >
+                      <div>No settings match &ldquo;{settingsSearch.trim()}&rdquo;</div>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-xs"
+                        onClick={() => setSettingsSearch('')}
+                      >
+                        Clear search
+                      </button>
                     </div>
                     <section
                       id="settings-lyrics"
@@ -7504,6 +8018,24 @@ export default function App() {
                             </span>
                           </button>
                         </div>
+                        <div className="toggle-row" style={{ marginTop: 12 }}>
+                          <div>
+                            <div style={{ fontWeight: 700, fontSize: 13 }}>
+                              Now Playing lyrics preview
+                            </div>
+                            <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                              Show a live sliding lyrics card in the Now Playing side panel.
+                            </div>
+                          </div>
+                          <button
+                            className="switch-label"
+                            onClick={() => setShowLyricsPreview((v) => !v)}
+                          >
+                            <span className="switch-track" data-active={showLyricsPreview}>
+                              <span className="switch-knob" />
+                            </span>
+                          </button>
+                        </div>
                         {/* Live preview */}
                         <div style={{ marginTop: 16 }}>
                           <label className="lbl-caps">Preview</label>
@@ -7616,7 +8148,8 @@ export default function App() {
                           <div className="settings-row-text">
                             <div className="settings-row-title">Equalizer</div>
                             <div className="settings-row-desc">
-                              10-band EQ with presets. Shortcut: E
+                              Shape bass, vocals, and treble across 10 frequency bands (Shortcut:
+                              E).
                             </div>
                           </div>
                           <button className="btn btn-ghost" onClick={() => setIsEqOpen(true)}>
@@ -7661,7 +8194,10 @@ export default function App() {
                                 {eqPreamp > 0 ? `+${eqPreamp.toFixed(1)}` : eqPreamp.toFixed(1)} dB
                               </span>
                             </div>
-                            <div className="settings-row-desc">Overall EQ volume.</div>
+                            <div className="settings-row-desc">
+                              Overall boost or cut before EQ — lower it if boosted bands sound
+                              distorted.
+                            </div>
                           </div>
                           <NiceSlider
                             min={-6}
@@ -7710,16 +8246,35 @@ export default function App() {
 
                         {/* 10-band mini sliders */}
                         <div style={{ marginTop: 8 }}>
-                          <label className="lbl-caps" style={{ marginBottom: 10 }}>
-                            Bands
-                          </label>
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              marginBottom: 10
+                            }}
+                          >
+                            <label className="lbl-caps" style={{ marginBottom: 0 }}>
+                              Bands
+                            </label>
+                            {(currentEQPreset !== 'flat' || eqPreamp !== 0) && (
+                              <button
+                                type="button"
+                                className="btn-plain btn-xs"
+                                onClick={() => applyEQPreset('flat')}
+                              >
+                                Reset EQ
+                              </button>
+                            )}
+                          </div>
                           <div className="eq-bands-grid" style={{ minWidth: 0 }}>
                             {eqBands.map((band, idx) => (
                               <div key={band.freq} className="eq-band-cell">
                                 <span className="eq-band-val">
                                   {band.gain > 0
                                     ? `+${band.gain.toFixed(0)}`
-                                    : band.gain.toFixed(0)}
+                                    : band.gain.toFixed(0)}{' '}
+                                  dB
                                 </span>
                                 <NiceSlider
                                   min={-12}
@@ -7810,7 +8365,8 @@ export default function App() {
                           <div className="settings-row-text">
                             <div className="settings-row-title">Fullscreen ambience</div>
                             <div className="settings-row-desc">
-                              Show the ambient background in fullscreen view.
+                              Use the ambient background behind Fullscreen View too (when ambience
+                              is enabled below).
                             </div>
                           </div>
                           <button
@@ -7831,7 +8387,7 @@ export default function App() {
                           <div className="settings-row-text">
                             <div className="settings-row-title">Enable ambience</div>
                             <div className="settings-row-desc">
-                              Background from the current playing cover.
+                              Softly tint the app background using colors from the current cover.
                             </div>
                           </div>
                           <button
@@ -7844,8 +8400,12 @@ export default function App() {
                             {fluidBgEnabled ? 'On' : 'Off'}
                           </button>
                         </div>
-                        {fluidBgEnabled && (
-                          <>
+                        <div
+                          className="omus-collapse"
+                          data-open={fluidBgEnabled}
+                          aria-hidden={!fluidBgEnabled}
+                        >
+                          <div className="omus-collapse-inner">
                             <div className="settings-row">
                               <div className="settings-row-text">
                                 <div className="settings-row-title">Style</div>
@@ -7904,7 +8464,9 @@ export default function App() {
                                     {Math.round(fluidBgOpacity * 100)}%
                                   </span>
                                 </div>
-                                <div className="settings-row-desc">Color vibrancy.</div>
+                                <div className="settings-row-desc">
+                                  How visible the ambient background glow appears.
+                                </div>
                               </div>
                               <NiceSlider
                                 min={0.05}
@@ -7950,7 +8512,9 @@ export default function App() {
                                   Saturation
                                   <span className="settings-val-badge">{fluidBgSaturation}%</span>
                                 </div>
-                                <div className="settings-row-desc">Color richness.</div>
+                                <div className="settings-row-desc">
+                                  How vivid and colorful the ambient background looks.
+                                </div>
                               </div>
                               <NiceSlider
                                 min={100}
@@ -7962,8 +8526,8 @@ export default function App() {
                                 style={{ width: 140 }}
                               />
                             </div>
-                          </>
-                        )}
+                          </div>
+                        </div>
                       </div>
                     </section>
 
@@ -7990,15 +8554,21 @@ export default function App() {
                             {discordEnabled ? 'On' : 'Off'}
                           </button>
                         </div>
-                        {discordEnabled && (
-                          <div className="settings-row">
-                            <div className="settings-row-text">
-                              <div className="settings-row-desc">
-                                Needs the <strong>Discord</strong> desktop app to be running.
+                        <div
+                          className="omus-collapse"
+                          data-open={discordEnabled}
+                          aria-hidden={!discordEnabled}
+                        >
+                          <div className="omus-collapse-inner">
+                            <div className="settings-row">
+                              <div className="settings-row-text">
+                                <div className="settings-row-desc">
+                                  Needs the <strong>Discord</strong> desktop app to be running.
+                                </div>
                               </div>
                             </div>
                           </div>
-                        )}
+                        </div>
 
                         <div className="settings-row">
                           <div className="settings-row-text">
@@ -8023,14 +8593,37 @@ export default function App() {
                             <div className="settings-row-title">Updates</div>
                             <div className="settings-row-desc">
                               omus checks for new versions at launch.
+                              {updateStatus?.message && (
+                                <span
+                                  style={{
+                                    display: 'block',
+                                    marginTop: 4,
+                                    color:
+                                      updateStatus.stage === 'error'
+                                        ? 'var(--danger)'
+                                        : 'var(--accent)',
+                                    fontWeight: 600
+                                  }}
+                                >
+                                  {updateStatus.message}
+                                </span>
+                              )}
                             </div>
                           </div>
                           <button
                             className="btn btn-ghost"
+                            disabled={
+                              updateStatus?.stage === 'checking' ||
+                              updateStatus?.stage === 'downloading'
+                            }
                             onClick={() => window.api?.checkForUpdates?.()}
                             style={{ fontSize: 12, padding: '8px 14px' }}
                           >
-                            Check now
+                            {updateStatus?.stage === 'checking'
+                              ? 'Checking…'
+                              : updateStatus?.stage === 'downloading'
+                                ? 'Downloading…'
+                                : 'Check now'}
                           </button>
                         </div>
                       </div>
@@ -8267,9 +8860,27 @@ export default function App() {
                                 <button
                                   type="button"
                                   className="theme-card-act danger"
-                                  title="Delete theme"
+                                  title={
+                                    confirmDeleteThemeId === theme.id
+                                      ? 'Click again to permanently delete theme'
+                                      : 'Delete theme'
+                                  }
+                                  style={
+                                    confirmDeleteThemeId === theme.id
+                                      ? {
+                                          background: 'var(--danger)',
+                                          color: '#fff',
+                                          borderColor: 'var(--danger)'
+                                        }
+                                      : undefined
+                                  }
                                   onClick={(e) => {
                                     e.stopPropagation()
+                                    if (confirmDeleteThemeId !== theme.id) {
+                                      setConfirmDeleteThemeId(theme.id)
+                                      return
+                                    }
+                                    setConfirmDeleteThemeId(null)
                                     setCustomThemes((prev) => prev.filter((t) => t.id !== theme.id))
                                     if (currentTheme.id === theme.id) {
                                       setCurrentTheme(PRESET_THEMES[0])
@@ -8444,7 +9055,7 @@ export default function App() {
                             {animOff ? 'Off' : 'On'}
                           </button>
                         </div>
-                        <div className="anim-grid">
+                        <div className={`anim-grid${animOff ? ' settings-disabled-block' : ''}`}>
                           {PRESET_ANIMATIONS.filter((a) => a.id !== 'off').map((anim) => (
                             <button
                               key={anim.id}
@@ -8482,6 +9093,11 @@ export default function App() {
                             type="button"
                             className="btn btn-ghost btn-xs"
                             disabled={launchAnim === 'off'}
+                            title={
+                              launchAnim === 'off'
+                                ? 'Select a launch animation style below to preview'
+                                : 'Preview launch animation'
+                            }
                             onClick={() => {
                               setLaunchSplashKey((k) => k + 1)
                               setShowLaunchSplash(true)
@@ -8490,7 +9106,7 @@ export default function App() {
                             <Play size={12} /> Preview
                           </button>
                         </div>
-                        <div className="anim-grid">
+                        <div className={`anim-grid${animOff ? ' settings-disabled-block' : ''}`}>
                           {LAUNCH_ANIM_OPTIONS.map((opt) => (
                             <button
                               key={opt.id}
@@ -8595,6 +9211,11 @@ export default function App() {
                             type="button"
                             className="btn btn-ghost btn-xs"
                             disabled={tabAnim === 'off'}
+                            title={
+                              tabAnim === 'off'
+                                ? 'Select a tab transition style below to preview'
+                                : 'Preview tab animation'
+                            }
                             onClick={() => {
                               setTabSwitchDir((d) => (d === 'right' ? 'left' : 'right'))
                               setTabAnimKey((k) => k + 1)
@@ -8603,7 +9224,7 @@ export default function App() {
                             <Play size={12} /> Preview
                           </button>
                         </div>
-                        <div className="anim-grid">
+                        <div className={`anim-grid${animOff ? ' settings-disabled-block' : ''}`}>
                           {TAB_ANIM_OPTIONS.map((opt) => (
                             <button
                               key={opt.id}
@@ -8783,11 +9404,11 @@ export default function App() {
                         <div className="settings-row" style={{ marginBottom: 12 }}>
                           <div className="settings-row-text">
                             <div className="settings-row-title settings-row-title-row">
-                              Frame spacing
+                              Panel spacing
                               <span className="settings-val-badge">{frameGap}px</span>
                             </div>
                             <div className="settings-row-desc">
-                              Distance between the sidebar, workspace, and side panel.
+                              Gap between the sidebar, main area, and right panel.
                             </div>
                           </div>
                         </div>
@@ -8870,8 +9491,8 @@ export default function App() {
                           <div className="settings-row-text">
                             <div className="settings-row-title">Compact track rows</div>
                             <div className="settings-row-desc">
-                              Use tighter vertical spacing in track lists to fit more songs on
-                              screen.
+                              Use tighter spacing across Home, playlists, and track lists to fit
+                              more songs on screen.
                             </div>
                           </div>
                           <button
@@ -8965,7 +9586,19 @@ export default function App() {
                                     >
                                       <ChevronDown size={14} />
                                     </button>
-                                    {!isProtected && (
+                                    {isProtected ? (
+                                      <span
+                                        style={{
+                                          fontSize: 11,
+                                          color: 'var(--text-secondary)',
+                                          minWidth: 54,
+                                          textAlign: 'center'
+                                        }}
+                                        title="Home is always visible"
+                                      >
+                                        Pinned
+                                      </span>
+                                    ) : (
                                       <button
                                         type="button"
                                         className="btn btn-ghost"
@@ -9020,20 +9653,23 @@ export default function App() {
                             <button
                               data-active={repeatMode === 'off'}
                               onClick={() => setRepeatMode('off')}
+                              title="Repeat off"
                             >
                               Off
                             </button>
                             <button
                               data-active={repeatMode === 'all'}
                               onClick={() => setRepeatMode('all')}
+                              title="Repeat all songs"
                             >
-                              <Repeat size={13} />
+                              <Repeat size={13} /> All
                             </button>
                             <button
                               data-active={repeatMode === 'one'}
                               onClick={() => setRepeatMode('one')}
+                              title="Repeat current song"
                             >
-                              <Repeat1 size={13} />
+                              <Repeat1 size={13} /> One
                             </button>
                           </div>
                         </div>
@@ -9057,7 +9693,8 @@ export default function App() {
                           <div className="settings-row-text">
                             <div className="settings-row-title">Gapless playback</div>
                             <div className="settings-row-desc">
-                              Preload the next track for seamless transitions.
+                              Removes the brief pause between back-to-back tracks — ideal for live
+                              albums and mixes.
                             </div>
                           </div>
                           <button
@@ -9101,33 +9738,47 @@ export default function App() {
                             </span>
                           </button>
                         </div>
-                        {songTransitionEnabled && (
-                          <div className="settings-row">
-                            <div className="settings-row-text">
-                              <div className="settings-row-title">Crossfade length</div>
-                              <div className="settings-row-desc">
-                                Fade duration ({songTransitionDuration}s).
+                        <div
+                          className="omus-collapse"
+                          data-open={songTransitionEnabled}
+                          aria-hidden={!songTransitionEnabled}
+                        >
+                          <div className="omus-collapse-inner">
+                            <div className="settings-row">
+                              <div className="settings-row-text">
+                                <div className="settings-row-title settings-row-title-row">
+                                  Crossfade length
+                                  <span className="settings-val-badge">
+                                    {songTransitionDuration}s
+                                  </span>
+                                </div>
+                                <div className="settings-row-desc">
+                                  How long the fade between songs lasts.
+                                </div>
+                              </div>
+                              <div className="seg">
+                                {[1, 2, 3, 4, 5].map((d) => (
+                                  <button
+                                    key={d}
+                                    data-active={songTransitionDuration === d}
+                                    onClick={() => setSongTransitionDuration(d)}
+                                  >
+                                    {d}s
+                                  </button>
+                                ))}
                               </div>
                             </div>
-                            <div className="seg">
-                              {[1, 2, 3, 4, 5].map((d) => (
-                                <button
-                                  key={d}
-                                  data-active={songTransitionDuration === d}
-                                  onClick={() => setSongTransitionDuration(d)}
-                                >
-                                  {d}s
-                                </button>
-                              ))}
-                            </div>
                           </div>
-                        )}
+                        </div>
                         <div className="settings-row">
                           <div className="settings-row-text">
-                            <div className="settings-row-title">Speed</div>
-                            <div className="settings-row-desc">
-                              Playback rate ({Number(playbackRateDisplay.toFixed(2))}×).
+                            <div className="settings-row-title settings-row-title-row">
+                              Speed
+                              <span className="settings-val-badge">
+                                {Number(playbackRateDisplay.toFixed(2))}×
+                              </span>
                             </div>
+                            <div className="settings-row-desc">Playback speed multiplier.</div>
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                             <NiceSlider
@@ -9146,7 +9797,6 @@ export default function App() {
                               }}
                               formatValue={(v) => `${Number(v.toFixed(2))}×`}
                               ariaLabel="Playback speed"
-                              style={{ width: 220 }}
                             />
                           </div>
                         </div>
@@ -9187,23 +9837,25 @@ export default function App() {
                         </div>
                         <div className="settings-row">
                           <div className="settings-row-text">
-                            <div className="settings-row-title">Density</div>
+                            <div className="settings-row-title">Library table density</div>
                             <div className="settings-row-desc">
-                              Compact rows fit more on screen.
+                              Choose row spacing for the Library table view.
                             </div>
                           </div>
                           <div className="seg">
                             <button
                               data-active={libraryDensity === 'comfortable'}
                               onClick={() => setLibraryDensity('comfortable')}
+                              title="Comfortable spacing"
                             >
-                              <Rows2 size={13} />
+                              <Rows2 size={13} /> Comfortable
                             </button>
                             <button
                               data-active={libraryDensity === 'compact'}
                               onClick={() => setLibraryDensity('compact')}
+                              title="Compact spacing"
                             >
-                              <Rows3 size={13} />
+                              <Rows3 size={13} /> Compact
                             </button>
                           </div>
                         </div>
@@ -9292,6 +9944,11 @@ export default function App() {
                           <button
                             className="btn btn-secondary btn-sm"
                             disabled={library.length === 0}
+                            title={
+                              library.length === 0
+                                ? 'Add songs to your library first'
+                                : 'Fetch missing covers, lyrics, and song details'
+                            }
                             onClick={() => setIsLibraryRefreshOpen(true)}
                           >
                             <Sparkles size={13} />
@@ -9308,6 +9965,11 @@ export default function App() {
                           <button
                             className="btn btn-secondary btn-sm"
                             disabled={isPruningLibrary || library.length === 0}
+                            title={
+                              library.length === 0
+                                ? 'Add songs to your library first'
+                                : 'Scan for missing audio files'
+                            }
                             onClick={() => void handlePruneMissingTracks()}
                           >
                             {isPruningLibrary ? 'Scanning…' : 'Clean up'}
@@ -9344,7 +10006,8 @@ export default function App() {
                             ['S', 'Settings'],
                             ['Esc', 'Close overlay'],
                             ['Ctrl + Scroll', 'Zoom'],
-                            ['Ctrl + K', 'Search']
+                            ['Ctrl + K', 'Search'],
+                            ['Double / Middle click', 'Reset slider']
                           ].map(([key, label]) => (
                             <div key={key}>
                               <kbd
@@ -9369,9 +10032,10 @@ export default function App() {
                       id="settings-advanced"
                       className={`settings-cat${activeSettingsCat === 'advanced' ? ' active-cat' : ''}`}
                     >
+                      <p className="eyebrow">Advanced</p>
                       <div className="settings-section">
                         <label className="lbl-caps" style={{ fontSize: 12, marginBottom: 4 }}>
-                          Configuration file (.ocfg)
+                          Backup &amp; Share Settings (.ocfg)
                         </label>
                         <span
                           style={{
@@ -9381,8 +10045,8 @@ export default function App() {
                             marginBottom: 12
                           }}
                         >
-                          Pack every setting into one .ocfg file. Use it as a backup or send it to
-                          anyone.
+                          Save your theme, equalizer, layout, and preferences into a single .ocfg
+                          file to back up or share.
                         </span>
                         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                           <button
@@ -9402,9 +10066,31 @@ export default function App() {
                         </div>
                       </div>
                       <div className="settings-section">
-                        <label className="lbl-caps" style={{ fontSize: 12, marginBottom: 4 }}>
-                          Custom CSS
-                        </label>
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 8,
+                            marginBottom: 4
+                          }}
+                        >
+                          <label className="lbl-caps" style={{ fontSize: 12, marginBottom: 0 }}>
+                            Custom CSS
+                          </label>
+                          {customCssInput.trim() && (
+                            <button
+                              type="button"
+                              className="btn-plain btn-xs"
+                              onClick={() => {
+                                setCustomCssInput('')
+                                setCurrentTheme((prev) => ({ ...prev, customCss: '' }))
+                              }}
+                            >
+                              Clear CSS
+                            </button>
+                          )}
+                        </div>
                         <span
                           style={{
                             fontSize: 11,
@@ -9413,12 +10099,13 @@ export default function App() {
                             marginBottom: 12
                           }}
                         >
-                          For advanced users — add your own CSS to restyle anything.
+                          For advanced users — add your own CSS rules. Clear this box anytime if a
+                          rule breaks the layout.
                         </span>
                         <textarea
                           className="field"
                           style={{
-                            height: 60,
+                            height: 84,
                             fontFamily: 'ui-monospace, monospace',
                             fontSize: 12
                           }}
@@ -9432,9 +10119,32 @@ export default function App() {
                       </div>
 
                       <div className="settings-section">
-                        <button className="btn btn-ghost" onClick={handleResetSettings}>
-                          <RotateCcw size={14} /> Reset to defaults
-                        </button>
+                        <div className="settings-row">
+                          <div className="settings-row-text">
+                            <div className="settings-row-title">Reset all settings</div>
+                            <div className="settings-row-desc">
+                              Restore appearance, audio, and playback preferences to defaults. Your
+                              library and listening history are kept.
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className={
+                              confirmResetSettings ? 'btn btn-danger btn-sm' : 'btn btn-ghost'
+                            }
+                            onClick={() => {
+                              if (!confirmResetSettings) {
+                                setConfirmResetSettings(true)
+                                return
+                              }
+                              setConfirmResetSettings(false)
+                              handleResetSettings()
+                            }}
+                          >
+                            <RotateCcw size={14} />{' '}
+                            {confirmResetSettings ? 'Click again to confirm' : 'Reset to defaults'}
+                          </button>
+                        </div>
                         <span
                           style={{
                             display: 'block',
@@ -9453,7 +10163,12 @@ export default function App() {
             </div>
           </main>
 
-          {dockOpen && (
+          <div
+            className={`dock-shell${dockResizing ? ' dock-resizing' : ''}`}
+            data-open={dockOpen}
+            style={{ width: dockWidth }}
+            aria-hidden={!dockOpen}
+          >
             <DockPanel
               panel={dockPanel}
               width={dockWidth}
@@ -9476,6 +10191,7 @@ export default function App() {
               activeWordState={activeWordState}
               isSyncedLyrics={isSyncedLyrics}
               isFetchingLyrics={isFetchingCurrentLyrics}
+              showLyricsPreview={showLyricsPreview && !(view === 'lyrics' && !selectedArtist)}
               lyricSettings={lyricSettings}
               onTogglePlay={handleTogglePlayCb}
               onToggleLike={toggleLikeTrack}
@@ -9483,17 +10199,19 @@ export default function App() {
               onRemoveFromQueue={handleRemoveFromQueue}
               onReorderQueue={handleReorderQueue}
               onShuffleQueue={handleShuffleQueue}
+              onShuffleLibrary={library.length > 0 ? handleShuffleLibrary : undefined}
               onClearQueue={handleClearQueue}
               onSeek={handleSeekCb}
               onFetchLyrics={handleFetchCurrentLyrics}
               onOpenEQ={handleOpenEq}
               onOpenSleepTimer={handleOpenSleepTimer}
               onOpenFullscreen={toggleFullscreen}
+              onOpenLyricsPage={toggleLyricsView}
               onOpenArtist={openArtistPage}
               onOpenAlbum={openAlbumPage}
               onTrackContextMenu={handleDockTrackContextMenu}
             />
-          )}
+          </div>
         </div>
       </div>
 
@@ -9566,21 +10284,7 @@ export default function App() {
       )}
 
       {/* BOTTOM PLAYER BAR */}
-      <footer
-        className="spotify-player"
-        onClick={(e) => {
-          if (!currentTrack) return
-          const target = e.target as HTMLElement
-          if (
-            target.closest(
-              'button, a, input, [role="slider"], .nice-slider-wrap, .sp-scrub-track, .sp-timeline, .artist-link, .sp-vol-group, .sp-actions-left'
-            )
-          ) {
-            return
-          }
-          toggleFullscreen()
-        }}
-      >
+      <footer className="spotify-player">
         {/* Left: Track info */}
         <div
           className="sp-left"
@@ -9588,7 +10292,12 @@ export default function App() {
         >
           {currentTrack ? (
             <>
-              <div className="sp-cover-wrap" title="Open Fullscreen (F)">
+              <div
+                className="sp-cover-wrap"
+                title="Open Fullscreen (F)"
+                style={{ cursor: 'pointer' }}
+                onClick={toggleFullscreen}
+              >
                 {currentTrack.cover ? (
                   <img src={currentTrack.cover} alt="" />
                 ) : (
@@ -9618,7 +10327,12 @@ export default function App() {
                       <Video size={12} />
                     </span>
                   )}
-                  <div className="sp-title" title={currentTrack.title}>
+                  <div
+                    className="sp-title"
+                    title={`${currentTrack.title} — Open Fullscreen (F)`}
+                    style={{ cursor: 'pointer' }}
+                    onClick={toggleFullscreen}
+                  >
                     {currentTrack.title}
                   </div>
                 </div>
@@ -9680,17 +10394,28 @@ export default function App() {
             >
               <MorphShuffle active={shuffleOn} size={16} />
             </button>
-            <button className="sp-btn-icon" onClick={handlePrev} title="Previous Track (Shift+←)">
+            <button
+              className="sp-btn-icon"
+              onClick={handlePrev}
+              disabled={!currentTrack}
+              title="Previous Track (Shift+←)"
+            >
               <SkipBack size={20} />
             </button>
             <button
               className="sp-play-btn"
               onClick={togglePlay}
+              disabled={!currentTrack && library.length === 0}
               title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
             >
               <MorphPlayPause playing={isPlaying} size={20} />
             </button>
-            <button className="sp-btn-icon" onClick={handleNext} title="Next Track (Shift+→)">
+            <button
+              className="sp-btn-icon"
+              onClick={handleNext}
+              disabled={!currentTrack}
+              title="Next Track (Shift+→)"
+            >
               <SkipForward size={20} />
             </button>
             <button
@@ -9699,7 +10424,13 @@ export default function App() {
               onClick={() =>
                 setRepeatMode((m) => (m === 'off' ? 'all' : m === 'all' ? 'one' : 'off'))
               }
-              title={`Repeat: ${repeatMode}`}
+              title={
+                repeatMode === 'off'
+                  ? 'Repeat: Off'
+                  : repeatMode === 'all'
+                    ? 'Repeat: All'
+                    : 'Repeat: One'
+              }
             >
               <MorphRepeat mode={repeatMode} size={16} />
             </button>
@@ -9716,12 +10447,12 @@ export default function App() {
             >
               <div className="sp-scrub-bg">
                 <div className="sp-scrub-fill" style={{ transform: `scaleX(${progress})` }} />
-                <div
-                  className="sp-scrub-thumb-rail"
-                  style={{ transform: `translateX(${progress * 100}%)` }}
-                >
-                  <div className="sp-scrub-thumb" />
-                </div>
+              </div>
+              <div
+                className="sp-scrub-thumb-rail"
+                style={{ transform: `translateX(${progress * 100}%)` }}
+              >
+                <div className="sp-scrub-thumb" />
               </div>
               {hoverSeekPercent !== null && hoverSeekSecs !== null && (
                 <div className="sp-scrub-tooltip" style={{ left: `${hoverSeekPercent * 100}%` }}>
@@ -9825,7 +10556,12 @@ export default function App() {
               title={`Volume: ${Math.round((isMuted ? 0 : sliderVal) * 100)}%`}
             />
           </div>
-          <button className="sp-btn-icon" onClick={toggleFullscreen} title="Fullscreen View (F)">
+          <button
+            className="sp-btn-icon"
+            onClick={toggleFullscreen}
+            disabled={!currentTrack}
+            title="Fullscreen View (F)"
+          >
             <Maximize2 size={17} />
           </button>
           <button
@@ -9853,6 +10589,7 @@ export default function App() {
               saturation={fluidBgSaturation}
               duration={fluidAnimDuration}
               mode={fluidBgMode}
+              paused={!isPlaying}
               softScrim
             />
           )}
@@ -9867,8 +10604,31 @@ export default function App() {
               marginBottom: 12
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}></div>
-            <button className="icon-btn" onClick={closeFullscreen} title="Close (F)">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div className="seg" role="group" aria-label="Fullscreen layout">
+                <button
+                  type="button"
+                  data-active={fullscreenMode === 'normal'}
+                  onClick={() => setFullscreenMode('normal')}
+                  title="Show cover art and lyrics"
+                >
+                  Normal
+                </button>
+                <button
+                  type="button"
+                  data-active={fullscreenMode === 'cover'}
+                  onClick={() => setFullscreenMode('cover')}
+                  title="Show cover art only"
+                >
+                  Cover Only
+                </button>
+              </div>
+            </div>
+            <button
+              className="icon-btn"
+              onClick={closeFullscreen}
+              title="Exit Fullscreen (F / Esc)"
+            >
               <Minimize2 size={19} />
             </button>
           </div>
@@ -9899,25 +10659,12 @@ export default function App() {
                   />
                 </div>
               ) : (
-                <div
-                  key={currentTrack.id}
-                  className="fullscreen-cover-wrap now-playing-enter"
-                  data-slide={trackSlideDir}
-                >
-                  {currentTrack.cover ? (
-                    <img src={currentTrack.cover} alt="" />
-                  ) : (
-                    <div
-                      style={{
-                        display: 'flex',
-                        height: '100%',
-                        alignItems: 'center',
-                        justifyContent: 'center'
-                      }}
-                    >
-                      <Music size={100} opacity={0.3} />
-                    </div>
-                  )}
+                <div className="fullscreen-cover-wrap">
+                  <CrossfadeArt
+                    trackKey={currentTrack.id}
+                    cover={currentTrack.cover}
+                    slideDir={trackSlideDir}
+                  />
                 </div>
               )}
               {fullscreenMode === 'normal' && (
@@ -9987,28 +10734,32 @@ export default function App() {
                   } as React.CSSProperties
                 }
               >
-                <div ref={fullscreenLyricsTrackRef} className="lyrics-track">
-                  {parsedLyrics.map((line, i) => (
-                    <LyricLine
-                      key={i}
-                      line={line}
-                      isActive={isSyncedLyrics && i === activeLyricIndex}
-                      isPast={isSyncedLyrics && i < activeLyricIndex}
-                      lyricAnimation={lyricAnimation}
-                      lyricAlignment={lyricAlignment}
-                      lyricFontSize={lyricFontSize}
-                      lyricLineGap={lyricLineGap}
-                      lyricInactiveBlur={isSyncedLyrics ? lyricInactiveBlur : 0}
-                      lyricDimLevel={isSyncedLyrics ? lyricDimLevel : 0.9}
-                      lyricActiveScale={lyricActiveScale}
-                      lyricUppercase={lyricUppercase}
-                      lyricBracketsSmall={lyricBracketsSmall}
-                      wordSyncMode={lyricWordSync}
-                      wordState={isSyncedLyrics && i === activeLyricIndex ? activeWordState : null}
-                      variant="fullscreen"
-                      onSeek={seek}
-                    />
-                  ))}
+                <div key={currentTrack.id} className="fs-lyrics-enter" data-slide={trackSlideDir}>
+                  <div ref={fullscreenLyricsTrackRef} className="lyrics-track">
+                    {parsedLyrics.map((line, i) => (
+                      <LyricLine
+                        key={i}
+                        line={line}
+                        isActive={isSyncedLyrics && i === activeLyricIndex}
+                        isPast={isSyncedLyrics && i < activeLyricIndex}
+                        lyricAnimation={lyricAnimation}
+                        lyricAlignment={lyricAlignment}
+                        lyricFontSize={lyricFontSize}
+                        lyricLineGap={lyricLineGap}
+                        lyricInactiveBlur={isSyncedLyrics ? lyricInactiveBlur : 0}
+                        lyricDimLevel={isSyncedLyrics ? lyricDimLevel : 0.9}
+                        lyricActiveScale={lyricActiveScale}
+                        lyricUppercase={lyricUppercase}
+                        lyricBracketsSmall={lyricBracketsSmall}
+                        wordSyncMode={lyricWordSync}
+                        wordState={
+                          isSyncedLyrics && i === activeLyricIndex ? activeWordState : null
+                        }
+                        variant="fullscreen"
+                        onSeek={seek}
+                      />
+                    ))}
+                  </div>
                 </div>
               </div>
             )}
@@ -10025,7 +10776,7 @@ export default function App() {
               <button
                 className={`sp-heart-btn ${isCurrentLiked ? 'liked' : ''}`}
                 onClick={() => toggleLikeTrack(currentTrack.id)}
-                title="Like Track"
+                title={isCurrentLiked ? 'Remove from Liked' : 'Like Track'}
               >
                 <MorphHeart liked={isCurrentLiked} size={18} />
               </button>
@@ -10044,17 +10795,25 @@ export default function App() {
                   className="sp-btn-icon"
                   data-active={shuffleOn}
                   onClick={() => setShuffleOn((v) => !v)}
-                  title="Shuffle"
+                  title={shuffleOn ? 'Shuffle: On' : 'Shuffle: Off'}
                 >
                   <MorphShuffle active={shuffleOn} size={16} />
                 </button>
-                <button className="sp-btn-icon" onClick={handlePrev} title="Previous">
+                <button
+                  className="sp-btn-icon"
+                  onClick={handlePrev}
+                  title="Previous Track (Shift+←)"
+                >
                   <SkipBack size={20} />
                 </button>
-                <button className="sp-play-btn" onClick={togglePlay} title="Play/Pause">
+                <button
+                  className="sp-play-btn"
+                  onClick={togglePlay}
+                  title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
+                >
                   <MorphPlayPause playing={isPlaying} size={20} />
                 </button>
-                <button className="sp-btn-icon" onClick={handleNext} title="Next">
+                <button className="sp-btn-icon" onClick={handleNext} title="Next Track (Shift+→)">
                   <SkipForward size={20} />
                 </button>
                 <button
@@ -10063,7 +10822,13 @@ export default function App() {
                   onClick={() =>
                     setRepeatMode((m) => (m === 'off' ? 'all' : m === 'all' ? 'one' : 'off'))
                   }
-                  title={`Repeat: ${repeatMode}`}
+                  title={
+                    repeatMode === 'off'
+                      ? 'Repeat: Off'
+                      : repeatMode === 'all'
+                        ? 'Repeat: All'
+                        : 'Repeat: One'
+                  }
                 >
                   <MorphRepeat mode={repeatMode} size={16} />
                 </button>
@@ -10079,12 +10844,12 @@ export default function App() {
                 >
                   <div className="sp-scrub-bg">
                     <div className="sp-scrub-fill" style={{ transform: `scaleX(${progress})` }} />
-                    <div
-                      className="sp-scrub-thumb-rail"
-                      style={{ transform: `translateX(${progress * 100}%)` }}
-                    >
-                      <div className="sp-scrub-thumb" />
-                    </div>
+                  </div>
+                  <div
+                    className="sp-scrub-thumb-rail"
+                    style={{ transform: `translateX(${progress * 100}%)` }}
+                  >
+                    <div className="sp-scrub-thumb" />
                   </div>
                   {hoverSeekPercent !== null && hoverSeekSecs !== null && (
                     <div
@@ -10112,7 +10877,11 @@ export default function App() {
               </div>
             </div>
             <div className="sp-vol-group">
-              <button className="sp-btn-icon" onClick={toggleMute} title="Mute/Unmute">
+              <button
+                className="sp-btn-icon"
+                onClick={toggleMute}
+                title={isMuted ? 'Unmute (M)' : 'Mute (M)'}
+              >
                 <MorphVolume level={sliderVal} muted={isMuted} size={18} />
               </button>
               <NiceSlider
@@ -10405,12 +11174,48 @@ export default function App() {
                   value={addSearch}
                   onChange={(e) => setAddSearch(e.target.value)}
                 />
+                {addSearch && (
+                  <button
+                    type="button"
+                    className="icon-btn xs"
+                    title="Clear search"
+                    aria-label="Clear search"
+                    onClick={() => setAddSearch('')}
+                  >
+                    <X size={12} />
+                  </button>
+                )}
               </div>
             </div>
             <div style={{ overflowY: 'auto', padding: 10, maxHeight: 420 }}>
               {filteredAddCandidates.length === 0 ? (
-                <div className="pl-empty" style={{ border: 'none', padding: 30 }}>
-                  No matching songs from your library.
+                <div
+                  className="pl-empty"
+                  style={{
+                    border: 'none',
+                    padding: 30,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: 10
+                  }}
+                >
+                  <div>
+                    {library.length === 0
+                      ? 'Your library has no songs yet.'
+                      : addSearch.trim()
+                        ? `No songs matching "${addSearch.trim()}".`
+                        : 'All songs in your library are already in this playlist.'}
+                  </div>
+                  {addSearch.trim() && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-xs"
+                      onClick={() => setAddSearch('')}
+                    >
+                      Clear search
+                    </button>
+                  )}
                 </div>
               ) : (
                 filteredAddCandidates.map((track) => {
@@ -10493,60 +11298,82 @@ export default function App() {
       />
 
       {/* TAG EDITOR MODAL */}
-      <TagEditorModal
-        track={tagEditorTrack}
-        isOpen={!!tagEditorTrack}
-        onClose={() => setTagEditorTrack(null)}
-        onSave={handleSaveTagEdit}
-        onRevealInExplorer={(fp) => window.api?.revealInExplorer && window.api.revealInExplorer(fp)}
-      />
+      {tagEditorTrack && (
+        <Suspense fallback={null}>
+          <TagEditorModal
+            track={tagEditorTrack}
+            isOpen={true}
+            onClose={() => setTagEditorTrack(null)}
+            onSave={handleSaveTagEdit}
+            onRevealInExplorer={(fp) =>
+              window.api?.revealInExplorer && window.api.revealInExplorer(fp)
+            }
+          />
+        </Suspense>
+      )}
 
       {/* MANUAL LYRICS MODAL */}
-      <ManualLyricsModal
-        track={currentTrack}
-        isOpen={isManualLyricsOpen}
-        onClose={() => setIsManualLyricsOpen(false)}
-        onApplyLyrics={(lrc) => {
-          if (currentTrack) persistLyrics(currentTrack, lrc)
-          addToast('Lyrics applied', undefined, 'success')
-        }}
-      />
+      {isManualLyricsOpen && (
+        <Suspense fallback={null}>
+          <ManualLyricsModal
+            track={currentTrack}
+            isOpen={true}
+            onClose={() => setIsManualLyricsOpen(false)}
+            onApplyLyrics={(lrc) => {
+              if (currentTrack) persistLyrics(currentTrack, lrc)
+              addToast('Lyrics applied', undefined, 'success')
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* LIVE LYRICS SHARE CARD MODAL */}
-      <LyricsShareModal
-        isOpen={isLyricsShareOpen}
-        onClose={() => setIsLyricsShareOpen(false)}
-        track={currentTrack}
-        lines={lyricShareLines}
-        activeIndex={activeLyricIndex}
-        addToast={addToast}
-      />
+      {isLyricsShareOpen && (
+        <Suspense fallback={null}>
+          <LyricsShareModal
+            isOpen={true}
+            onClose={() => setIsLyricsShareOpen(false)}
+            track={currentTrack}
+            lines={lyricShareLines}
+            activeIndex={activeLyricIndex}
+            addToast={addToast}
+          />
+        </Suspense>
+      )}
 
       {/* TIMED LYRICS EDITOR MODAL */}
-      <LyricsSyncModal
-        isOpen={isLyricsSyncOpen}
-        onClose={() => setIsLyricsSyncOpen(false)}
-        library={library}
-        initialTrack={currentTrack}
-        appVolume={isMuted ? 0 : sliderVal}
-        onPauseMain={() => {
-          if (isPlaying) void togglePlay()
-        }}
-        onSaveLyrics={(track, lrc) => {
-          persistLyrics(track, lrc)
-          addToast('Timed lyrics saved', undefined, 'success')
-        }}
-      />
+      {isLyricsSyncOpen && (
+        <Suspense fallback={null}>
+          <LyricsSyncModal
+            isOpen={true}
+            onClose={() => setIsLyricsSyncOpen(false)}
+            library={library}
+            initialTrack={currentTrack}
+            appVolume={isMuted ? 0 : sliderVal}
+            onPauseMain={() => {
+              if (isPlaying) void togglePlay()
+            }}
+            onSaveLyrics={(track, lrc) => {
+              persistLyrics(track, lrc)
+              addToast('Timed lyrics saved', undefined, 'success')
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* BATCH LIBRARY REFRESH MODAL */}
-      <LibraryRefreshModal
-        isOpen={isLibraryRefreshOpen}
-        onClose={() => setIsLibraryRefreshOpen(false)}
-        library={library}
-        onFetchLyrics={fetchLyricsFromOnline}
-        onUpdateTrack={handleSaveTagEdit}
-        onToast={addToast}
-      />
+      {isLibraryRefreshOpen && (
+        <Suspense fallback={null}>
+          <LibraryRefreshModal
+            isOpen={true}
+            onClose={() => setIsLibraryRefreshOpen(false)}
+            library={library}
+            onFetchLyrics={fetchLyricsFromOnline}
+            onUpdateTrack={handleSaveTagEdit}
+            onToast={addToast}
+          />
+        </Suspense>
+      )}
 
       {/* ALBUM CONTEXT MENU */}
       {albumContextMenu && (
@@ -10820,41 +11647,49 @@ export default function App() {
       )}
 
       {/* ABOUT OMUS MODAL */}
-      <AboutModal
-        isOpen={isAboutOpen}
-        onClose={() => setIsAboutOpen(false)}
-        openExternal={(url) => window.api?.openExternal && window.api.openExternal(url)}
-        stats={{
-          tracks: library.length,
-          liked: likedTrackIds.length,
-          playlists: playlists.length,
-          themes: customThemes.length
-        }}
-      />
+      {isAboutOpen && (
+        <Suspense fallback={null}>
+          <AboutModal
+            isOpen={true}
+            onClose={() => setIsAboutOpen(false)}
+            openExternal={(url) => window.api?.openExternal && window.api.openExternal(url)}
+            stats={{
+              tracks: library.length,
+              liked: likedTrackIds.length,
+              playlists: playlists.length,
+              themes: customThemes.length
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* THEME CREATOR / EDITOR MODAL */}
-      <ThemeCreatorModal
-        isOpen={themeEditorOpen}
-        initialTheme={editingTheme}
-        activeTheme={currentTheme}
-        onClose={() => {
-          setThemeEditorOpen(false)
-          setEditingTheme(null)
-        }}
-        onSave={(savedTheme) => {
-          const withCss = { ...savedTheme, customCss: savedTheme.customCss || '' }
-          setCustomThemes((prev) => {
-            const exists = prev.some((t) => t.id === withCss.id)
-            return exists
-              ? prev.map((t) => (t.id === withCss.id ? withCss : t))
-              : [...prev, withCss]
-          })
-          setCurrentTheme(withCss)
-          setThemeEditorOpen(false)
-          setEditingTheme(null)
-          addToast('Theme saved', savedTheme.name, 'success')
-        }}
-      />
+      {themeEditorOpen && (
+        <Suspense fallback={null}>
+          <ThemeCreatorModal
+            isOpen={true}
+            initialTheme={editingTheme}
+            activeTheme={currentTheme}
+            onClose={() => {
+              setThemeEditorOpen(false)
+              setEditingTheme(null)
+            }}
+            onSave={(savedTheme) => {
+              const withCss = { ...savedTheme, customCss: savedTheme.customCss || '' }
+              setCustomThemes((prev) => {
+                const exists = prev.some((t) => t.id === withCss.id)
+                return exists
+                  ? prev.map((t) => (t.id === withCss.id ? withCss : t))
+                  : [...prev, withCss]
+              })
+              setCurrentTheme(withCss)
+              setThemeEditorOpen(false)
+              setEditingTheme(null)
+              addToast('Theme saved', savedTheme.name, 'success')
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* AUTO-UPDATE PROGRESS OVERLAY — visible while a new version downloads */}
       {updateStatus &&
@@ -11007,13 +11842,15 @@ export default function App() {
 
       {/* FIRST-RUN ONBOARDING — only shown for brand-new users */}
       {showOnboarding && (
-        <Onboarding
-          currentThemeId={currentTheme.id}
-          onThemeChange={(t) => setCurrentTheme(t)}
-          uiScale={uiScale}
-          onScaleChange={(v) => setUiScale(clampUiScale(v))}
-          onComplete={completeOnboarding}
-        />
+        <Suspense fallback={null}>
+          <Onboarding
+            currentThemeId={currentTheme.id}
+            onThemeChange={(t) => setCurrentTheme(t)}
+            uiScale={uiScale}
+            onScaleChange={(v) => setUiScale(clampUiScale(v))}
+            onComplete={completeOnboarding}
+          />
+        </Suspense>
       )}
       {/* LAUNCH SPLASH — plays smoothly once on open (or on Preview) */}
       {showLaunchSplash && !isMini && (

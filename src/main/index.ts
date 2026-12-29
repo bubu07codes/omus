@@ -309,6 +309,10 @@ function openDatabaseWithRetry(attempts = 3): Database.Database {
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
       const database = new Database(DB_PATH)
+      database.pragma('journal_mode = WAL')
+      database.pragma('synchronous = NORMAL')
+      database.pragma('temp_store = MEMORY')
+      database.pragma('cache_size = -16000')
       initDatabaseSchema(database)
       return database
     } catch (err) {
@@ -2104,7 +2108,10 @@ app.whenReady().then(async () => {
       if (path.resolve(coverFile) !== path.resolve(COVERS_DIR, name)) {
         return new Response('Forbidden', { status: 403 })
       }
-      const data = await fs.readFile(coverFile)
+      const stat = await fs.stat(coverFile)
+      if (!stat.isFile()) {
+        return new Response('Not found', { status: 404 })
+      }
       const ext = path.extname(name).toLowerCase()
       const contentType =
         {
@@ -2117,10 +2124,17 @@ app.whenReady().then(async () => {
           '.tif': 'image/tiff',
           '.avif': 'image/avif'
         }[ext] || 'application/octet-stream'
-      return new Response(data as unknown as BodyInit, {
+      const stream = createReadStream(coverFile)
+      stream.on('error', () => stream.destroy())
+      if ('signal' in request && request.signal) {
+        request.signal.addEventListener('abort', () => stream.destroy(), { once: true })
+      }
+      const body = Readable.toWeb(stream) as unknown as BodyInit
+      return new Response(body, {
         status: 200,
         headers: {
           'Content-Type': contentType,
+          'Content-Length': String(stat.size),
           'Cache-Control': 'public, max-age=31536000, immutable'
         }
       })
@@ -2207,9 +2221,12 @@ app.whenReady().then(async () => {
     initDatabaseSchema(db)
   }
   createWindow()
-  createOrUpdateTray()
-  registerGlobalMediaShortcuts()
-  logInfo(`App started (v${app.getVersion()}, ${process.platform}, userData=${USER_DATA_PATH})`)
+  // Defer non-critical OS integration until after window creation starts loading
+  setImmediate(() => {
+    createOrUpdateTray()
+    registerGlobalMediaShortcuts()
+    logInfo(`App started (v${app.getVersion()}, ${process.platform}, userData=${USER_DATA_PATH})`)
+  })
 
   // Move any legacy inline (base64) covers to disk in the background so large
   // upgraded libraries never ship megabyte-sized covers over IPC.

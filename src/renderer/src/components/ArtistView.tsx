@@ -1,5 +1,15 @@
 import React, { memo, useMemo, useState } from 'react'
-import { ArrowLeft, Disc3, ListPlus, Music, Play, Search, Shuffle } from 'lucide-react'
+import {
+  ArrowLeft,
+  Disc3,
+  ListPlus,
+  MoreVertical,
+  Music,
+  Play,
+  Search,
+  Shuffle,
+  X
+} from 'lucide-react'
 import { MorphHeart, MorphPlayPause } from './MorphIcons'
 import type { Track } from '../types'
 
@@ -114,8 +124,8 @@ export const ArtistView = memo(function ArtistView({
           )}
         </div>
         <div className="home-detail-info">
-          <p className="eyebrow">ARTIST</p>
-          <h1>{artistName}</h1>
+          <div className="home-detail-type">ARTIST</div>
+          <h1 className="home-detail-title">{artistName}</h1>
           <p className="home-detail-sub">
             {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'} · {albums.length}{' '}
             {albums.length === 1 ? 'release' : 'releases'}
@@ -125,22 +135,22 @@ export const ArtistView = memo(function ArtistView({
             <div className="home-detail-actions">
               <button
                 type="button"
-                className="btn btn-primary btn-sm"
+                className="play-lg"
+                title={isPlayingArtist && isPlaying ? 'Pause' : 'Play All'}
                 onClick={() => {
                   if (isPlayingArtist) onTogglePlay()
                   else onPlayAll(tracks)
                 }}
               >
                 {isPlayingArtist ? (
-                  <MorphPlayPause playing={isPlaying} size={14} />
+                  <MorphPlayPause playing={isPlaying} size={22} />
                 ) : (
-                  <Play size={14} fill="currentColor" style={{ marginLeft: 1 }} />
+                  <Play size={22} style={{ marginLeft: 3 }} />
                 )}
-                {isPlayingArtist && isPlaying ? 'Pause' : 'Play'}
               </button>
               <button
                 type="button"
-                className="btn btn-ghost btn-sm"
+                className="btn btn-ghost btn-pill"
                 onClick={() => onShuffleAll(tracks)}
               >
                 <Shuffle size={14} />
@@ -207,16 +217,59 @@ export const ArtistView = memo(function ArtistView({
                 placeholder="Filter tracks..."
                 value={filterQuery}
                 onChange={(e) => setFilterQuery(e.target.value)}
+                style={filterQuery ? { paddingRight: 28 } : undefined}
               />
+              {filterQuery && (
+                <button
+                  type="button"
+                  className="icon-btn xs"
+                  title="Clear filter"
+                  aria-label="Clear filter"
+                  onClick={() => setFilterQuery('')}
+                  style={{
+                    position: 'absolute',
+                    right: 6,
+                    top: '50%',
+                    transform: 'translateY(-50%)'
+                  }}
+                >
+                  <X size={12} />
+                </button>
+              )}
             </div>
           )}
         </div>
 
         {filteredTracks.length === 0 ? (
-          <div style={{ fontSize: 13, color: 'var(--text-secondary)', padding: '16px 0' }}>
-            {tracks.length === 0
-              ? `No local tracks found for ${artistName}.`
-              : `No tracks matching "${filterQuery}".`}
+          <div
+            style={{
+              fontSize: 13,
+              color: 'var(--text-secondary)',
+              padding: '16px 0',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              flexWrap: 'wrap'
+            }}
+          >
+            <span>
+              {tracks.length === 0
+                ? `No local tracks found for ${artistName}.`
+                : `No tracks matching "${filterQuery}".`}
+            </span>
+            {tracks.length === 0 ? (
+              <button type="button" className="btn btn-ghost btn-xs" onClick={onBack}>
+                Go back
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-secondary btn-xs"
+                onClick={() => setFilterQuery('')}
+              >
+                Clear filter
+              </button>
+            )}
           </div>
         ) : (
           <div className="home-detail-list">
@@ -270,6 +323,17 @@ export const ArtistView = memo(function ArtistView({
                     >
                       <MorphHeart liked={liked} size={14} />
                     </button>
+                    {onTrackContextMenu && (
+                      <button
+                        type="button"
+                        className="artist-row-icon-btn"
+                        title="More options"
+                        aria-label="More options"
+                        onClick={(e) => onTrackContextMenu(e, t)}
+                      >
+                        <MoreVertical size={14} />
+                      </button>
+                    )}
                   </span>
                   <span className="tile-row-time">{formatTime(t.duration)}</span>
                 </div>

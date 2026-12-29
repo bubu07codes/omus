@@ -47,6 +47,7 @@ export interface GlobalSearchProps {
   onOpenArtist: (name: string) => void
   onOpenPlaylist: (id: string) => void
   onSearchLibrary: (q: string) => void
+  onSearchDiscover?: (q: string) => void
 }
 
 export const GlobalSearch = memo(function GlobalSearch({
@@ -56,7 +57,8 @@ export const GlobalSearch = memo(function GlobalSearch({
   onOpenAlbum,
   onOpenArtist,
   onOpenPlaylist,
-  onSearchLibrary
+  onSearchLibrary,
+  onSearchDiscover
 }: GlobalSearchProps): React.ReactElement {
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
@@ -319,15 +321,33 @@ export const GlobalSearch = memo(function GlobalSearch({
             </div>
           ))}
           {flatItems.length === 0 && <div className="gs-empty">No matches for “{query}”</div>}
-          <button
-            type="button"
-            className="gs-footer btn btn-ghost btn-sm"
-            onClick={runSearchLibrary}
-          >
-            <Search size={12} />
-            Search library for “{query.trim()}”
-            <ArrowRight size={12} />
-          </button>
+          {flatItems.length === 0 && onSearchDiscover ? (
+            <button
+              type="button"
+              className="gs-footer btn btn-ghost btn-sm"
+              onClick={() => {
+                const q = query.trim()
+                if (!q) return
+                onSearchDiscover(q)
+                setQuery('')
+                setOpen(false)
+              }}
+            >
+              <Search size={12} />
+              Search Discover for “{query.trim()}”
+              <ArrowRight size={12} />
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="gs-footer btn btn-ghost btn-sm"
+              onClick={runSearchLibrary}
+            >
+              <Search size={12} />
+              Search library for “{query.trim()}”
+              <ArrowRight size={12} />
+            </button>
+          )}
         </div>
       )}
     </div>

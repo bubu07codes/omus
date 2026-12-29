@@ -1,7 +1,7 @@
 import { memo } from 'react'
 import type { MouseEvent } from 'react'
 import { Track } from '../types'
-import { Edit3, Trash2, Music, ChevronUp, ChevronDown, GripVertical, X } from 'lucide-react'
+import { Edit3, MoreVertical, Music, ChevronUp, ChevronDown, GripVertical, X } from 'lucide-react'
 
 // Mirrors the app's formatTime helper for row-level display (stable module fn so
 // rows can be memoized without re-creating closures every render).
@@ -15,7 +15,7 @@ const formatTime = (secs: number): string => {
 interface RowCallbacks {
   onLoad: (index: number, list: Track[]) => void
   onContextMenu: (e: MouseEvent, track: Track, list: Track[], index: number) => void
-  onDelete: (trackId: string, e?: MouseEvent) => void
+  onDelete?: (trackId: string, e?: MouseEvent) => void
   onOpenArtist?: (artistName: string) => void
   onOpenAlbum?: (albumName: string) => void
 }
@@ -40,7 +40,6 @@ export const LibraryTableRow = memo(function LibraryTableRow({
   onLoad,
   onContextMenu,
   onTagEdit,
-  onDelete,
   onOpenArtist,
   onOpenAlbum
 }: LibraryTableRowProps) {
@@ -109,11 +108,14 @@ export const LibraryTableRow = memo(function LibraryTableRow({
       <td>
         <button
           className="row-action icon-btn xs"
-          title="Delete track"
-          aria-label="Delete track"
-          onClick={(e) => onDelete(track.id, e)}
+          title="More options"
+          aria-label="More options"
+          onClick={(e) => {
+            e.stopPropagation()
+            onContextMenu(e, track, list, index)
+          }}
         >
-          <Trash2 size={13} />
+          <MoreVertical size={13} />
         </button>
       </td>
     </tr>
@@ -133,7 +135,6 @@ export const LibraryCardRow = memo(function LibraryCardRow({
   list,
   onLoad,
   onContextMenu,
-  onDelete,
   onOpenArtist
 }: LibraryCardRowProps) {
   return (
@@ -142,8 +143,17 @@ export const LibraryCardRow = memo(function LibraryCardRow({
       onClick={() => onLoad(index, list)}
       onContextMenu={(e) => onContextMenu(e, track, list, index)}
     >
-      <button className="card-x" title="Delete" onClick={(e) => onDelete(track.id, e)}>
-        <Trash2 size={12} />
+      <button
+        type="button"
+        className="card-x"
+        title="More options"
+        aria-label="More options"
+        onClick={(e) => {
+          e.stopPropagation()
+          onContextMenu(e, track, list, index)
+        }}
+      >
+        <MoreVertical size={12} />
       </button>
       <div className="art">
         {track.cover ? (
@@ -289,6 +299,7 @@ interface QueueCardProps {
   onContextMenu: (e: MouseEvent, track: Track, index: number) => void
   onMove: (index: number, direction: 'up' | 'down') => void
   onRemove: (index: number) => void
+  onOpenArtist?: (artistName: string) => void
   onDragStart?: (index: number) => void
   onDragOver?: (index: number) => void
   onDrop?: (index: number) => void
@@ -307,6 +318,7 @@ export const QueueCard = memo(function QueueCard({
   onContextMenu,
   onMove,
   onRemove,
+  onOpenArtist,
   onDragStart,
   onDragOver,
   onDrop,
@@ -365,7 +377,17 @@ export const QueueCard = memo(function QueueCard({
               textOverflow: 'ellipsis'
             }}
           >
-            {track.artist || 'Unknown Artist'}
+            <span
+              className={track.artist && onOpenArtist ? 'artist-link' : undefined}
+              onClick={(e) => {
+                if (track.artist && onOpenArtist) {
+                  e.stopPropagation()
+                  onOpenArtist(track.artist)
+                }
+              }}
+            >
+              {track.artist || 'Unknown Artist'}
+            </span>
           </div>
         </div>
         <div style={{ fontSize: 11, color: 'var(--text-secondary)', paddingRight: 10 }}>

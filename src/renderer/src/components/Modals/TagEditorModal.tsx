@@ -133,8 +133,13 @@ export function TagEditorModal({
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal" style={{ maxWidth: 680 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <h3 style={{ margin: 0, fontSize: 16, fontWeight: 900 }}>Edit Track</h3>
-          <button className="btn-plain" onClick={onClose}>
+          <div>
+            <h3 style={{ margin: 0, fontSize: 16, fontWeight: 900 }}>Edit Track</h3>
+            <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>
+              Edit song info, cover art, and lyrics.
+            </div>
+          </div>
+          <button className="btn-plain" onClick={onClose} title="Close (Esc)">
             <X size={16} />
           </button>
         </div>
@@ -168,11 +173,17 @@ export function TagEditorModal({
                 )}
               </div>
               <button className="btn btn-ghost btn-sm" onClick={handleSelectCover}>
-                <ImagePlus size={13} /> Change Cover
+                <ImagePlus size={13} /> Upload Image
               </button>
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
+                data-active={showCoverSearch}
+                style={
+                  showCoverSearch
+                    ? { borderColor: 'var(--accent)', color: 'var(--accent)' }
+                    : undefined
+                }
                 onClick={() => {
                   const next = !showCoverSearch
                   setShowCoverSearch(next)
@@ -185,7 +196,7 @@ export function TagEditorModal({
                   }
                 }}
               >
-                <Search size={13} /> Search Cover
+                <Search size={13} /> Search Online
               </button>
               {cover && (
                 <button
@@ -315,76 +326,90 @@ export function TagEditorModal({
                   ))}
                 </div>
               ) : coverResults.length > 0 ? (
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-                    gap: 10,
-                    maxHeight: 220,
-                    overflowY: 'auto'
-                  }}
-                >
-                  {coverResults.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      disabled={isApplyingCover}
-                      title={`${item.album || item.title} — ${item.artist}`}
-                      onClick={async () => {
-                        if (!item.artworkUrl) return
-                        setIsApplyingCover(true)
-                        setErrorMsg('')
-                        try {
-                          const dataUrl = await fetchImageAsDataUrl(item.artworkUrl)
-                          if (dataUrl) {
-                            setCover(dataUrl)
-                            if (!artist.trim() && item.artist) setArtist(item.artist)
-                            if (!album.trim() && item.album) setAlbum(item.album)
-                            setShowCoverSearch(false)
-                          } else {
-                            setErrorMsg('Failed to download the selected cover.')
-                          }
-                        } catch {
-                          setErrorMsg('Failed to download the selected cover.')
-                        } finally {
-                          setIsApplyingCover(false)
-                        }
-                      }}
+                <>
+                  {isApplyingCover && (
+                    <div
                       style={{
-                        border: '1px solid rgba(128,128,128,0.2)',
-                        borderRadius: 10,
-                        overflow: 'hidden',
-                        background: 'var(--card-bg)',
-                        cursor: 'pointer',
-                        padding: 0,
-                        textAlign: 'left'
+                        fontSize: 11.5,
+                        color: 'var(--accent)',
+                        fontWeight: 700,
+                        marginBottom: 8
                       }}
                     >
-                      <img
-                        src={item.artworkUrl}
-                        alt=""
-                        style={{
-                          width: '100%',
-                          aspectRatio: '1 / 1',
-                          objectFit: 'cover',
-                          display: 'block'
+                      Downloading cover image...
+                    </div>
+                  )}
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                      gap: 10,
+                      maxHeight: 220,
+                      overflowY: 'auto'
+                    }}
+                  >
+                    {coverResults.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        disabled={isApplyingCover}
+                        title={`${item.album || item.title} — ${item.artist}`}
+                        onClick={async () => {
+                          if (!item.artworkUrl) return
+                          setIsApplyingCover(true)
+                          setErrorMsg('')
+                          try {
+                            const dataUrl = await fetchImageAsDataUrl(item.artworkUrl)
+                            if (dataUrl) {
+                              setCover(dataUrl)
+                              if (!artist.trim() && item.artist) setArtist(item.artist)
+                              if (!album.trim() && item.album) setAlbum(item.album)
+                              setShowCoverSearch(false)
+                            } else {
+                              setErrorMsg('Failed to download the selected cover.')
+                            }
+                          } catch {
+                            setErrorMsg('Failed to download the selected cover.')
+                          } finally {
+                            setIsApplyingCover(false)
+                          }
                         }}
-                      />
-                      <div
                         style={{
-                          padding: '5px 7px',
-                          fontSize: 10.5,
-                          fontWeight: 700,
-                          whiteSpace: 'nowrap',
+                          border: '1px solid rgba(128,128,128,0.2)',
+                          borderRadius: 10,
                           overflow: 'hidden',
-                          textOverflow: 'ellipsis'
+                          background: 'var(--card-bg)',
+                          cursor: 'pointer',
+                          padding: 0,
+                          textAlign: 'left'
                         }}
                       >
-                        {item.album || item.title}
-                      </div>
-                    </button>
-                  ))}
-                </div>
+                        <img
+                          src={item.artworkUrl}
+                          alt=""
+                          style={{
+                            width: '100%',
+                            aspectRatio: '1 / 1',
+                            objectFit: 'cover',
+                            display: 'block'
+                          }}
+                        />
+                        <div
+                          style={{
+                            padding: '5px 7px',
+                            fontSize: 10.5,
+                            fontWeight: 700,
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis'
+                          }}
+                        >
+                          {item.album || item.title}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </>
               ) : (
                 <div
                   style={{
@@ -422,19 +447,24 @@ export function TagEditorModal({
             </button>
 
             {isLyricsExpanded && (
-              <textarea
-                className="field"
-                style={{
-                  height: 120,
-                  marginTop: 8,
-                  fontFamily: 'ui-monospace, monospace',
-                  fontSize: 11,
-                  resize: 'vertical'
-                }}
-                placeholder="[00:12.34] Lyrics line here..."
-                value={lyrics}
-                onChange={(e) => setLyrics(e.target.value)}
-              />
+              <>
+                <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 4 }}>
+                  Supports plain text or timed [mm:ss.xx] lyrics.
+                </div>
+                <textarea
+                  className="field"
+                  style={{
+                    height: 120,
+                    marginTop: 8,
+                    fontFamily: 'ui-monospace, monospace',
+                    fontSize: 11,
+                    resize: 'vertical'
+                  }}
+                  placeholder="[00:12.34] Lyrics line here..."
+                  value={lyrics}
+                  onChange={(e) => setLyrics(e.target.value)}
+                />
+              </>
             )}
           </div>
 
@@ -465,7 +495,7 @@ export function TagEditorModal({
               }}
               title={track.filepath}
             >
-              Path: {track.filepath}
+              File: {track.filepath}
             </span>
             {onRevealInExplorer && (
               <button
@@ -490,7 +520,7 @@ export function TagEditorModal({
             Cancel
           </button>
           <button className="btn btn-primary" disabled={isSaving} onClick={handleSave}>
-            <Check size={14} /> Save Changes
+            <Check size={14} /> {isSaving ? 'Saving...' : 'Save Changes'}
           </button>
         </div>
       </div>

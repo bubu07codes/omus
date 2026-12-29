@@ -95,6 +95,7 @@ export const QueueList = memo(function QueueList({
             onContextMenu={handleCardContextMenu}
             onMove={handleCardMove}
             onRemove={onRemove}
+            onOpenArtist={onOpenArtist}
             onDragStart={setDragIdx}
             onDragOver={setOverIdx}
             onDrop={handleDropOn}

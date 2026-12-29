@@ -5,7 +5,8 @@ import {
   Home,
   Library,
   ListMusic,
-  Download,
+  ListOrdered,
+  Compass,
   Mic2,
   Settings,
   Disc3,
@@ -46,14 +47,14 @@ function TabIcon({ view }: { view: AppView }): React.ReactElement {
     case 'playlists':
       return <ListMusic size={13} />
     case 'discover':
-      return <Download size={13} />
+      return <Compass size={13} />
     case 'lyrics':
       return <Mic2 size={13} />
     case 'settings':
       return <Settings size={13} />
     case 'queue':
     default:
-      return <ListMusic size={13} />
+      return <ListOrdered size={13} />
   }
 }
 
@@ -152,8 +153,8 @@ export const WorkspaceTabs = memo(function WorkspaceTabs({
             className="ws-dock-chip"
             data-active={dockOpen && dockPanel === 'nowplaying'}
             onClick={() => onToggleDock('nowplaying')}
-            title="Now Playing"
-            aria-label="Now Playing"
+            title="Side panel: Now Playing"
+            aria-label="Side panel: Now Playing"
           >
             <Disc3 size={14} />
           </button>
@@ -162,18 +163,18 @@ export const WorkspaceTabs = memo(function WorkspaceTabs({
             className="ws-dock-chip"
             data-active={dockOpen && dockPanel === 'queue'}
             onClick={() => onToggleDock('queue')}
-            title="Up Next queue"
-            aria-label="Up Next queue"
+            title="Side panel: Up Next"
+            aria-label="Side panel: Up Next"
           >
-            <ListMusic size={14} />
+            <ListOrdered size={14} />
           </button>
           <button
             type="button"
             className="ws-dock-chip"
             data-active={dockOpen && dockPanel === 'lyrics'}
             onClick={() => onToggleDock('lyrics')}
-            title="Lyrics"
-            aria-label="Lyrics"
+            title="Side panel: Lyrics"
+            aria-label="Side panel: Lyrics"
           >
             <Mic2 size={14} />
           </button>
@@ -182,12 +183,22 @@ export const WorkspaceTabs = memo(function WorkspaceTabs({
             className="ws-dock-chip"
             data-active={dockOpen && dockPanel === 'liked'}
             onClick={() => onToggleDock('liked')}
-            title="Liked Songs"
-            aria-label="Liked Songs"
+            title="Side panel: Liked Songs"
+            aria-label="Side panel: Liked Songs"
           >
             <Heart size={14} />
           </button>
         </div>
+        <span
+          aria-hidden="true"
+          style={{
+            width: 1,
+            height: 16,
+            background: 'var(--border)',
+            margin: '0 2px',
+            flexShrink: 0
+          }}
+        />
         <button
           type="button"
           className="ws-dock-toggle"

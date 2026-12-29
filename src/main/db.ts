@@ -38,6 +38,8 @@ export function initDatabaseSchema(db: Database.Database): void {
       added_at INTEGER,
       PRIMARY KEY (playlist_id, track_id)
     );
+    CREATE INDEX IF NOT EXISTS idx_tracks_added_at ON tracks(added_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_playlist_tracks_track_id ON playlist_tracks(track_id);
   `)
 
   // Migrations for existing databases

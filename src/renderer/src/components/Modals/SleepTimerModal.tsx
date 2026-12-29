@@ -40,15 +40,23 @@ export function SleepTimerModal({
     return `${mins}:${secs.toString().padStart(2, '0')}`
   }
 
+  const parsedCustom = parseInt(customMinutes, 10)
+  const isCustomValid = Number.isFinite(parsedCustom) && parsedCustom >= 1 && parsedCustom <= 360
+
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <Moon size={18} color="var(--accent)" />
-            <h3 style={{ margin: 0, fontSize: 16, fontWeight: 900 }}>Sleep Timer</h3>
+            <div>
+              <h3 style={{ margin: 0, fontSize: 16, fontWeight: 900 }}>Sleep Timer</h3>
+              <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 1 }}>
+                Automatically pause playback after a timer or current track.
+              </div>
+            </div>
           </div>
-          <button className="btn-plain" onClick={onClose}>
+          <button className="btn-plain" onClick={onClose} title="Close (Esc)">
             <X size={16} />
           </button>
         </div>
@@ -82,18 +90,39 @@ export function SleepTimerModal({
                   ? 'End of Song'
                   : formatRemaining(sleepTimer.remainingSeconds)}
               </div>
-              <button
-                className="btn btn-ghost btn-sm"
-                onClick={() => {
-                  onCancelTimer()
-                  onClose()
-                }}
-              >
+              <button className="btn btn-ghost btn-sm" onClick={onCancelTimer}>
                 Cancel Sleep Timer
               </button>
             </div>
           ) : (
             <>
+              <div
+                className="settings-row"
+                style={{
+                  padding: '8px 12px',
+                  border: '1px solid var(--hairline)',
+                  borderRadius: 10,
+                  marginBottom: 18,
+                  background: 'var(--glass-bg)'
+                }}
+              >
+                <div className="settings-row-text">
+                  <div className="settings-row-title">Gentle Fade-Out</div>
+                  <div className="settings-row-desc">Fade volume smoothly before stopping.</div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={fadeVolume}
+                  className="switch-label"
+                  onClick={() => setFadeVolume((v) => !v)}
+                >
+                  <span className="switch-track" data-active={fadeVolume}>
+                    <span className="switch-knob" />
+                  </span>
+                </button>
+              </div>
+
               <label className="lbl-caps" style={{ marginBottom: 10 }}>
                 Quick Presets
               </label>
@@ -131,7 +160,7 @@ export function SleepTimerModal({
               <label className="lbl-caps" style={{ marginBottom: 6 }}>
                 Custom Duration (Minutes)
               </label>
-              <div style={{ display: 'flex', gap: 10, marginBottom: 20 }}>
+              <div style={{ display: 'flex', gap: 10, marginBottom: isCustomValid ? 6 : 4 }}>
                 <input
                   type="number"
                   min="1"
@@ -143,9 +172,8 @@ export function SleepTimerModal({
                     if (e.key === 'Enter') {
                       e.preventDefault()
                       e.stopPropagation()
-                      const mins = parseInt(customMinutes, 10)
-                      if (Number.isFinite(mins) && mins >= 1 && mins <= 360) {
-                        onStartTimer(mins, 'duration', fadeVolume)
+                      if (isCustomValid) {
+                        onStartTimer(parsedCustom, 'duration', fadeVolume)
                         onClose()
                       }
                     }
@@ -154,15 +182,10 @@ export function SleepTimerModal({
                 />
                 <button
                   className="btn btn-primary btn-sm"
-                  disabled={
-                    !Number.isFinite(parseInt(customMinutes, 10)) ||
-                    parseInt(customMinutes, 10) < 1 ||
-                    parseInt(customMinutes, 10) > 360
-                  }
+                  disabled={!isCustomValid}
                   onClick={() => {
-                    const mins = parseInt(customMinutes, 10)
-                    if (Number.isFinite(mins) && mins >= 1 && mins <= 360) {
-                      onStartTimer(mins, 'duration', fadeVolume)
+                    if (isCustomValid) {
+                      onStartTimer(parsedCustom, 'duration', fadeVolume)
                       onClose()
                     }
                   }}
@@ -170,24 +193,11 @@ export function SleepTimerModal({
                   Start
                 </button>
               </div>
-
-              <div className="settings-row" style={{ padding: '6px 0', border: 'none' }}>
-                <div className="settings-row-text">
-                  <div className="settings-row-title">Gentle Fade-Out</div>
-                  <div className="settings-row-desc">Fade volume smoothly before stopping.</div>
+              {!isCustomValid && (
+                <div style={{ fontSize: 11, color: '#f87171', fontWeight: 600 }}>
+                  Enter a number between 1 and 360 minutes.
                 </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={fadeVolume}
-                  className="switch-label"
-                  onClick={() => setFadeVolume((v) => !v)}
-                >
-                  <span className="switch-track" data-active={fadeVolume}>
-                    <span className="switch-knob" />
-                  </span>
-                </button>
-              </div>
+              )}
             </>
           )}
         </div>

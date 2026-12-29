@@ -166,7 +166,7 @@ export function installSlidingIndicators(): () => void {
         }
       }
       if (r.type === 'attributes' && r.target instanceof Element) {
-        if (r.target.closest(INDICATOR_SCOPE) || r.target.querySelector(INDICATOR_SCOPE)) {
+        if (r.target.closest(INDICATOR_SCOPE)) {
           scheduleUpdate()
           return
         }

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { CheckCircle2, AlertCircle, Info, X } from 'lucide-react'
 import { ToastMessage } from '../../types'
 
@@ -7,7 +8,17 @@ interface ToastContainerProps {
 }
 
 export function ToastContainer({ toasts, onRemove }: ToastContainerProps) {
+  const [leavingIds, setLeavingIds] = useState<string[]>([])
+
   if (toasts.length === 0) return null
+
+  const dismiss = (id: string): void => {
+    setLeavingIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
+    window.setTimeout(() => {
+      setLeavingIds((prev) => prev.filter((item) => item !== id))
+      onRemove(id)
+    }, 170)
+  }
 
   return (
     <div
@@ -28,22 +39,7 @@ export function ToastContainer({ toasts, onRemove }: ToastContainerProps) {
       {toasts.map((toast) => (
         <div
           key={toast.id}
-          style={{
-            pointerEvents: 'auto',
-            background: 'color-mix(in srgb, var(--card-bg) 87%, transparent)',
-            border: '1px solid color-mix(in srgb, var(--text-primary) 14%, transparent)',
-            boxShadow: '0 12px 32px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255,255,255,0.06)',
-            borderRadius: 12,
-            padding: '12px 16px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 12,
-            minWidth: 260,
-            maxWidth: 380,
-            backdropFilter: 'blur(20px)',
-            animation: 'fadeInSlide 0.25s cubic-bezier(0.16, 1, 0.3, 1)',
-            color: 'var(--text-primary)'
-          }}
+          className={`toast-item${leavingIds.includes(toast.id) ? ' is-leaving' : ''}`}
         >
           {toast.type === 'success' && (
             <CheckCircle2 size={18} color="#22c55e" style={{ flexShrink: 0 }} />
@@ -66,7 +62,7 @@ export function ToastContainer({ toasts, onRemove }: ToastContainerProps) {
 
           <button
             className="btn-plain"
-            onClick={() => onRemove(toast.id)}
+            onClick={() => dismiss(toast.id)}
             aria-label="Dismiss notification"
             style={{ padding: 4, opacity: 0.7 }}
           >

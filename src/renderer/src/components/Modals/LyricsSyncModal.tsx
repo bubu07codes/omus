@@ -84,6 +84,8 @@ export function LyricsSyncModal({
   const [playbackRate, setPlaybackRate] = useState<0.75 | 1>(1)
   const [activeLineIdx, setActiveLineIdx] = useState(0)
   const [timestamps, setTimestamps] = useState<(number | null)[]>([])
+  const [confirmRestart, setConfirmRestart] = useState(false)
+  const [autoSpacedCount, setAutoSpacedCount] = useState(0)
 
   // Review step state
   const [generatedLrc, setGeneratedLrc] = useState('')
@@ -100,6 +102,8 @@ export function LyricsSyncModal({
     setFetchNote('')
     setActiveLineIdx(0)
     setTimestamps([])
+    setConfirmRestart(false)
+    setAutoSpacedCount(0)
     setGeneratedLrc('')
     setCurrentTime(0)
     setDuration(0)
@@ -191,10 +195,16 @@ export function LyricsSyncModal({
   const finishRecording = useCallback(
     (finalStamps: (number | null)[]) => {
       stopAudio()
+      const unstamped = Math.max(
+        0,
+        lines.length - finalStamps.filter((t) => typeof t === 'number' && Number.isFinite(t)).length
+      )
+      setAutoSpacedCount(unstamped)
+      setConfirmRestart(false)
       setGeneratedLrc(buildLrcFromTimestamps(finalStamps))
       setStep('review')
     },
-    [buildLrcFromTimestamps, stopAudio]
+    [buildLrcFromTimestamps, lines.length, stopAudio]
   )
 
   const handleStampLine = useCallback(() => {
@@ -359,13 +369,20 @@ export function LyricsSyncModal({
         if (!hasRecordedProgress) handleClose()
       }}
     >
-      <div className="modal" style={{ maxWidth: 740 }} onClick={(e) => e.stopPropagation()}>
+      <div className="modal sync-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <Clock size={18} color="var(--accent)" />
-            <h3 style={{ margin: 0, fontSize: 16, fontWeight: 900 }}>Timed Lyrics Editor</h3>
+            <div>
+              <h3 style={{ margin: 0, fontSize: 16, fontWeight: 900 }}>Timing Studio</h3>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 1 }}>
+                {selectedTrack
+                  ? `${selectedTrack.title}${selectedTrack.artist ? ` · ${selectedTrack.artist}` : ''}`
+                  : 'Sync lyrics line by line as the track plays.'}
+              </div>
+            </div>
           </div>
-          <button className="btn-plain" onClick={handleClose} title="Close">
+          <button className="btn-plain" onClick={handleClose} title="Close (Esc)">
             <X size={16} />
           </button>
         </div>
@@ -387,20 +404,10 @@ export function LyricsSyncModal({
         />
 
         {/* Stepper bar */}
-        <div
-          style={{
-            padding: '12px 24px',
-            borderBottom: '1px solid rgba(128,128,128,0.12)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-            flexWrap: 'wrap'
-          }}
-        >
+        <div className="sync-stepper">
           <div className="seg">
             <button data-active={step === 'setup'} onClick={() => setStep('setup')}>
-              1. Pick & Paste
+              1. Prepare
             </button>
             <button
               data-active={step === 'record'}
@@ -414,44 +421,27 @@ export function LyricsSyncModal({
               disabled={!generatedLrc.trim()}
               onClick={() => setStep('review')}
             >
-              3. Save & Export
+              3. Save &amp; Export
             </button>
           </div>
-          {selectedTrack && (
-            <div style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 600 }}>
-              {selectedTrack.title}
-              {selectedTrack.artist ? ` · ${selectedTrack.artist}` : ''}
-            </div>
-          )}
         </div>
 
-        <div style={{ padding: 24, maxHeight: '68vh', overflowY: 'auto' }}>
+        <div className="sync-body">
           {/* STEP 1: SETUP */}
           {step === 'setup' && (
             <>
               {/* Song selector */}
-              <div style={{ marginBottom: 16 }}>
+              <div>
                 <label className="lbl-caps" style={{ marginBottom: 6 }}>
-                  Song from your library
+                  Track
                 </label>
                 {selectedTrack ? (
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 12,
-                      padding: '10px 14px',
-                      borderRadius: 12,
-                      background: 'rgba(128,128,128,0.08)',
-                      border: '1px solid rgba(128,128,128,0.14)'
-                    }}
-                  >
+                  <div className="sync-card">
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
                       <div
                         style={{
-                          width: 36,
-                          height: 36,
+                          width: 40,
+                          height: 40,
                           borderRadius: 8,
                           overflow: 'hidden',
                           background: 'rgba(128,128,128,0.16)',
@@ -468,14 +458,14 @@ export function LyricsSyncModal({
                             style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                           />
                         ) : (
-                          <Music size={15} />
+                          <Music size={16} />
                         )}
                       </div>
                       <div style={{ minWidth: 0 }}>
                         <div
                           style={{
                             fontWeight: 800,
-                            fontSize: 13,
+                            fontSize: 13.5,
                             whiteSpace: 'nowrap',
                             overflow: 'hidden',
                             textOverflow: 'ellipsis'
@@ -483,19 +473,19 @@ export function LyricsSyncModal({
                         >
                           {selectedTrack.title}
                         </div>
-                        <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                        <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                           {selectedTrack.artist || 'Unknown Artist'} ·{' '}
                           {hasTimedTags(selectedTrack.lyrics)
-                            ? 'Already timed (loaded plain text to re-time)'
+                            ? 'Already timed (plain text loaded)'
                             : selectedTrack.lyrics?.trim()
-                              ? 'Plain text lyrics loaded'
+                              ? 'Plain text loaded'
                               : 'No saved lyrics'}
                         </div>
                       </div>
                     </div>
                     <button
                       type="button"
-                      className="btn btn-secondary btn-xs"
+                      className="btn btn-ghost btn-sm btn-morph"
                       onClick={() => setShowPicker((v) => !v)}
                     >
                       {showPicker ? 'Hide list' : 'Change song'}
@@ -507,150 +497,136 @@ export function LyricsSyncModal({
                   </div>
                 )}
 
-                {showPicker && library.length > 0 && (
-                  <div
-                    style={{
-                      marginTop: 8,
-                      padding: 10,
-                      borderRadius: 12,
-                      background: 'rgba(0,0,0,0.22)',
-                      border: '1px solid rgba(128,128,128,0.16)'
-                    }}
-                  >
-                    <div className="search-pill" style={{ maxWidth: 'none', marginBottom: 8 }}>
-                      <Search size={13} />
-                      <input
-                        type="text"
-                        placeholder="Search your library..."
-                        value={trackSearch}
-                        onChange={(e) => setTrackSearch(e.target.value)}
-                      />
-                    </div>
-                    <div
-                      style={{
-                        maxHeight: 180,
-                        overflowY: 'auto',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 4
-                      }}
-                    >
-                      {filteredLibrary.map((t) => (
-                        <button
-                          key={t.id}
-                          type="button"
-                          className="pl-track"
-                          style={{
-                            padding: '8px 10px',
-                            borderRadius: 8,
-                            border: 'none',
-                            textAlign: 'left',
-                            width: '100%',
-                            background:
-                              t.id === selectedTrack?.id
-                                ? 'color-mix(in srgb, var(--accent) 18%, transparent)'
-                                : 'transparent'
-                          }}
-                          onClick={() => handleSelectTrack(t)}
-                        >
-                          <div style={{ minWidth: 0, flex: 1 }}>
-                            <div style={{ fontWeight: 700, fontSize: 12.5 }}>{t.title}</div>
-                            <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-                              {t.artist || 'Unknown Artist'}
-                            </div>
-                          </div>
-                          <span
+                <div className="omus-collapse" data-open={showPicker && library.length > 0}>
+                  <div className="omus-collapse-inner">
+                    <div className="sync-picker-box">
+                      <div className="search-pill" style={{ maxWidth: 'none', marginBottom: 8 }}>
+                        <Search size={13} />
+                        <input
+                          type="text"
+                          placeholder="Search your library..."
+                          value={trackSearch}
+                          onChange={(e) => setTrackSearch(e.target.value)}
+                        />
+                      </div>
+                      <div
+                        style={{
+                          maxHeight: 180,
+                          overflowY: 'auto',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 4
+                        }}
+                      >
+                        {filteredLibrary.map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            className="pl-track"
                             style={{
-                              fontSize: 10,
-                              fontWeight: 700,
-                              color: hasTimedTags(t.lyrics)
-                                ? '#22c55e'
-                                : t.lyrics?.trim()
-                                  ? 'var(--accent)'
-                                  : 'var(--text-secondary)'
+                              padding: '8px 10px',
+                              borderRadius: 8,
+                              border: 'none',
+                              textAlign: 'left',
+                              width: '100%',
+                              background:
+                                t.id === selectedTrack?.id
+                                  ? 'color-mix(in srgb, var(--accent) 14%, transparent)'
+                                  : 'transparent'
                             }}
+                            onClick={() => handleSelectTrack(t)}
                           >
-                            {hasTimedTags(t.lyrics)
-                              ? 'Timed'
-                              : t.lyrics?.trim()
-                                ? 'Unsynced'
-                                : 'Empty'}
-                          </span>
-                        </button>
-                      ))}
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <div style={{ fontWeight: 700, fontSize: 12.5 }}>{t.title}</div>
+                              <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                                {t.artist || 'Unknown Artist'}
+                              </div>
+                            </div>
+                            <span
+                              style={{
+                                fontSize: 11,
+                                fontWeight: 700,
+                                color: hasTimedTags(t.lyrics)
+                                  ? '#22c55e'
+                                  : t.lyrics?.trim()
+                                    ? 'var(--accent)'
+                                    : 'var(--text-secondary)'
+                              }}
+                            >
+                              {hasTimedTags(t.lyrics)
+                                ? 'Timed'
+                                : t.lyrics?.trim()
+                                  ? 'Unsynced'
+                                  : 'Empty'}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   </div>
-                )}
+                </div>
               </div>
 
               {/* Plain lyrics textarea */}
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  marginBottom: 6,
-                  gap: 8
-                }}
-              >
-                <label className="lbl-caps" style={{ margin: 0 }}>
-                  Lyrics lines ({lines.length} line{lines.length === 1 ? '' : 's'})
-                </label>
-                {selectedTrack && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-xs"
-                    disabled={isFetchingOnline}
-                    onClick={handleFetchOnlinePlain}
-                  >
-                    <RefreshCw size={12} className={isFetchingOnline ? 'animate-spin' : ''} />
-                    {isFetchingOnline ? 'Searching...' : 'Find text online'}
-                  </button>
-                )}
-              </div>
-              {fetchNote && (
-                <div style={{ fontSize: 11.5, color: 'var(--accent)', marginBottom: 6 }}>
-                  {fetchNote}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8
+                  }}
+                >
+                  <label className="lbl-caps" style={{ margin: 0 }}>
+                    Lyrics ({lines.length} {lines.length === 1 ? 'line' : 'lines'})
+                  </label>
+                  {selectedTrack && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm btn-morph"
+                      disabled={isFetchingOnline}
+                      onClick={handleFetchOnlinePlain}
+                    >
+                      <RefreshCw size={13} className={isFetchingOnline ? 'animate-spin' : ''} />
+                      {isFetchingOnline ? 'Searching…' : 'Find text online'}
+                    </button>
+                  )}
                 </div>
-              )}
-              <textarea
-                className="field"
-                style={{
-                  height: 230,
-                  fontSize: 13,
-                  lineHeight: 1.55,
-                  resize: 'vertical'
-                }}
-                placeholder="Paste your plain lyrics here — one line per lyric line..."
-                value={rawText}
-                onChange={(e) => setRawText(e.target.value)}
-              />
+                {fetchNote && (
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{fetchNote}</div>
+                )}
+                <textarea
+                  className="field"
+                  style={{
+                    height: 220,
+                    fontSize: 13.5,
+                    lineHeight: 1.55,
+                    resize: 'vertical'
+                  }}
+                  placeholder="Paste plain lyrics here — one line per lyric line..."
+                  value={rawText}
+                  onChange={(e) => setRawText(e.target.value)}
+                />
+              </div>
             </>
           )}
 
           {/* STEP 2: RECORD */}
           {step === 'record' && selectedTrack && (
-            <div>
+            <>
               {/* Player controls */}
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 10,
-                  padding: '10px 14px',
-                  borderRadius: 12,
-                  background: 'rgba(128,128,128,0.08)',
-                  marginBottom: 18,
-                  flexWrap: 'wrap'
-                }}
-              >
-                <button type="button" className="btn btn-primary btn-sm" onClick={toggleAudioPlay}>
-                  {isAudioPlaying ? <Pause size={14} /> : <Play size={14} />}
+              <div className="sync-transport">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm btn-morph"
+                  onClick={toggleAudioPlay}
+                >
+                  {isAudioPlaying ? <Pause size={13} /> : <Play size={13} />}
                   {isAudioPlaying ? 'Pause' : 'Play'}
                 </button>
                 <button
                   type="button"
-                  className="btn btn-ghost btn-xs"
+                  className="btn btn-ghost btn-sm"
                   onClick={() => {
                     if (audioRef.current) {
                       audioRef.current.currentTime = Math.max(0, audioRef.current.currentTime - 3)
@@ -661,19 +637,34 @@ export function LyricsSyncModal({
                 </button>
                 <button
                   type="button"
-                  className="btn btn-ghost btn-xs"
-                  onClick={startRecording}
-                  title="Restart from 0:00"
+                  className={
+                    confirmRestart
+                      ? 'btn btn-danger btn-sm btn-morph'
+                      : 'btn btn-ghost btn-sm btn-morph'
+                  }
+                  onClick={() => {
+                    if (timestamps.some((t) => t !== null) && !confirmRestart) {
+                      setConfirmRestart(true)
+                      return
+                    }
+                    setConfirmRestart(false)
+                    startRecording()
+                  }}
+                  title={
+                    confirmRestart
+                      ? 'Click again to erase progress and restart from 0:00'
+                      : 'Restart from 0:00'
+                  }
                 >
-                  <RotateCcw size={12} /> Restart
+                  <RotateCcw size={13} /> {confirmRestart ? 'Confirm restart' : 'Restart'}
                 </button>
                 <button
                   type="button"
-                  className="btn btn-ghost btn-xs"
+                  className="btn btn-ghost btn-sm btn-morph"
                   onClick={() => setPlaybackRate((r) => (r === 1 ? 0.75 : 1))}
                   title="Slow down to 0.75x for fast verses"
                 >
-                  {playbackRate}x
+                  {playbackRate}×
                 </button>
                 <NiceSlider
                   compact
@@ -686,152 +677,182 @@ export function LyricsSyncModal({
                     setCurrentTime(t)
                   }}
                   formatValue={formatLrcTimestamp}
-                  style={{ flex: 1, minWidth: 120 }}
+                  style={{ flex: 1, minWidth: 110 }}
                   ariaLabel="Seek preview audio"
                 />
                 <span
                   style={{
                     fontSize: 12,
-                    fontWeight: 800,
+                    fontWeight: 700,
                     fontVariantNumeric: 'tabular-nums',
-                    color: 'var(--accent)'
+                    color: 'var(--text-primary)',
+                    minWidth: 58,
+                    textAlign: 'right'
                   }}
                 >
                   {formatLrcTimestamp(currentTime)}
                 </span>
               </div>
 
-              {/* Big prompt stage */}
+              {/* Clean, left-aligned timing stage */}
               <div
+                className="sync-stage"
                 onClick={handleStampLine}
-                style={{
-                  padding: '28px 24px',
-                  borderRadius: 16,
-                  background: 'rgba(128,128,128,0.08)',
-                  border: '1px solid rgba(128,128,128,0.16)',
-                  textAlign: 'center',
-                  cursor: 'pointer',
-                  userSelect: 'none',
-                  marginBottom: 16
-                }}
-                title="Click or press Space right when this line starts singing"
+                title="Click or press Space right when this line starts"
               >
-                <div
-                  style={{
-                    fontSize: 11,
-                    fontWeight: 800,
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.06em',
-                    color: 'var(--text-secondary)',
-                    marginBottom: 14
-                  }}
-                >
-                  Line {Math.min(activeLineIdx + 1, lines.length)} of {lines.length} · Press Space
-                  to mark & continue
+                <div className="sync-stage-meta">
+                  <span>
+                    LINE {Math.min(activeLineIdx + 1, lines.length)} OF {lines.length}
+                  </span>
+                  <span>Press Space to stamp · Backspace to undo</span>
                 </div>
 
-                {/* Previous stamped line (marked as signed / currently singing) */}
-                {activeLineIdx > 0 && (
+                <div className="sync-progress-bar">
                   <div
-                    key={`signed-${activeLineIdx - 1}`}
+                    className="sync-progress-fill"
                     style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      fontSize: 12.5,
-                      color: '#22c55e',
-                      fontWeight: 700,
-                      marginBottom: 12,
-                      padding: '4px 10px',
-                      borderRadius: 999,
-                      background: 'rgba(34, 197, 94, 0.12)',
-                      border: '1px solid rgba(34, 197, 94, 0.28)',
-                      animation: 'fadeIn 0.22s cubic-bezier(0.22, 1, 0.36, 1)'
+                      width: `${lines.length > 0 ? Math.min(100, (activeLineIdx / lines.length) * 100) : 0}%`
                     }}
-                  >
-                    <Check size={12} />
-                    <span>
-                      Signed [{formatLrcTimestamp(timestamps[activeLineIdx - 1] ?? 0)}]{' '}
+                  />
+                </div>
+
+                {activeLineIdx > 0 && (
+                  <div key={`signed-${activeLineIdx - 1}`} className="sync-line-prev">
+                    <Check size={13} color="var(--accent)" />
+                    <span className="sync-line-prev-time">
+                      {formatLrcTimestamp(timestamps[activeLineIdx - 1] ?? 0)}
+                    </span>
+                    <span
+                      style={{
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis'
+                      }}
+                    >
                       {lines[activeLineIdx - 1]}
                     </span>
                   </div>
                 )}
 
-                {/* Current line to mark & continue */}
-                <div
-                  key={`active-${activeLineIdx}`}
-                  style={{
-                    fontSize: 24,
-                    fontWeight: 900,
-                    lineHeight: 1.3,
-                    color: 'var(--text-primary)',
-                    marginBottom: 16,
-                    padding: '6px 0',
-                    animation: 'fadeIn 0.24s cubic-bezier(0.22, 1, 0.36, 1)'
-                  }}
-                >
+                <div key={`active-${activeLineIdx}`} className="sync-line-active">
                   {lines[activeLineIdx] || 'All lines timed!'}
                 </div>
 
-                {/* Upcoming preview */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, opacity: 0.55 }}>
-                  {lines.slice(activeLineIdx + 1, activeLineIdx + 3).map((upcoming, idx) => (
-                    <div key={idx} style={{ fontSize: 14, color: 'var(--text-secondary)' }}>
-                      {upcoming}
-                    </div>
-                  ))}
-                </div>
+                {lines.slice(activeLineIdx + 1, activeLineIdx + 3).length > 0 && (
+                  <div className="sync-line-next">
+                    {lines.slice(activeLineIdx + 1, activeLineIdx + 3).map((upcoming, idx) => (
+                      <div key={idx} className="sync-line-next-item">
+                        {upcoming}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Stamp & undo action bar */}
-              <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
+              <div className="sync-actions">
                 <button
                   type="button"
-                  className="btn btn-secondary btn-sm"
+                  className="btn btn-ghost"
                   disabled={activeLineIdx <= 0}
                   onClick={handleUndoStamp}
                 >
-                  <Undo2 size={14} /> Undo (Backspace)
+                  <Undo2 size={14} /> Undo
                 </button>
                 <button
                   type="button"
                   className="btn btn-primary"
-                  style={{ minWidth: 220 }}
+                  style={{ flex: 1, minWidth: 180 }}
                   onClick={handleStampLine}
                 >
-                  Stamp & Next (Space)
+                  Stamp &amp; Next (Space)
                 </button>
                 <button
                   type="button"
-                  className="btn btn-ghost btn-sm"
+                  className="btn btn-ghost"
                   onClick={() => finishRecording(timestamps)}
                 >
-                  Finish & Review
+                  Finish &amp; Review
                 </button>
               </div>
-            </div>
+            </>
           )}
 
           {/* STEP 3: REVIEW & EXPORT */}
           {step === 'review' && selectedTrack && (
-            <div>
-              <label className="lbl-caps" style={{ marginBottom: 6 }}>
-                Generated Timed Lyrics (.lrc)
-              </label>
+            <>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10
+                }}
+              >
+                <label className="lbl-caps" style={{ margin: 0 }}>
+                  Generated Timed Lyrics (.lrc)
+                </label>
+                <span
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 700,
+                    color: 'var(--text-secondary)',
+                    fontVariantNumeric: 'tabular-nums'
+                  }}
+                >
+                  {lines.length} {lines.length === 1 ? 'line' : 'lines'}
+                </span>
+              </div>
+              {autoSpacedCount > 0 && (
+                <div className="sync-notice">
+                  {autoSpacedCount} unstamped {autoSpacedCount === 1 ? 'line was' : 'lines were'}{' '}
+                  auto-spaced (+2.5s each). Edit below or click Re-time.
+                </div>
+              )}
               <textarea
                 className="field"
                 style={{
-                  height: 260,
+                  height: 270,
                   fontFamily: 'ui-monospace, monospace',
-                  fontSize: 12,
-                  lineHeight: 1.5,
-                  resize: 'vertical',
-                  marginBottom: 14
+                  fontSize: 12.5,
+                  lineHeight: 1.55,
+                  resize: 'vertical'
                 }}
                 value={generatedLrc}
                 onChange={(e) => setGeneratedLrc(e.target.value)}
               />
-              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            </>
+          )}
+        </div>
+
+        <div className="modal-foot" style={{ justifyContent: 'space-between', gap: 10 }}>
+          <button type="button" className="btn-plain" onClick={handleClose}>
+            Close
+          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {step === 'setup' && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={!selectedTrack || lines.length === 0}
+                onClick={startRecording}
+              >
+                <Play size={14} /> Start Timing
+              </button>
+            )}
+            {step === 'review' && selectedTrack && (
+              <>
+                <button type="button" className="btn btn-ghost" onClick={startRecording}>
+                  <RotateCcw size={14} /> Re-time
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  disabled={!generatedLrc.trim()}
+                  onClick={handleExportLrc}
+                >
+                  <Download size={14} /> Export .lrc
+                </button>
                 <button
                   type="button"
                   className="btn btn-primary"
@@ -843,36 +864,9 @@ export function LyricsSyncModal({
                 >
                   <Check size={14} /> Save to Song
                 </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  disabled={!generatedLrc.trim()}
-                  onClick={handleExportLrc}
-                >
-                  <Download size={14} /> Export .lrc
-                </button>
-                <button type="button" className="btn btn-ghost" onClick={startRecording}>
-                  <RotateCcw size={14} /> Re-time
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div className="modal-foot" style={{ justifyContent: 'space-between' }}>
-          <button type="button" className="btn-plain" onClick={handleClose}>
-            Close
-          </button>
-          {step === 'setup' && (
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={!selectedTrack || lines.length === 0}
-              onClick={startRecording}
-            >
-              <Play size={14} /> Start Timing
-            </button>
-          )}
+              </>
+            )}
+          </div>
         </div>
       </div>
     </div>

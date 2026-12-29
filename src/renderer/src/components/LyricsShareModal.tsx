@@ -203,18 +203,6 @@ const LyricsShareModalInner: React.FC<
   const [copied, setCopied] = useState(false)
   const [coverPalette, setCoverPalette] = useState<RGB>({ r: 74, g: 136, b: 148 })
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        e.stopImmediatePropagation()
-        onClose()
-      }
-    }
-    window.addEventListener('keydown', onKeyDown, true)
-    return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [onClose])
-
   const nonEmptyLines = useMemo(
     () =>
       lines.map((text, idx) => ({ text: text.trim(), idx })).filter((item) => item.text.length > 0),
@@ -228,6 +216,23 @@ const LyricsShareModalInner: React.FC<
     if (startPos < 0) startPos = 0
     return nonEmptyLines.slice(startPos, startPos + 2).map((l) => l.idx)
   })
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        onClose()
+      } else if (e.key === 'Enter' && step === 'pick' && selectedIndices.length > 0) {
+        const target = e.target as HTMLElement | null
+        if (target?.closest('button.lyrics-share-pill, button.btn-plain')) return
+        e.preventDefault()
+        setStep('preview')
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [onClose, step, selectedIndices.length])
 
   useEffect(() => {
     if (!track.cover) return
@@ -610,16 +615,16 @@ const LyricsShareModalInner: React.FC<
             )}
             <div>
               <h3 style={{ margin: 0, fontSize: 16, fontWeight: 900 }}>
-                {step === 'pick' ? 'Select lyrics' : 'Share'}
+                {step === 'pick' ? 'Create Lyric Card' : 'Share Lyric Card'}
               </h3>
               <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>
                 {step === 'pick'
-                  ? `${selectedIndices.length} ${selectedIndices.length === 1 ? 'line' : 'lines'} selected (max 4)`
+                  ? `Pick 1–4 lines to include (${selectedIndices.length}/4 selected)`
                   : `${track.title} · ${track.artist || 'Unknown Artist'}`}
               </div>
             </div>
           </div>
-          <button type="button" className="btn-plain" onClick={onClose} title="Close">
+          <button type="button" className="btn-plain" onClick={onClose} title="Close (Esc)">
             <X size={16} />
           </button>
         </div>
@@ -654,11 +659,14 @@ const LyricsShareModalInner: React.FC<
                 })
               )}
             </div>
-            <div className="modal-foot" style={{ justifyContent: 'center' }}>
+            <div className="modal-foot" style={{ justifyContent: 'space-between' }}>
+              <button type="button" className="btn-plain" onClick={onClose}>
+                Cancel
+              </button>
               <button
                 type="button"
                 className="btn btn-primary btn-pill"
-                style={{ padding: '10px 32px', fontSize: 13.5 }}
+                style={{ padding: '10px 28px', fontSize: 13.5 }}
                 disabled={selectedIndices.length === 0}
                 onClick={() => setStep('preview')}
               >
@@ -678,10 +686,14 @@ const LyricsShareModalInner: React.FC<
                     className="lyrics-share-swatch"
                     data-active={swatch === sw.id}
                     title={sw.label}
+                    aria-label={sw.label}
                     style={{ background: sw.bg }}
                     onClick={() => setSwatch(sw.id)}
                   />
                 ))}
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', fontWeight: 600 }}>
+                Style: {swatches.find((s) => s.id === swatch)?.label ?? swatch}
               </div>
             </div>
             <div className="modal-foot">

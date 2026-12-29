@@ -46,14 +46,18 @@ type StudioStep = 'colors' | 'background' | 'style' | 'share'
 type PreviewView = 'home' | 'library' | 'lyrics'
 
 const STUDIO_STEPS: { id: StudioStep; title: string; subtitle: string }[] = [
-  { id: 'colors', title: 'Colors', subtitle: 'Pick your color palette' },
+  { id: 'colors', title: 'Colors', subtitle: 'Lets start with picking the theme color palette' },
   {
     id: 'background',
     title: 'Background',
     subtitle: 'Add a background photo or glow'
   },
   { id: 'style', title: 'Look & Feel', subtitle: 'Customize glass, corners, outlines and font' },
-  { id: 'share', title: 'Name & Share', subtitle: 'Name your theme, export or import a .omth file' }
+  {
+    id: 'share',
+    title: 'Name & Share',
+    subtitle: 'Name your theme and export a shareable .omth file'
+  }
 ]
 
 const SEED_PRESETS = ['dark', 'midnight', 'forest', 'gruvbox', 'dracula']
@@ -452,25 +456,18 @@ export function ThemeCreatorModal({
     <div className="theme-studio-screen">
       {/* FULL-WINDOW HEADER + STEPPER */}
       <div className="theme-studio-header">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <div className="theme-studio-header-left">
           <button
             type="button"
-            className="btn-plain"
+            className="btn btn-sm"
             onClick={onClose}
             title="Exit Theme Studio (Esc)"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              padding: '6px 12px',
-              fontSize: 12.5
-            }}
           >
-            <X size={15} /> Close
+            <X size={14} /> Close
           </button>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Palette size={17} color="var(--accent)" />
-            <span style={{ fontSize: 15.5, fontWeight: 900, letterSpacing: '-0.2px' }}>
+          <div className="theme-studio-title">
+            <Palette size={16} color="var(--accent)" style={{ flexShrink: 0 }} />
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {initialTheme ? `Editing: ${initialTheme.name}` : 'Theme Studio'}
             </span>
           </div>
@@ -487,26 +484,22 @@ export function ThemeCreatorModal({
               data-active={step === s.id}
               onClick={() => setStep(s.id)}
             >
-              <span className="studio-step-num">{idx + 1}</span>
+              <span className="studio-step-num">{idx + 1}.</span>
               <span>{s.title}</span>
             </button>
           ))}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div className="theme-studio-header-right">
           {statusMsg && (
             <span
-              className="view-fade"
-              style={{
-                fontSize: 12,
-                fontWeight: 700,
-                color: statusMsg.isError ? '#f87171' : 'var(--accent)'
-              }}
+              className="theme-studio-status view-fade"
+              style={{ color: statusMsg.isError ? '#f87171' : 'var(--accent)' }}
             >
               {statusMsg.text}
             </span>
           )}
-          <button type="button" className="btn btn-primary" onClick={handleSave}>
+          <button type="button" className="btn btn-sm btn-primary" onClick={handleSave}>
             <Check size={14} /> Save &amp; Apply
           </button>
         </div>
@@ -516,13 +509,30 @@ export function ThemeCreatorModal({
       <div className="theme-studio-body">
         {/* LEFT HALF: TRUE-TO-APP LIVE PREVIEW */}
         <div className="theme-studio-left">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <div className="theme-studio-preview-bar">
             <span className="lbl-caps" style={{ fontSize: 11, marginBottom: 0 }}>
-              Live App Preview
+              Live Preview
             </span>
-            <span style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-              Simplified omus app to test your beautiful theme.
-            </span>
+            <div className="seg" role="tablist" aria-label="Preview view">
+              {(
+                [
+                  { id: 'home', label: 'Home' },
+                  { id: 'library', label: 'Library' },
+                  { id: 'lyrics', label: 'Lyrics' }
+                ] as const
+              ).map((v) => (
+                <button
+                  key={v.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={previewView === v.id}
+                  data-active={previewView === v.id}
+                  onClick={() => setPreviewView(v.id)}
+                >
+                  {v.label}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div
@@ -1074,10 +1084,8 @@ export function ThemeCreatorModal({
                                 fontWeight: isAct ? 800 : 600,
                                 color: isAct ? draft.textPrimary : draft.textSecondary,
                                 opacity: isAct ? 1 : 0.42,
-                                filter: isAct ? 'none' : 'blur(0.7px)',
                                 transform: isAct ? 'scale(1.03)' : 'scale(1)',
-                                transformOrigin: 'left center',
-                                textShadow: isAct ? `0 0 22px ${draft.accent}55` : 'none'
+                                transformOrigin: 'left center'
                               }}
                             >
                               {line}
@@ -1290,83 +1298,78 @@ export function ThemeCreatorModal({
             </div>
           </div>
 
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              fontSize: 11.5,
-              color: 'var(--text-secondary)'
-            }}
-          >
-            <span>Estimated file size ~{estOmthKb} KB</span>
+          <div className="theme-studio-preview-meta">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div className="theme-studio-swatches" aria-label="Active palette swatches">
+                {[
+                  draft.bg,
+                  draft.sidebarBg,
+                  draft.cardBg,
+                  draft.accent,
+                  draft.textPrimary,
+                  draft.textSecondary
+                ].map((c, idx) => (
+                  <span key={idx} className="theme-studio-swatch-dot" style={{ background: c }} />
+                ))}
+              </div>
+              <span className="theme-studio-contrast-pill" data-warn={lowTextContrast}>
+                {lowTextContrast ? (
+                  <>
+                    <AlertTriangle size={12} /> Low contrast
+                  </>
+                ) : (
+                  <>
+                    <Check size={12} /> Readable
+                  </>
+                )}
+              </span>
+            </div>
+            <span style={{ fontVariantNumeric: 'tabular-nums' }}>~{estOmthKb} KB .omth</span>
           </div>
         </div>
 
         {/* RIGHT HALF: GUIDED 4-STEP EDITOR */}
         <div className="theme-studio-right">
           <div key={step} className="theme-studio-step-scroll view-fade">
-            <div style={{ marginBottom: 18 }}>
-              <div style={{ fontSize: 17, fontWeight: 900, letterSpacing: '-0.2px' }}>
-                Step {stepIndex + 1}: {currentStepMeta.title}
+            <div className="theme-studio-step-head">
+              <div className="theme-studio-step-title">
+                {stepIndex + 1}. {currentStepMeta.title}
               </div>
-              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginTop: 3 }}>
-                {currentStepMeta.subtitle}
-              </div>
+              <div className="theme-studio-step-sub">{currentStepMeta.subtitle}</div>
             </div>
 
             {step === 'colors' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-                <div>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 8,
-                      marginBottom: 8,
-                      flexWrap: 'wrap'
-                    }}
-                  >
-                    <label className="lbl-caps" style={{ fontSize: 11, marginBottom: 0 }}>
-                      Quick Start
-                    </label>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <button
-                        type="button"
-                        className="btn-plain"
-                        onClick={handleHarmonizeFromAccent}
-                        style={{
-                          fontSize: 11.5,
-                          padding: '5px 11px',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 6
-                        }}
-                      >
-                        <Sparkles size={12} /> Match to Accent
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-plain"
-                        onClick={handleSurpriseMe}
-                        style={{
-                          fontSize: 11.5,
-                          padding: '5px 11px',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 6
-                        }}
-                      >
-                        <Dices size={12} /> Surprise Me
-                      </button>
+              <div>
+                <div className="studio-row">
+                  <div className="studio-row-label">
+                    <div className="studio-row-title">Quick generate</div>
+                    <div className="studio-row-desc">
+                      Build a matching dark palette from your accent or roll a fresh one.
                     </div>
                   </div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
                     <button
                       type="button"
-                      className="btn-plain"
-                      style={{ fontSize: 11.5, padding: '6px 12px' }}
+                      className="btn btn-sm"
+                      onClick={handleHarmonizeFromAccent}
+                      title="Generate harmonious background, sidebar, card, and text colors from your current accent"
+                    >
+                      <Sparkles size={13} /> Match Accent
+                    </button>
+                    <button type="button" className="btn btn-sm" onClick={handleSurpriseMe}>
+                      <Dices size={13} /> Surprise Me
+                    </button>
+                  </div>
+                </div>
+
+                <div className="studio-row-stack">
+                  <div className="studio-row-label">
+                    <div className="studio-row-title">Start from a preset</div>
+                  </div>
+                  <div className="studio-seed-row">
+                    <button
+                      type="button"
+                      className="studio-seed-btn"
                       onClick={() => applySeed(activeTheme)}
                     >
                       Current Theme
@@ -1375,34 +1378,21 @@ export function ThemeCreatorModal({
                       <button
                         key={seed.id}
                         type="button"
-                        className="btn-plain"
-                        style={{
-                          fontSize: 11.5,
-                          padding: '6px 12px',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 6
-                        }}
+                        className="studio-seed-btn"
                         onClick={() => applySeed(seed)}
                       >
-                        <span
-                          style={{
-                            width: 8,
-                            height: 8,
-                            borderRadius: '50%',
-                            background: seed.accent
-                          }}
-                        />
+                        <span className="studio-seed-dot" style={{ background: seed.accent }} />
                         {seed.name}
                       </button>
                     ))}
                   </div>
                 </div>
 
-                <div>
-                  <label className="lbl-caps" style={{ fontSize: 11, marginBottom: 8 }}>
-                    Theme Colors
-                  </label>
+                <div className="studio-row-stack">
+                  <div className="studio-row-label">
+                    <div className="studio-row-title">Palette colors</div>
+                    <div className="studio-row-desc">Click any swatch to adjust its hex color.</div>
+                  </div>
                   <div className="theme-color-grid">
                     {colorFields.map(({ key, label }) => {
                       const val = String(draft[key] || '#000000')
@@ -1416,12 +1406,13 @@ export function ThemeCreatorModal({
                             }
                           />
                           <div style={{ minWidth: 0 }}>
-                            <div style={{ fontSize: 12, fontWeight: 700 }}>{label}</div>
+                            <div style={{ fontSize: 12.5, fontWeight: 700 }}>{label}</div>
                             <div
                               style={{
-                                fontSize: 10.5,
+                                fontSize: 11,
                                 color: 'var(--text-secondary)',
-                                fontFamily: 'monospace'
+                                fontFamily: 'monospace',
+                                fontVariantNumeric: 'tabular-nums'
                               }}
                             >
                               {val.toUpperCase()}
@@ -1441,8 +1432,9 @@ export function ThemeCreatorModal({
                       alignItems: 'center',
                       justifyContent: 'space-between',
                       gap: 12,
+                      marginTop: 10,
                       padding: '10px 12px',
-                      borderRadius: 11,
+                      borderRadius: 10,
                       background: 'rgba(245, 158, 11, 0.12)',
                       border: '1px solid rgba(245, 158, 11, 0.35)'
                     }}
@@ -1461,11 +1453,11 @@ export function ThemeCreatorModal({
                     </div>
                     <button
                       type="button"
-                      className="btn-plain"
+                      className="btn btn-sm"
                       onClick={handleFixContrast}
-                      style={{ fontSize: 11.5, padding: '5px 10px', flexShrink: 0 }}
+                      style={{ flexShrink: 0 }}
                     >
-                      Fix text contrast
+                      Fix contrast
                     </button>
                   </div>
                 )}
@@ -1473,11 +1465,14 @@ export function ThemeCreatorModal({
             )}
 
             {step === 'background' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-                <div>
-                  <label className="lbl-caps" style={{ fontSize: 11, marginBottom: 8 }}>
-                    Background Photo
-                  </label>
+              <div>
+                <div className="studio-row-stack">
+                  <div className="studio-row-label">
+                    <div className="studio-row-title">Background photo</div>
+                    <div className="studio-row-desc">
+                      Optional image shown softly behind glass panels (JPG, PNG, WebP).
+                    </div>
+                  </div>
                   {draft.bgImage ? (
                     <div
                       style={{
@@ -1485,9 +1480,9 @@ export function ThemeCreatorModal({
                         alignItems: 'center',
                         justifyContent: 'space-between',
                         gap: 12,
-                        padding: 12,
+                        padding: 10,
                         borderRadius: 12,
-                        background: 'var(--glass-bg)',
+                        background: 'color-mix(in srgb, var(--text-primary) 3%, transparent)',
                         border: '1px solid var(--hairline)'
                       }}
                     >
@@ -1496,24 +1491,23 @@ export function ThemeCreatorModal({
                           src={draft.bgImage}
                           alt=""
                           style={{
-                            width: 52,
-                            height: 52,
-                            borderRadius: 9,
+                            width: 48,
+                            height: 48,
+                            borderRadius: 8,
                             objectFit: 'cover'
                           }}
                         />
                         <div>
                           <div style={{ fontSize: 13, fontWeight: 700 }}>Photo loaded</div>
                           <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                            Included inside your theme
+                            Embedded inside your .omth file
                           </div>
                         </div>
                       </div>
                       <div style={{ display: 'flex', gap: 8 }}>
                         <button
                           type="button"
-                          className="btn-plain"
-                          style={{ fontSize: 12, padding: '6px 12px' }}
+                          className="btn btn-sm"
                           onClick={() => void handleChoosePhoto()}
                           disabled={isBusy}
                         >
@@ -1521,8 +1515,8 @@ export function ThemeCreatorModal({
                         </button>
                         <button
                           type="button"
-                          className="btn-plain"
-                          style={{ fontSize: 12, padding: '6px 10px', color: '#f87171' }}
+                          className="btn btn-sm"
+                          style={{ color: '#f87171', padding: '0 10px' }}
                           onClick={() => setDraft((prev) => ({ ...prev, bgImage: '' }))}
                           title="Remove photo"
                         >
@@ -1534,38 +1528,31 @@ export function ThemeCreatorModal({
                     <button
                       type="button"
                       className="theme-dropzone"
-                      style={{ width: '100%', textAlign: 'left', color: 'var(--text-primary)' }}
                       onClick={() => void handleChoosePhoto()}
                       disabled={isBusy}
                     >
-                      <ImagePlus size={22} color="var(--accent)" />
+                      <ImagePlus size={20} color="var(--accent)" />
                       <div>
                         <div style={{ fontSize: 13, fontWeight: 700 }}>
                           {isBusy ? 'Loading photo...' : 'Choose a photo from your computer'}
                         </div>
                         <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                          Shown softly behind frosted glass panels (JPG, PNG, WebP)
+                          Automatically compressed for fast loading and sharing
                         </div>
                       </div>
                     </button>
                   )}
                 </div>
 
-                {draft.bgImage && (
-                  <>
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 16
-                      }}
-                    >
-                      <div>
-                        <div style={{ fontSize: 13, fontWeight: 700 }}>Photo Visibility</div>
-                        <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                          Keep subtle so text stays easy to read ({Math.round(imgOpacity * 100)}%)
+                <div className="omus-collapse" data-open={draft.bgImage ? 'true' : 'false'}>
+                  <div>
+                    <div className="studio-row">
+                      <div className="studio-row-label">
+                        <div className="studio-row-title">
+                          Photo visibility
+                          <span className="studio-row-val">{Math.round(imgOpacity * 100)}%</span>
                         </div>
+                        <div className="studio-row-desc">Keep subtle so text stays crisp.</div>
                       </div>
                       <NiceSlider
                         min={0.04}
@@ -1574,22 +1561,15 @@ export function ThemeCreatorModal({
                         value={imgOpacity}
                         defaultValue={0.18}
                         onChange={(val) => setDraft((prev) => ({ ...prev, bgImageOpacity: val }))}
-                        style={{ width: 160 }}
                       />
                     </div>
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 16
-                      }}
-                    >
-                      <div>
-                        <div style={{ fontSize: 13, fontWeight: 700 }}>Photo Blur</div>
-                        <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                          Soften photo details ({imgBlur}px)
+                    <div className="studio-row">
+                      <div className="studio-row-label">
+                        <div className="studio-row-title">
+                          Photo blur
+                          <span className="studio-row-val">{imgBlur}px</span>
                         </div>
+                        <div className="studio-row-desc">Soften background details.</div>
                       </div>
                       <NiceSlider
                         min={0}
@@ -1598,21 +1578,23 @@ export function ThemeCreatorModal({
                         value={imgBlur}
                         defaultValue={14}
                         onChange={(val) => setDraft((prev) => ({ ...prev, bgImageBlur: val }))}
-                        style={{ width: 160 }}
                       />
                     </div>
-                  </>
-                )}
+                  </div>
+                </div>
 
-                <div>
-                  <label className="lbl-caps" style={{ fontSize: 11, marginBottom: 8 }}>
-                    Background Glow
-                  </label>
+                <div className="studio-row">
+                  <div className="studio-row-label">
+                    <div className="studio-row-title">Ambient backdrop</div>
+                    <div className="studio-row-desc">
+                      Optional soft accent wash behind the workspace.
+                    </div>
+                  </div>
                   <div className="seg">
                     {(
                       [
                         { id: 'none', label: 'Off' },
-                        { id: 'radial', label: 'Soft Glow' },
+                        { id: 'radial', label: 'Subtle' },
                         { id: 'diagonal', label: 'Gradient' }
                       ] as const
                     ).map((opt) => (
@@ -1631,17 +1613,18 @@ export function ThemeCreatorModal({
             )}
 
             {step === 'style' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-                <div>
-                  <label className="lbl-caps" style={{ fontSize: 11, marginBottom: 8 }}>
-                    Card Style
-                  </label>
+              <div>
+                <div className="studio-row">
+                  <div className="studio-row-label">
+                    <div className="studio-row-title">Card style</div>
+                    <div className="studio-row-desc">Surface transparency for panels.</div>
+                  </div>
                   <div className="seg">
                     {(
                       [
-                        { id: 'glass', label: 'Frosted Glass' },
+                        { id: 'glass', label: 'Glass' },
                         { id: 'solid', label: 'Solid' },
-                        { id: 'minimal', label: 'Light Glass' }
+                        { id: 'minimal', label: 'Minimal' }
                       ] as const
                     ).map((opt) => (
                       <button
@@ -1656,43 +1639,39 @@ export function ThemeCreatorModal({
                   </div>
                 </div>
 
-                {surface !== 'solid' && (
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 16
-                    }}
-                  >
-                    <div>
-                      <div style={{ fontSize: 13, fontWeight: 700 }}>Frost Blur</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                        Blur strength behind glass panels ({draft.glassBlur ?? 24}px)
+                <div className="omus-collapse" data-open={surface !== 'solid' ? 'true' : 'false'}>
+                  <div>
+                    <div className="studio-row">
+                      <div className="studio-row-label">
+                        <div className="studio-row-title">
+                          Frost blur
+                          <span className="studio-row-val">{draft.glassBlur ?? 24}px</span>
+                        </div>
+                        <div className="studio-row-desc">Blur strength behind glass panels.</div>
                       </div>
+                      <NiceSlider
+                        min={0}
+                        max={40}
+                        step={2}
+                        value={draft.glassBlur ?? 24}
+                        defaultValue={24}
+                        onChange={(val) => setDraft((prev) => ({ ...prev, glassBlur: val }))}
+                      />
                     </div>
-                    <NiceSlider
-                      min={0}
-                      max={40}
-                      step={2}
-                      value={draft.glassBlur ?? 24}
-                      defaultValue={24}
-                      onChange={(val) => setDraft((prev) => ({ ...prev, glassBlur: val }))}
-                      style={{ width: 160 }}
-                    />
                   </div>
-                )}
+                </div>
 
-                <div>
-                  <label className="lbl-caps" style={{ fontSize: 11, marginBottom: 8 }}>
-                    Corners
-                  </label>
+                <div className="studio-row">
+                  <div className="studio-row-label">
+                    <div className="studio-row-title">Corners</div>
+                    <div className="studio-row-desc">Roundness of panels and controls.</div>
+                  </div>
                   <div className="seg">
                     {(
                       [
                         { id: 'sharp', label: 'Sharp' },
                         { id: 'rounded', label: 'Rounded' },
-                        { id: 'pill', label: 'Extra Round' }
+                        { id: 'pill', label: 'Round' }
                       ] as const
                     ).map((opt) => (
                       <button
@@ -1707,10 +1686,11 @@ export function ThemeCreatorModal({
                   </div>
                 </div>
 
-                <div>
-                  <label className="lbl-caps" style={{ fontSize: 11, marginBottom: 8 }}>
-                    Outlines
-                  </label>
+                <div className="studio-row">
+                  <div className="studio-row-label">
+                    <div className="studio-row-title">Outlines</div>
+                    <div className="studio-row-desc">Hairline border strength on cards.</div>
+                  </div>
                   <div className="seg">
                     {(
                       [
@@ -1731,13 +1711,15 @@ export function ThemeCreatorModal({
                   </div>
                 </div>
 
-                <div>
-                  <label className="lbl-caps" style={{ fontSize: 11, marginBottom: 8 }}>
-                    Font
-                  </label>
-                  <div className="seg">
+                <div className="studio-row-stack">
+                  <div className="studio-row-label">
+                    <div className="studio-row-title">Font</div>
+                    <div className="studio-row-desc">Typeface used across the app.</div>
+                  </div>
+                  <div className="studio-font-grid">
                     <button
                       type="button"
+                      className="btn"
                       data-active={!draft.fontName}
                       onClick={() => setDraft((prev) => ({ ...prev, fontName: '' }))}
                     >
@@ -1747,6 +1729,7 @@ export function ThemeCreatorModal({
                       <button
                         key={f.name}
                         type="button"
+                        className="btn"
                         data-active={draft.fontName === f.name}
                         onClick={() => setDraft((prev) => ({ ...prev, fontName: f.name }))}
                       >
@@ -1756,149 +1739,128 @@ export function ThemeCreatorModal({
                   </div>
                 </div>
 
-                <div>
-                  <button
-                    type="button"
-                    className="btn-plain"
-                    onClick={() => setShowAdvancedCss((v) => !v)}
-                    style={{
-                      fontSize: 12,
-                      padding: '6px 10px',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 6
-                    }}
-                  >
-                    {showAdvancedCss ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                    Advanced: Custom CSS
-                  </button>
-                  {showAdvancedCss && (
-                    <textarea
-                      className="inp"
-                      rows={4}
-                      value={draft.customCss || ''}
-                      onChange={(e) => setDraft((prev) => ({ ...prev, customCss: e.target.value }))}
-                      placeholder="/* Optional per-theme CSS overrides bundled into .omth */"
-                      style={{
-                        marginTop: 10,
-                        fontFamily: 'monospace',
-                        fontSize: 11.5,
-                        resize: 'vertical'
-                      }}
-                    />
-                  )}
+                <div className="studio-row-stack">
+                  <div>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => setShowAdvancedCss((v) => !v)}
+                    >
+                      {showAdvancedCss ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                      Advanced: Custom CSS
+                    </button>
+                  </div>
+                  <div className="omus-collapse" data-open={showAdvancedCss ? 'true' : 'false'}>
+                    <div>
+                      <textarea
+                        className="inp"
+                        rows={4}
+                        value={draft.customCss || ''}
+                        onChange={(e) =>
+                          setDraft((prev) => ({ ...prev, customCss: e.target.value }))
+                        }
+                        placeholder="/* Optional per-theme CSS overrides bundled into .omth */"
+                        style={{
+                          marginTop: 4,
+                          fontFamily: 'monospace',
+                          fontSize: 11.5,
+                          resize: 'vertical'
+                        }}
+                      />
+                      <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 6 }}>
+                        Applied to the live app after saving. Key variables: <code>--bg</code>,{' '}
+                        <code>--accent</code>, <code>--card-bg</code>.
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
             )}
 
             {step === 'share' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-                <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: 12 }}>
-                  <div>
-                    <label className="lbl-caps" style={{ fontSize: 11, marginBottom: 6 }}>
-                      Theme Name
-                    </label>
-                    <input
-                      type="text"
-                      className="inp"
-                      value={draft.name}
-                      maxLength={40}
-                      onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value }))}
-                      placeholder="e.g. Midnight Berry"
-                    />
-                  </div>
-                  <div>
-                    <label className="lbl-caps" style={{ fontSize: 11, marginBottom: 6 }}>
-                      Your Name (optional)
-                    </label>
-                    <input
-                      type="text"
-                      className="inp"
-                      value={draft.author || ''}
-                      maxLength={40}
-                      onChange={(e) => setDraft((prev) => ({ ...prev, author: e.target.value }))}
-                      placeholder="@yourname"
-                    />
-                  </div>
-                </div>
-
-                {/* Theme Summary Card */}
-                <div
-                  style={{
-                    padding: 14,
-                    borderRadius: 14,
-                    background: 'var(--glass-bg)',
-                    border: '1px solid var(--hairline)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 12,
-                    flexWrap: 'wrap'
-                  }}
-                >
-                  <div>
-                    <div style={{ fontSize: 13.5, fontWeight: 800 }}>
-                      {draft.name.trim() || 'My Theme'}
-                    </div>
-                    <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>
-                      By: {draft.author} • File Size: {estOmthKb} KB
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                    {[
-                      draft.bg,
-                      draft.sidebarBg,
-                      draft.cardBg,
-                      draft.accent,
-                      draft.textPrimary,
-                      draft.textSecondary
-                    ].map((c, idx) => (
-                      <span
-                        key={idx}
-                        style={{
-                          width: 18,
-                          height: 18,
-                          borderRadius: '50%',
-                          background: c,
-                          border: '1px solid rgba(255,255,255,0.2)'
-                        }}
+              <div>
+                <div className="studio-row-stack">
+                  <div className="studio-input-grid">
+                    <div>
+                      <label className="lbl-caps" style={{ fontSize: 11, marginBottom: 6 }}>
+                        Theme Name
+                      </label>
+                      <input
+                        type="text"
+                        className="inp"
+                        value={draft.name}
+                        maxLength={40}
+                        onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value }))}
+                        placeholder="e.g. Midnight Berry"
                       />
-                    ))}
+                    </div>
+                    <div>
+                      <label className="lbl-caps" style={{ fontSize: 11, marginBottom: 6 }}>
+                        Your Name (optional)
+                      </label>
+                      <input
+                        type="text"
+                        className="inp"
+                        value={draft.author || ''}
+                        maxLength={40}
+                        onChange={(e) => setDraft((prev) => ({ ...prev, author: e.target.value }))}
+                        placeholder="@yourname"
+                      />
+                    </div>
                   </div>
                 </div>
 
-                <div
-                  style={{
-                    padding: 16,
-                    borderRadius: 14,
-                    background: 'var(--glass-bg)',
-                    border: '1px solid var(--hairline)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 10
-                  }}
-                >
-                  <div style={{ fontSize: 13.5, fontWeight: 800 }}>Export theme file (.omth)</div>
-                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                    Save your theme as a lightweight <b>.omth</b> file. <br /> Anyone with omus can
-                    double-click the <b>.omth</b> file to import it and apply it.
+                <div className="studio-row-stack">
+                  <div className="studio-summary-card">
+                    <div>
+                      <div style={{ fontSize: 14, fontWeight: 800 }}>
+                        {draft.name.trim() || 'My Theme'}
+                      </div>
+                      <div
+                        style={{
+                          fontSize: 12,
+                          color: 'var(--text-secondary)',
+                          marginTop: 2,
+                          fontVariantNumeric: 'tabular-nums'
+                        }}
+                      >
+                        {draft.author?.trim() ? `By ${draft.author.trim()} · ` : ''}~{estOmthKb} KB
+                      </div>
+                    </div>
+                    <div className="theme-studio-swatches">
+                      {[
+                        draft.bg,
+                        draft.sidebarBg,
+                        draft.cardBg,
+                        draft.accent,
+                        draft.textPrimary,
+                        draft.textSecondary
+                      ].map((c, idx) => (
+                        <span
+                          key={idx}
+                          className="theme-studio-swatch-dot"
+                          style={{ width: 18, height: 18, background: c }}
+                        />
+                      ))}
+                    </div>
                   </div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 4 }}>
-                    <button
-                      type="button"
-                      className="btn-plain"
-                      onClick={() => void handleExportOmth()}
-                      style={{
-                        fontSize: 12.5,
-                        padding: '8px 14px',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 7
-                      }}
-                    >
-                      <Download size={14} /> Export Theme
-                    </button>
+                </div>
+
+                <div className="studio-row">
+                  <div className="studio-row-label">
+                    <div className="studio-row-title">Export theme file (.omth)</div>
+                    <div className="studio-row-desc">
+                      Anyone with omus can double-click a .omth file to import and apply it.
+                    </div>
                   </div>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => void handleExportOmth()}
+                    style={{ flexShrink: 0 }}
+                  >
+                    <Download size={14} /> Export .omth
+                  </button>
                 </div>
               </div>
             )}
@@ -1908,37 +1870,45 @@ export function ThemeCreatorModal({
           <div className="theme-studio-footer">
             <button
               type="button"
-              className="btn-plain"
+              className="btn btn-sm"
               disabled={stepIndex === 0}
               onClick={() => {
                 if (stepIndex > 0) setStep(STUDIO_STEPS[stepIndex - 1].id)
               }}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                opacity: stepIndex === 0 ? 0.45 : 1
-              }}
+              style={{ opacity: stepIndex === 0 ? 0.45 : 1 }}
             >
               <ArrowLeft size={14} /> Back
             </button>
 
-            <span style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+            <span
+              style={{
+                fontSize: 12,
+                color: 'var(--text-secondary)',
+                fontVariantNumeric: 'tabular-nums'
+              }}
+            >
               Step {stepIndex + 1} of {STUDIO_STEPS.length}
             </span>
 
             {stepIndex < STUDIO_STEPS.length - 1 ? (
               <button
                 type="button"
-                className="btn btn-primary"
+                className="btn btn-sm btn-primary btn-morph"
                 onClick={() => setStep(STUDIO_STEPS[stepIndex + 1].id)}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
               >
-                Next: {STUDIO_STEPS[stepIndex + 1].title} <ArrowRight size={14} />
+                <span key={STUDIO_STEPS[stepIndex + 1].id} className="btn-morph-inner">
+                  Next: {STUDIO_STEPS[stepIndex + 1].title} <ArrowRight size={14} />
+                </span>
               </button>
             ) : (
-              <button type="button" className="btn btn-primary" onClick={handleSave}>
-                <Check size={14} /> Finish &amp; Apply
+              <button
+                type="button"
+                className="btn btn-sm btn-primary btn-morph"
+                onClick={handleSave}
+              >
+                <span key="finish" className="btn-morph-inner">
+                  <Check size={14} /> Save &amp; Apply
+                </span>
               </button>
             )}
           </div>
