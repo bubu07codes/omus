@@ -1134,6 +1134,9 @@ export default function App() {
   // Overall UI scale (roughly 70% – 160%). Applied natively via Electron's
   // webFrame.setZoomFactor, so every unit scales together. Ranges are clamped.
   const [uiScale, setUiScale] = useState<number>(1.0)
+  const [zoomHudVisible, setZoomHudVisible] = useState<boolean>(false)
+  const zoomHudTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const zoomHudHoveredRef = useRef<boolean>(false)
   const [zoomDraft, setZoomDraft] = useState<number | null>(null)
   const zoomDraftRef = useRef<number | null>(null)
   const commitZoomDraft = (): void => {
@@ -1207,9 +1210,39 @@ export default function App() {
   const clampFrameGap = (v: number): number => Math.min(20, Math.max(0, Math.round(v)))
   const clampUiScale = (v: number): number =>
     Math.min(1.6, Math.max(0.7, Math.round(v * 100) / 100))
+  const clearZoomHudTimer = useCallback((): void => {
+    if (zoomHudTimerRef.current !== null) {
+      clearTimeout(zoomHudTimerRef.current)
+      zoomHudTimerRef.current = null
+    }
+  }, [])
+  const scheduleZoomHudHide = useCallback((): void => {
+    clearZoomHudTimer()
+    if (zoomHudHoveredRef.current) return
+    zoomHudTimerRef.current = setTimeout(() => {
+      zoomHudTimerRef.current = null
+      setZoomHudVisible(false)
+    }, 2600)
+  }, [clearZoomHudTimer])
+  const handleZoomHudHoverChange = useCallback(
+    (hovered: boolean): void => {
+      zoomHudHoveredRef.current = hovered
+      if (hovered) {
+        clearZoomHudTimer()
+      } else if (zoomHudVisible) {
+        scheduleZoomHudHide()
+      }
+    },
+    [clearZoomHudTimer, scheduleZoomHudHide, zoomHudVisible]
+  )
+  useEffect(() => () => clearZoomHudTimer(), [clearZoomHudTimer])
   const changeUiScale = useCallback(
-    (delta: number): void => setUiScale((prev) => clampUiScale(prev + delta)),
-    []
+    (delta: number): void => {
+      setUiScale((prev) => clampUiScale(prev + delta))
+      setZoomHudVisible(true)
+      scheduleZoomHudHide()
+    },
+    [scheduleZoomHudHide]
   )
 
   const effectiveFontName = currentTheme.fontName || currentFont
@@ -3134,7 +3167,7 @@ export default function App() {
     if (window.api?.setZoomFactor) window.api.setZoomFactor(isMini ? 1 : uiScale)
   }, [uiScale, isMini])
 
-  // Ctrl + mouse wheel anywhere zooms the interface up/down and persists.
+  // Ctrl + mouse wheel or Ctrl + +/- anywhere zooms the interface up/down and persists.
   useEffect(() => {
     const onWheel = (e: WheelEvent): void => {
       if (!e.ctrlKey || isMini) return
@@ -3142,8 +3175,24 @@ export default function App() {
       const dy = (e as unknown as { deltaY?: number }).deltaY ?? 0
       changeUiScale(dy < 0 ? 0.05 : -0.05)
     }
+    const onZoomKey = (e: KeyboardEvent): void => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || isMini) return
+      if (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd') {
+        e.preventDefault()
+        e.stopPropagation()
+        changeUiScale(0.05)
+      } else if (e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract') {
+        e.preventDefault()
+        e.stopPropagation()
+        changeUiScale(-0.05)
+      }
+    }
     window.addEventListener('wheel', onWheel, { passive: false })
-    return () => window.removeEventListener('wheel', onWheel)
+    window.addEventListener('keydown', onZoomKey, true)
+    return () => {
+      window.removeEventListener('wheel', onWheel)
+      window.removeEventListener('keydown', onZoomKey, true)
+    }
   }, [changeUiScale, isMini])
 
   useEffect(() => {
@@ -4964,6 +5013,10 @@ export default function App() {
           onAbout={handleOpenAbout}
           onSettings={handleOpenSettings}
           center={titleBarCenter}
+          uiScale={uiScale}
+          zoomHudVisible={zoomHudVisible}
+          onZoomStep={changeUiScale}
+          onZoomHudHoverChange={handleZoomHudHoverChange}
         />
       )}
 

@@ -3202,7 +3202,43 @@
   .title-bar-logo:active { transform: scale(0.98); }
   .title-bar-logo img { height: 20px; width: auto; display: block; flex-shrink: 0; }
   .title-bar-logo span { font-size: 16px; font-weight: 800; color: var(--text-primary); font-family: var(--font); }
-  .title-bar-controls { display: flex; align-items: stretch; height: 100%; -webkit-app-region: no-drag; }
+  .title-bar-controls { position: relative; display: flex; align-items: stretch; height: 100%; -webkit-app-region: no-drag; }
+  .title-bar-zoom {
+    position: absolute; right: calc(100% + 8px); top: 50%; z-index: 2;
+    display: inline-flex; align-items: center; gap: 2px;
+    height: 26px; padding: 0 3px;
+    background: var(--surface-frame);
+    border: 1px solid var(--hairline);
+    border-radius: 8px;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    opacity: 0;
+    transform: translateY(-50%) translateX(6px) scale(0.96);
+    pointer-events: none;
+    transition: opacity 0.2s cubic-bezier(0.22, 1, 0.36, 1), transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    -webkit-app-region: no-drag;
+  }
+  .title-bar-zoom[data-visible='true'] {
+    opacity: 1;
+    transform: translateY(-50%) translateX(0) scale(1);
+    pointer-events: auto;
+  }
+  .title-bar-zoom-btn {
+    width: 20px; height: 20px; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: transparent; border: none; border-radius: 5px;
+    color: var(--text-secondary); cursor: pointer; outline: none;
+    transition: background 0.12s ease, color 0.12s ease, transform 0.1s ease;
+  }
+  .title-bar-zoom-btn:hover { background: rgba(128,128,128,0.18); color: var(--text-primary); }
+  .title-bar-zoom-btn:active { transform: scale(0.9); }
+  .title-bar-zoom-val {
+    min-width: 38px; text-align: center;
+    font-size: 11px; font-weight: 700; line-height: 1;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-primary); user-select: none;
+  }
   .title-bar-btn {
     width: 46px; height: 100%; display: flex; align-items: center; justify-content: center;
     background: transparent; border: none; color: var(--text-secondary);

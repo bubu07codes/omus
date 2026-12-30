@@ -1,5 +1,5 @@
 import React, { memo, useEffect, useState } from 'react'
-import { Minus, Square, Copy, X, Settings } from 'lucide-react'
+import { Minus, Plus, Square, Copy, X, Settings } from 'lucide-react'
 import logoSvg from '../assets/logo.svg'
 
 const IS_WINDOWS = typeof window !== 'undefined' && window.api?.platform === 'win32'
@@ -8,12 +8,20 @@ export interface TitleBarProps {
   onAbout?: () => void
   onSettings?: () => void
   center?: React.ReactNode
+  uiScale?: number
+  zoomHudVisible?: boolean
+  onZoomStep?: (delta: number) => void
+  onZoomHudHoverChange?: (hovered: boolean) => void
 }
 
 export const TitleBar = memo(function TitleBar({
   onAbout,
   onSettings,
-  center
+  center,
+  uiScale = 1,
+  zoomHudVisible = false,
+  onZoomStep,
+  onZoomHudHoverChange
 }: TitleBarProps): React.ReactElement {
   const [maximized, setMaximized] = useState(false)
 
@@ -86,6 +94,35 @@ export const TitleBar = memo(function TitleBar({
 
       {IS_WINDOWS && (
         <div className="title-bar-controls" data-no-drag="true">
+          <div
+            className="title-bar-zoom"
+            data-visible={zoomHudVisible ? 'true' : 'false'}
+            aria-hidden={!zoomHudVisible}
+            onMouseEnter={() => onZoomHudHoverChange?.(true)}
+            onMouseLeave={() => onZoomHudHoverChange?.(false)}
+          >
+            <button
+              type="button"
+              className="title-bar-zoom-btn"
+              onClick={() => onZoomStep?.(-0.05)}
+              aria-label="Zoom out"
+              tabIndex={zoomHudVisible ? 0 : -1}
+              disabled={!zoomHudVisible}
+            >
+              <Minus size={11} strokeWidth={2.4} />
+            </button>
+            <span className="title-bar-zoom-val">{Math.round(uiScale * 100)}%</span>
+            <button
+              type="button"
+              className="title-bar-zoom-btn"
+              onClick={() => onZoomStep?.(0.05)}
+              aria-label="Zoom in"
+              tabIndex={zoomHudVisible ? 0 : -1}
+              disabled={!zoomHudVisible}
+            >
+              <Plus size={11} strokeWidth={2.4} />
+            </button>
+          </div>
           <button
             type="button"
             className="title-bar-btn"
