@@ -68,3 +68,8 @@ playwright-report/
 blob-report/
 playwright/.cache/
 KODES
+
+# Local workspace / agent notes
+.agents/
+AGENTS.md
+AGENT_SUMMARY.md
