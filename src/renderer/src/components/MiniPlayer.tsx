@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { NiceSlider } from './NiceSlider'
 import { volumeToSliderPos, sliderPosToVolume } from '../utils/volume'
 import { SkipBack, SkipForward, Maximize2, Music, Mic2 } from 'lucide-react'
@@ -25,6 +25,10 @@ interface MiniPlayerProps {
   onClose?: () => void
 }
 
+const MINI_W = 368
+const MINI_H_COMPACT = 128
+const MINI_H_LYRICS = 236
+
 const readStoredBool = (key: string, fallback: boolean): boolean => {
   try {
     const raw = localStorage.getItem(key)
@@ -35,10 +39,12 @@ const readStoredBool = (key: string, fallback: boolean): boolean => {
 }
 
 /**
- * Sleek always-on-top corner mini-player (`368x132` compact bar, expanding to
- * `368x226` when live lyrics are enabled). Supports corner screen-blending
- * (soft resting opacity that brightens to 100% on hover) and edge-to-edge
- * progress scrubbing.
+ * Always-on-top corner mini-player (`368x128` compact, `368x236` with live
+ * animated lyrics).
+ *
+ * Uses pointer-based window dragging instead of `-webkit-app-region: drag` so
+ * mouse enter/move/leave events fire reliably across every pixel of the frame
+ * and the bottom control bar responds immediately on hover.
  */
 export function MiniPlayer({
   track,
@@ -59,7 +65,18 @@ export function MiniPlayer({
   onRestore
 }: MiniPlayerProps): React.ReactElement {
   const scrubRef = useRef<HTMLDivElement | null>(null)
+  const lyricsViewportRef = useRef<HTMLDivElement | null>(null)
+  const lyricsTrackRef = useRef<HTMLDivElement | null>(null)
+  const dragRef = useRef<{
+    pointerId: number
+    startMouseX: number
+    startMouseY: number
+    startWinX: number
+    startWinY: number
+  } | null>(null)
+
   const [hovered, setHovered] = useState(false)
+  const [dragging, setDragging] = useState(false)
   const [volOpen, setVolOpen] = useState(false)
   const [showLyrics, setShowLyrics] = useState<boolean>(() =>
     readStoredBool('omus_mini_lyrics', false)
@@ -67,12 +84,59 @@ export function MiniPlayer({
   const [blendMode, setBlendMode] = useState<boolean>(() => readStoredBool('omus_mini_blend', true))
   const scrubbingRef = useRef(false)
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const targetLyricIdxRef = useRef(-1)
 
-  useEffect(() => {
-    return () => {
-      if (hideTimerRef.current) clearTimeout(hideTimerRef.current)
+  const clearHideTimer = useCallback((): void => {
+    if (hideTimerRef.current) {
+      clearTimeout(hideTimerRef.current)
+      hideTimerRef.current = null
     }
   }, [])
+
+  const showControls = useCallback((): void => {
+    clearHideTimer()
+    setHovered(true)
+  }, [clearHideTimer])
+
+  const scheduleHideControls = useCallback((): void => {
+    if (dragRef.current || scrubbingRef.current) return
+    clearHideTimer()
+    hideTimerRef.current = setTimeout(() => {
+      setHovered(false)
+      setVolOpen(false)
+    }, 140)
+  }, [clearHideTimer])
+
+  useEffect(() => {
+    return () => clearHideTimer()
+  }, [clearHideTimer])
+
+  // Track pointer entering/leaving anywhere in the window so hover always
+  // triggers immediately even over empty padding or text areas.
+  useEffect(() => {
+    const docEl = document.documentElement
+    const onEnter = (): void => showControls()
+    const onMove = (): void => showControls()
+    const onLeave = (): void => scheduleHideControls()
+    const onBlur = (): void => {
+      if (!dragRef.current && !scrubbingRef.current) {
+        clearHideTimer()
+        setHovered(false)
+        setVolOpen(false)
+      }
+    }
+
+    docEl.addEventListener('pointerenter', onEnter)
+    docEl.addEventListener('pointermove', onMove)
+    docEl.addEventListener('pointerleave', onLeave)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      docEl.removeEventListener('pointerenter', onEnter)
+      docEl.removeEventListener('pointermove', onMove)
+      docEl.removeEventListener('pointerleave', onLeave)
+      window.removeEventListener('blur', onBlur)
+    }
+  }, [showControls, scheduleHideControls, clearHideTimer])
 
   useEffect(() => {
     try {
@@ -80,7 +144,7 @@ export function MiniPlayer({
     } catch {
       /* empty */
     }
-    void window.api.setMiniSize?.(368, showLyrics ? 226 : 132)
+    void window.api.setMiniSize?.(MINI_W, showLyrics ? MINI_H_LYRICS : MINI_H_COMPACT)
   }, [showLyrics])
 
   useEffect(() => {
@@ -89,24 +153,78 @@ export function MiniPlayer({
     } catch {
       /* empty */
     }
-    void window.api.setMiniOpacity?.(blendMode ? (hovered ? 1 : 0.93) : 1)
+    void window.api.setMiniOpacity?.(blendMode ? (hovered ? 1 : 0.94) : 1)
   }, [blendMode, hovered])
 
-  const handleEnter = (): void => {
-    if (hideTimerRef.current) {
-      clearTimeout(hideTimerRef.current)
-      hideTimerRef.current = null
+  // Smoothly glide the active lyric line to vertical center using GPU translateY.
+  const scrollLyrics = useCallback((index: number, instant = false): void => {
+    const viewport = lyricsViewportRef.current
+    const trackEl = lyricsTrackRef.current
+    if (!viewport || !trackEl) return
+    const targetEl = trackEl.children[index] as HTMLElement | undefined
+    if (!targetEl) {
+      trackEl.style.transform = 'translateY(0px)'
+      return
     }
-    setHovered(true)
-  }
+    const padY = Math.round(viewport.clientHeight * 0.42)
+    trackEl.style.paddingTop = `${padY}px`
+    trackEl.style.paddingBottom = `${padY}px`
 
-  const handleLeave = (): void => {
-    if (hideTimerRef.current) clearTimeout(hideTimerRef.current)
-    hideTimerRef.current = setTimeout(() => {
-      setHovered(false)
-      setVolOpen(false)
-    }, 140)
-  }
+    const target = targetEl.offsetTop - (viewport.clientHeight - targetEl.clientHeight) / 2
+    const max = Math.max(0, trackEl.scrollHeight - viewport.clientHeight)
+    const clamped = Math.max(0, Math.min(max, target))
+
+    if (instant) {
+      trackEl.style.transition = 'none'
+      trackEl.style.transform = `translateY(${-clamped}px)`
+      void trackEl.offsetHeight
+      trackEl.style.transition = ''
+    } else {
+      trackEl.style.transform = `translateY(${-clamped}px)`
+    }
+  }, [])
+
+  const targetLyricIdx =
+    parsedLyrics.length === 0
+      ? -1
+      : activeLyricIndex >= 0 && activeLyricIndex < parsedLyrics.length
+        ? activeLyricIndex
+        : 0
+
+  // Keep ref in sync so the ResizeObserver always reads the live index.
+  useEffect(() => {
+    targetLyricIdxRef.current = targetLyricIdx
+  }, [targetLyricIdx])
+
+  // Smooth slide on line change.
+  useEffect(() => {
+    if (!showLyrics || targetLyricIdx < 0) return
+    scrollLyrics(targetLyricIdx, false)
+  }, [showLyrics, targetLyricIdx, scrollLyrics])
+
+  // Instant snap on track change or when opening the lyrics pane.
+  useEffect(() => {
+    if (!showLyrics || targetLyricIdxRef.current < 0) return
+    const id = requestAnimationFrame(() => {
+      if (targetLyricIdxRef.current >= 0) scrollLyrics(targetLyricIdxRef.current, true)
+    })
+    return () => cancelAnimationFrame(id)
+  }, [showLyrics, track?.id, parsedLyrics.length, scrollLyrics])
+
+  // Re-center cleanly only if the lyrics viewport box actually changes size.
+  // Reading from targetLyricIdxRef keeps this observer mounted across line
+  // changes so it never cancels the smooth glide with an instant snap.
+  useEffect(() => {
+    if (!showLyrics) return
+    const viewport = lyricsViewportRef.current
+    if (!viewport) return
+    const ro = new ResizeObserver(() => {
+      const idx = targetLyricIdxRef.current
+      if (idx >= 0) scrollLyrics(idx, true)
+    })
+    ro.observe(viewport)
+    return () => ro.disconnect()
+  }, [showLyrics, scrollLyrics])
 
   const seekFromClientX = (clientX: number): void => {
     const el = scrubRef.current
@@ -116,28 +234,48 @@ export function MiniPlayer({
     onSeek(pct * duration)
   }
 
-  const progress = duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0
+  const handleDragStart = (e: React.PointerEvent<HTMLDivElement>): void => {
+    if (e.button !== 0) return
+    const target = e.target as HTMLElement | null
+    if (target?.closest('button, input, .mini-art, .mini-scrub, .mini-volwrap, .mini-lyric-line')) {
+      return
+    }
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startMouseX: e.screenX,
+      startMouseY: e.screenY,
+      startWinX: window.screenX,
+      startWinY: window.screenY
+    }
+    setDragging(true)
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }
 
-  const isIntro = parsedLyrics.length > 0 && activeLyricIndex < 0
-  const safeIdx =
-    parsedLyrics.length === 0
-      ? -1
-      : activeLyricIndex >= 0 && activeLyricIndex < parsedLyrics.length
-        ? activeLyricIndex
-        : -1
-  const activeLyric = isIntro ? '• • •' : safeIdx >= 0 ? parsedLyrics[safeIdx]?.text : ''
-  const nextLyric = isIntro
-    ? parsedLyrics[0]?.text || ''
-    : safeIdx >= 0 && safeIdx + 1 < parsedLyrics.length
-      ? parsedLyrics[safeIdx + 1]?.text || ''
-      : ''
+  const handleDragMove = (e: React.PointerEvent<HTMLDivElement>): void => {
+    const d = dragRef.current
+    if (!d || d.pointerId !== e.pointerId) return
+    const nextX = d.startWinX + (e.screenX - d.startMouseX)
+    const nextY = d.startWinY + (e.screenY - d.startMouseY)
+    window.api.moveMiniWindow?.(nextX, nextY)
+  }
+
+  const handleDragEnd = (e: React.PointerEvent<HTMLDivElement>): void => {
+    const d = dragRef.current
+    if (!d || d.pointerId !== e.pointerId) return
+    dragRef.current = null
+    setDragging(false)
+  }
+
+  const progress = duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0
+  const controlsVisible = hovered || !blendMode
 
   return (
     <div
-      className={`mini-player${hovered ? ' show' : ''}${blendMode ? ' blend' : ''}${showLyrics ? ' has-lyrics' : ''}`}
-      onMouseEnter={handleEnter}
-      onMouseMove={handleEnter}
-      onMouseLeave={handleLeave}
+      className={`mini-player${controlsVisible ? ' show' : ''}${blendMode ? ' blend' : ''}${showLyrics ? ' has-lyrics' : ''}${dragging ? ' is-dragging' : ''}`}
+      onPointerDown={handleDragStart}
+      onPointerMove={handleDragMove}
+      onPointerUp={handleDragEnd}
+      onPointerCancel={handleDragEnd}
     >
       {/* Blurred album-art ambient backdrop */}
       {track?.cover && (
@@ -149,14 +287,19 @@ export function MiniPlayer({
       )}
       <div className="mini-bg-scrim" aria-hidden="true" />
 
-      {/* Main horizontal strip (draggable background, crisp controls) */}
+      {/* Main horizontal strip */}
       <div className="mini-main">
-        <div className="mini-art" onClick={onTogglePlay} title={isPlaying ? 'Pause' : 'Play'}>
+        <div
+          className="mini-art"
+          onClick={onTogglePlay}
+          role="button"
+          aria-label={isPlaying ? 'Pause' : 'Play'}
+        >
           {track?.cover ? (
             <img src={track.cover} alt="" draggable={false} />
           ) : (
             <div className="mini-no-cover">
-              <Music size={22} opacity={0.55} />
+              <Music size={20} opacity={0.55} />
             </div>
           )}
           {isPlaying && !isLoading && (
@@ -166,61 +309,55 @@ export function MiniPlayer({
               <span />
             </div>
           )}
-          {isLoading && <div className="mini-loading-dot" title="Loading…" />}
+          {isLoading && <div className="mini-loading-dot" aria-label="Loading" />}
         </div>
 
         <div className="mini-meta">
-          <div className="mini-title" title={track?.title || ''}>
-            {track?.title || 'Nothing playing'}
-          </div>
-          <div className="mini-artist" title={track?.artist || ''}>
-            {track?.artist || 'Unknown Artist'}
-          </div>
+          <div className="mini-title">{track?.title || 'Nothing playing'}</div>
+          <div className="mini-artist">{track?.artist || 'Unknown Artist'}</div>
         </div>
       </div>
 
-      {/* Optional live lyrics strip */}
+      {/* Smooth animated live lyrics viewport */}
       {showLyrics && (
-        <div className="mini-lyrics-box">
+        <div ref={lyricsViewportRef} className="mini-lyrics-viewport">
           {parsedLyrics.length === 0 ? (
             <div className="mini-lyric-empty">No lyrics for this track</div>
           ) : (
-            <>
-              <div className="mini-lyric-active">{activeLyric}</div>
-              {nextLyric && <div className="mini-lyric-next">{nextLyric}</div>}
-            </>
+            <div ref={lyricsTrackRef} className="mini-lyrics-track">
+              {parsedLyrics.map((line, idx) => {
+                const isActive = activeLyricIndex >= 0 && idx === activeLyricIndex
+                const isPast = activeLyricIndex >= 0 && idx < activeLyricIndex
+                return (
+                  <div
+                    key={`${track?.id || 't'}-${idx}-${line.time}`}
+                    className={`mini-lyric-line${isActive ? ' active' : ''}${isPast ? ' past' : ''}`}
+                    onClick={() => onSeek(line.time)}
+                  >
+                    {line.text || '• • •'}
+                  </div>
+                )
+              })}
+            </div>
           )}
         </div>
       )}
 
-      {/* Clean single control row: transport left, utilities right */}
+      {/* Control bar overlay/footer: slides & fades smoothly without squeezing lyrics */}
       <div className="mini-bar">
         <div className="mini-transport">
-          <button
-            type="button"
-            className="mini-btn"
-            onClick={onPrev}
-            title="Previous (Shift+←)"
-            aria-label="Previous"
-          >
+          <button type="button" className="mini-btn" onClick={onPrev} aria-label="Previous">
             <SkipBack size={13} />
           </button>
           <button
             type="button"
             className="mini-btn mini-play"
             onClick={onTogglePlay}
-            title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
             aria-label={isPlaying ? 'Pause' : 'Play'}
           >
             <MorphPlayPause playing={isPlaying} size={14} />
           </button>
-          <button
-            type="button"
-            className="mini-btn"
-            onClick={onNext}
-            title="Next (Shift+→)"
-            aria-label="Next"
-          >
+          <button type="button" className="mini-btn" onClick={onNext} aria-label="Next">
             <SkipForward size={13} />
           </button>
         </div>
@@ -244,7 +381,6 @@ export function MiniPlayer({
                 value={volumeToSliderPos(isMuted ? 0 : volume)}
                 onChange={(p) => onVolumeChange(sliderPosToVolume(p))}
                 formatValue={() => `${Math.round((isMuted ? 0 : volume) * 100)}%`}
-                title={`Volume: ${Math.round((isMuted ? 0 : volume) * 100)}%`}
                 ariaLabel="Volume"
               />
             </div>
@@ -252,7 +388,6 @@ export function MiniPlayer({
               type="button"
               className="mini-chip"
               onClick={onToggleMute}
-              title={isMuted ? 'Unmute (M)' : 'Mute (M)'}
               aria-label={isMuted ? 'Unmute' : 'Mute'}
             >
               <MorphVolume level={volume} muted={isMuted} size={12} />
@@ -263,7 +398,6 @@ export function MiniPlayer({
             className="mini-chip"
             data-active={showLyrics ? 'true' : 'false'}
             onClick={() => setShowLyrics((v) => !v)}
-            title={showLyrics ? 'Hide lyrics' : 'Show lyrics'}
             aria-label="Toggle miniplayer lyrics"
           >
             <Mic2 size={12} />
@@ -273,7 +407,6 @@ export function MiniPlayer({
             className="mini-chip"
             data-active={blendMode ? 'true' : 'false'}
             onClick={() => setBlendMode((v) => !v)}
-            title={blendMode ? 'Blend with screen: On' : 'Blend with screen: Off'}
             aria-label="Blend with screen"
           >
             <MorphEye visible={blendMode} size={12} />
@@ -282,7 +415,6 @@ export function MiniPlayer({
             type="button"
             className="mini-chip"
             onClick={onRestore}
-            title="Restore full window"
             aria-label="Restore full window"
           >
             <Maximize2 size={12} />
@@ -310,7 +442,7 @@ export function MiniPlayer({
         onPointerCancel={() => {
           scrubbingRef.current = false
         }}
-        title="Seek"
+        aria-label="Seek"
       >
         <div className="mini-scrub-fill" style={{ transform: `scaleX(${progress})` }} />
       </div>

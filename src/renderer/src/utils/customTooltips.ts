@@ -144,6 +144,7 @@ export function installCustomTooltips(): () => void {
 
   const findTooltipTarget = (start: EventTarget | null): HTMLElement | null => {
     let node: Element | null = start instanceof Element ? start : null
+    if (node?.closest('.mini-player')) return null
     while (node && node !== document.body) {
       if (
         node instanceof HTMLElement &&

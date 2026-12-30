@@ -3129,21 +3129,22 @@ export default function App() {
   }, [addToast])
 
   // Apply the UI scale to Electron's webFrame so the whole interface scales.
+  // Keep the mini player locked at 1.0x so its compact window always fits cleanly.
   useEffect(() => {
-    if (window.api?.setZoomFactor) window.api.setZoomFactor(uiScale)
-  }, [uiScale])
+    if (window.api?.setZoomFactor) window.api.setZoomFactor(isMini ? 1 : uiScale)
+  }, [uiScale, isMini])
 
   // Ctrl + mouse wheel anywhere zooms the interface up/down and persists.
   useEffect(() => {
     const onWheel = (e: WheelEvent): void => {
-      if (!e.ctrlKey) return
+      if (!e.ctrlKey || isMini) return
       e.preventDefault()
       const dy = (e as unknown as { deltaY?: number }).deltaY ?? 0
       changeUiScale(dy < 0 ? 0.05 : -0.05)
     }
     window.addEventListener('wheel', onWheel, { passive: false })
     return () => window.removeEventListener('wheel', onWheel)
-  }, [changeUiScale])
+  }, [changeUiScale, isMini])
 
   useEffect(() => {
     if (!hydratedRef.current || !window.api?.saveSettings) return

@@ -175,6 +175,7 @@ contextBridge.exposeInMainWorld('api', {
   setMiniSize: (width: number, height: number) =>
     ipcRenderer.invoke('window:set-mini-size', width, height),
   setMiniOpacity: (opacity: number) => ipcRenderer.invoke('window:set-mini-opacity', opacity),
+  moveMiniWindow: (x: number, y: number) => ipcRenderer.send('window:move-mini', x, y),
   onMiniModeChange: (callback: (mini: boolean) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, mini: boolean) => callback(mini)
     ipcRenderer.on('window:mini-mode', listener)

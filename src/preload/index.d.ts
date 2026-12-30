@@ -134,6 +134,7 @@ export interface CustomAPI {
   exitMiniMode: () => Promise<void>
   setMiniSize: (width: number, height: number) => Promise<void>
   setMiniOpacity: (opacity: number) => Promise<void>
+  moveMiniWindow: (x: number, y: number) => void
   onMiniModeChange: (callback: (mini: boolean) => void) => () => void
   setZoomFactor?: (factor: number) => void
   getZoomFactor?: () => number

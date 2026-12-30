@@ -211,7 +211,7 @@ app.on('open-file', (event, filePath) => {
 const NORMAL_MIN_W = 860
 const NORMAL_MIN_H = 600
 const MINI_DEFAULT_W = 368
-const MINI_DEFAULT_H = 132
+const MINI_DEFAULT_H = 128
 let miniModeActive = false
 let normalBounds: Electron.Rectangle | null = null
 let wasMaximizedBeforeMini = false
@@ -2052,6 +2052,12 @@ ipcMain.handle('window:set-mini-opacity', (event, opacity: number) => {
   if (!miniModeActive || !win || win.isDestroyed()) return
   const clamped = Math.max(0.25, Math.min(1, Number(opacity) || 1))
   win.setOpacity(clamped)
+})
+
+ipcMain.on('window:move-mini', (event, x: number, y: number) => {
+  const win = BrowserWindow.fromWebContents(event.sender)
+  if (!miniModeActive || !win || win.isDestroyed()) return
+  win.setPosition(Math.round(x), Math.round(y), false)
 })
 
 // ----------------------------------------------------
