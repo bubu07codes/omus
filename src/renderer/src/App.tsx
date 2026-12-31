@@ -11,6 +11,7 @@ import React, {
 import { installSlidingIndicators } from './utils/slidingIndicators'
 import { installCustomTooltips } from './utils/customTooltips'
 import { installNiceTyping, type NiceTypingIntensity } from './utils/niceTyping'
+import { installCascadeOpenings } from './utils/cascadeOpenings'
 import { installMorphButtons } from './utils/morphButtons'
 import { LaunchSplash } from './components/LaunchSplash'
 import { LAUNCH_ANIM_OPTIONS, type LaunchAnimMode } from './constants/launchAnims'
@@ -229,7 +230,8 @@ interface SavedSettings {
   fluidBgSpeed?: 'calm' | 'smooth' | 'dynamic'
   fluidBgSaturation?: number
   fluidBgMode?: 'aurora' | 'waves' | 'prism' | 'nebula'
-  fullscreenMode?: 'normal' | 'cover'
+  fullscreenMode?: 'normal' | 'blended' | 'cover'
+  fullscreenBlendedMetaPos?: 'top' | 'bottom' | 'off'
   fullscreenAmbience?: boolean
   likedTrackIds?: string[]
   lyricFontSize?: number
@@ -264,6 +266,7 @@ interface SavedSettings {
   showTooltipShortcuts?: boolean
   niceTyping?: boolean
   niceTypingIntensity?: NiceTypingIntensity
+  cascadeOpenings?: boolean
   onboardingDone?: boolean
   watchedFolders?: string[]
   dockOpen?: boolean
@@ -419,99 +422,116 @@ const FluidBackgroundLayer = React.memo(function FluidBackgroundLayer({
   const artAt = (pos: string, src?: string | null) =>
     src ? { ...makeArtBg(src), backgroundPosition: pos } : undefined
 
+  const baseLayer = (bgSrc?: string | null) => (
+    <div
+      className="fluid-bg-base"
+      style={bgSrc ? { backgroundImage: `url(${bgSrc})` } : undefined}
+    />
+  )
+
   const renderLayers = (src?: string | null) => {
     if (mode === 'waves') {
       return (
-        <div className="fb-waves">
-          <div
-            className="fb-wave fb-wave-1"
-            style={{
-              ...artAt('center 40%', src),
-              animationDuration: `${Math.round(speedSecs * 0.9 * 10) / 10}s`
-            }}
-          />
-          <div
-            className="fb-wave fb-wave-2"
-            style={{
-              ...artAt('20% 55%', src),
-              animationDuration: `${Math.round(speedSecs * 1.2 * 10) / 10}s`
-            }}
-          />
-          <div
-            className="fb-wave fb-wave-3"
-            style={{
-              ...artAt('75% 45%', src),
-              animationDuration: `${Math.round(speedSecs * 1.5 * 10) / 10}s`
-            }}
-          />
-          <div
-            className="fb-wave fb-wave-4"
-            style={{
-              ...artAt('50% 70%', src),
-              animationDuration: `${Math.round(speedSecs * 1.8 * 10) / 10}s`
-            }}
-          />
-        </div>
+        <>
+          {baseLayer(src)}
+          <div className="fb-waves">
+            <div
+              className="fb-wave fb-wave-1"
+              style={{
+                ...artAt('center 40%', src),
+                animationDuration: `${Math.round(speedSecs * 0.9 * 10) / 10}s`
+              }}
+            />
+            <div
+              className="fb-wave fb-wave-2"
+              style={{
+                ...artAt('20% 55%', src),
+                animationDuration: `${Math.round(speedSecs * 1.2 * 10) / 10}s`
+              }}
+            />
+            <div
+              className="fb-wave fb-wave-3"
+              style={{
+                ...artAt('75% 45%', src),
+                animationDuration: `${Math.round(speedSecs * 1.5 * 10) / 10}s`
+              }}
+            />
+            <div
+              className="fb-wave fb-wave-4"
+              style={{
+                ...artAt('50% 70%', src),
+                animationDuration: `${Math.round(speedSecs * 1.8 * 10) / 10}s`
+              }}
+            />
+          </div>
+        </>
       )
     }
     if (mode === 'prism') {
       return (
-        <div className="fb-prism">
-          <div
-            className="fb-prism-piece fb-prism-1"
-            style={{
-              ...artAt('30% 45%', src),
-              animationDuration: `${Math.round(speedSecs * 0.9 * 10) / 10}s`
-            }}
-          />
-          <div
-            className="fb-prism-piece fb-prism-2"
-            style={{
-              ...artAt('65% 60%', src),
-              animationDuration: `${Math.round(speedSecs * 1.2 * 10) / 10}s`
-            }}
-          />
-          <div
-            className="fb-prism-piece fb-prism-3"
-            style={{
-              ...artAt('45% 35%', src),
-              animationDuration: `${Math.round(speedSecs * 1.5 * 10) / 10}s`
-            }}
-          />
-        </div>
+        <>
+          {baseLayer(src)}
+          <div className="fb-prism">
+            <div
+              className="fb-prism-piece fb-prism-1"
+              style={{
+                ...artAt('30% 45%', src),
+                animationDuration: `${Math.round(speedSecs * 0.9 * 10) / 10}s`
+              }}
+            />
+            <div
+              className="fb-prism-piece fb-prism-2"
+              style={{
+                ...artAt('65% 60%', src),
+                animationDuration: `${Math.round(speedSecs * 1.2 * 10) / 10}s`
+              }}
+            />
+            <div
+              className="fb-prism-piece fb-prism-3"
+              style={{
+                ...artAt('45% 35%', src),
+                animationDuration: `${Math.round(speedSecs * 1.5 * 10) / 10}s`
+              }}
+            />
+          </div>
+        </>
       )
     }
     if (mode === 'nebula') {
       return (
-        <div className="fb-nebula">
-          <div
-            className="fb-blob fb-blob-1"
-            style={{
-              ...artAt('30% 45%', src),
-              animationDuration: `${Math.round(speedSecs * 0.9 * 10) / 10}s`
-            }}
-          />
-          <div
-            className="fb-blob fb-blob-2"
-            style={{
-              ...artAt('65% 60%', src),
-              animationDuration: `${Math.round(speedSecs * 1.2 * 10) / 10}s`
-            }}
-          />
-          <div
-            className="fb-blob fb-blob-3"
-            style={{
-              ...artAt('45% 35%', src),
-              animationDuration: `${Math.round(speedSecs * 1.5 * 10) / 10}s`
-            }}
-          />
-        </div>
+        <>
+          {baseLayer(src)}
+          <div className="fb-nebula">
+            <div
+              className="fb-blob fb-blob-1"
+              style={{
+                ...artAt('30% 45%', src),
+                animationDuration: `${Math.round(speedSecs * 0.9 * 10) / 10}s`
+              }}
+            />
+            <div
+              className="fb-blob fb-blob-2"
+              style={{
+                ...artAt('65% 60%', src),
+                animationDuration: `${Math.round(speedSecs * 1.2 * 10) / 10}s`
+              }}
+            />
+            <div
+              className="fb-blob fb-blob-3"
+              style={{
+                ...artAt('45% 35%', src),
+                animationDuration: `${Math.round(speedSecs * 1.5 * 10) / 10}s`
+              }}
+            />
+          </div>
+        </>
       )
     }
     // Aurora — the classic morphing cover-art orbs (default).
     if (src) {
       return (
         <>
+          {baseLayer(src)}
           <div
             className="fluid-orb orb-1"
             style={{
@@ -538,6 +558,7 @@ const FluidBackgroundLayer = React.memo(function FluidBackgroundLayer({
     }
     return (
       <>
+        {baseLayer(src)}
         <div
           className="fluid-orb orb-1"
           style={{
@@ -869,6 +890,13 @@ export default function App() {
       return 'normal'
     }
   })
+  const [cascadeOpenings, setCascadeOpenings] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('omus.cascadeOpenings') !== 'false'
+    } catch {
+      return true
+    }
+  })
   const [minimizeToTray, setMinimizeToTray] = useState<boolean>(() => {
     try {
       return localStorage.getItem('omus.minimizeToTray') === 'true'
@@ -891,7 +919,10 @@ export default function App() {
   const [fluidBgMode, setFluidBgMode] = useState<'aurora' | 'waves' | 'prism' | 'nebula'>('waves')
 
   // ---- Fullscreen preferences ----
-  const [fullscreenMode, setFullscreenMode] = useState<'normal' | 'cover'>('normal')
+  const [fullscreenMode, setFullscreenMode] = useState<'normal' | 'blended' | 'cover'>('normal')
+  const [fullscreenBlendedMetaPos, setFullscreenBlendedMetaPos] = useState<
+    'top' | 'bottom' | 'off'
+  >('top')
   const [fullscreenAmbience, setFullscreenAmbience] = useState(true)
 
   // ---- Modals / Overlays ----
@@ -900,6 +931,7 @@ export default function App() {
   const [onboardingDone, setOnboardingDone] = useState(false)
   const [isFullscreenCover, setIsFullscreenCover] = useState(false)
   const [isFullscreenClosing, setIsFullscreenClosing] = useState(false)
+  const [fsLayoutMenuOpen, setFsLayoutMenuOpen] = useState(false)
   const fsCloseTimerRef = useRef<number | null>(null)
   useEffect(() => {
     if (!isFullscreenCover && fsCloseTimerRef.current) {
@@ -1221,6 +1253,7 @@ export default function App() {
   useEffect(() => installSlidingIndicators(), [])
   useEffect(() => installCustomTooltips(), [])
   useEffect(() => installNiceTyping(), [])
+  useEffect(() => installCascadeOpenings(), [])
   useEffect(() => installMorphButtons(), [])
   const clampFrameGap = (v: number): number => Math.min(20, Math.max(0, Math.round(v)))
   const clampUiScale = (v: number): number =>
@@ -1710,6 +1743,15 @@ export default function App() {
   }, [niceTyping, niceTypingIntensity])
 
   useEffect(() => {
+    document.documentElement.dataset.cascadeOpenings = String(cascadeOpenings)
+    try {
+      localStorage.setItem('omus.cascadeOpenings', String(cascadeOpenings))
+    } catch {
+      /* ignore */
+    }
+  }, [cascadeOpenings])
+
+  useEffect(() => {
     try {
       localStorage.setItem('omus.minimizeToTray', String(minimizeToTray))
     } catch {
@@ -1869,7 +1911,7 @@ export default function App() {
         true
       )
     }
-  }, [isFullscreenCover, scrollLyricToCenter])
+  }, [isFullscreenCover, fullscreenMode, scrollLyricToCenter])
 
   // Reset the lyric panels to the first line the instant a new track loads.
   // Without this the panel stays wherever the previous song left it (or sits
@@ -1915,7 +1957,10 @@ export default function App() {
   // ---- Fullscreen auto-hiding playback chrome ----
   const armFsHideTimer = (): void => {
     if (fsHideTimerRef.current) window.clearTimeout(fsHideTimerRef.current)
-    fsHideTimerRef.current = window.setTimeout(() => setFsUiVisible(false), 3200)
+    fsHideTimerRef.current = window.setTimeout(() => {
+      setFsUiVisible(false)
+      setFsLayoutMenuOpen(false)
+    }, 3200)
   }
 
   // Wake the chrome on cursor movement: show it immediately and re-arm the hide
@@ -2428,6 +2473,9 @@ export default function App() {
             ) {
               setNiceTypingIntensity(saved.niceTypingIntensity)
             }
+            if (typeof saved.cascadeOpenings === 'boolean') {
+              setCascadeOpenings(saved.cascadeOpenings)
+            }
             if (saved.libraryLayout) setLibraryLayout(saved.libraryLayout)
             if (saved.libraryDensity) setLibraryDensity(saved.libraryDensity)
             if (saved.librarySortKey)
@@ -2465,7 +2513,20 @@ export default function App() {
             if (typeof saved.fluidBgSaturation === 'number')
               setFluidBgSaturation(saved.fluidBgSaturation)
             if (saved.fluidBgMode) setFluidBgMode(saved.fluidBgMode)
-            if (saved.fullscreenMode) setFullscreenMode(saved.fullscreenMode)
+            if (
+              saved.fullscreenMode === 'normal' ||
+              saved.fullscreenMode === 'blended' ||
+              saved.fullscreenMode === 'cover'
+            ) {
+              setFullscreenMode(saved.fullscreenMode)
+            }
+            if (
+              saved.fullscreenBlendedMetaPos === 'top' ||
+              saved.fullscreenBlendedMetaPos === 'bottom' ||
+              saved.fullscreenBlendedMetaPos === 'off'
+            ) {
+              setFullscreenBlendedMetaPos(saved.fullscreenBlendedMetaPos)
+            }
 
             if (typeof saved.fullscreenAmbience === 'boolean')
               setFullscreenAmbience(saved.fullscreenAmbience)
@@ -2944,6 +3005,7 @@ export default function App() {
       fluidBgSaturation,
       fluidBgMode,
       fullscreenMode,
+      fullscreenBlendedMetaPos,
       fullscreenAmbience,
       likedTrackIds,
       lyricFontSize,
@@ -2978,6 +3040,7 @@ export default function App() {
       showTooltipShortcuts,
       niceTyping,
       niceTypingIntensity,
+      cascadeOpenings,
       // Only ever persist `true` (tour finished) — omitted while false so we never
       // stamp the flag onto existing users' settings and re-trigger the tour.
       onboardingDone: onboardingDone || undefined,
@@ -3019,6 +3082,7 @@ export default function App() {
       fluidBgSaturation,
       fluidBgMode,
       fullscreenMode,
+      fullscreenBlendedMetaPos,
       fullscreenAmbience,
       likedTrackIds,
       lyricFontSize,
@@ -3052,6 +3116,7 @@ export default function App() {
       showTooltipShortcuts,
       niceTyping,
       niceTypingIntensity,
+      cascadeOpenings,
       onboardingDone,
       watchedFolders,
       dockOpen,
@@ -3248,6 +3313,7 @@ export default function App() {
     fluidBgSaturation,
     fluidBgMode,
     fullscreenMode,
+    fullscreenBlendedMetaPos,
     fullscreenAmbience,
     likedTrackIds,
     lyricFontSize,
@@ -3277,6 +3343,7 @@ export default function App() {
     showTooltipShortcuts,
     niceTyping,
     niceTypingIntensity,
+    cascadeOpenings,
     onboardingDone,
     watchedFolders,
     dockOpen,
@@ -4404,6 +4471,7 @@ export default function App() {
     setFluidBgSaturation(155)
     setFluidBgMode('waves')
     setFullscreenMode('normal')
+    setFullscreenBlendedMetaPos('top')
     setFullscreenAmbience(true)
     setLyricFontSize(42)
     setLyricAlignment('left')
@@ -4436,6 +4504,7 @@ export default function App() {
     setShowTooltipShortcuts(true)
     setNiceTyping(true)
     setNiceTypingIntensity('normal')
+    setCascadeOpenings(true)
     addToast('Settings reset to defaults', undefined, 'info')
   }
 
@@ -8467,7 +8536,7 @@ export default function App() {
                           <div className="settings-row-text">
                             <div className="settings-row-title">Layout</div>
                             <div className="settings-row-desc">
-                              Full shows lyrics and info, Cover only shows artwork or video.
+                              Choose Standard side-by-side, Blended edge-to-edge art, or Cover only.
                             </div>
                           </div>
                           <div className="seg">
@@ -8475,7 +8544,13 @@ export default function App() {
                               data-active={fullscreenMode === 'normal'}
                               onClick={() => setFullscreenMode('normal')}
                             >
-                              Full
+                              Standard
+                            </button>
+                            <button
+                              data-active={fullscreenMode === 'blended'}
+                              onClick={() => setFullscreenMode('blended')}
+                            >
+                              Blended
                             </button>
                             <button
                               data-active={fullscreenMode === 'cover'}
@@ -8483,6 +8558,43 @@ export default function App() {
                             >
                               Cover only
                             </button>
+                          </div>
+                        </div>
+                        <div
+                          className="omus-collapse"
+                          data-open={fullscreenMode === 'blended'}
+                          aria-hidden={fullscreenMode !== 'blended'}
+                        >
+                          <div className="omus-collapse-inner">
+                            <div className="settings-row">
+                              <div className="settings-row-text">
+                                <div className="settings-row-title">Track info badge</div>
+                                <div className="settings-row-desc">
+                                  Show the song title and artist badge at the top-left, bottom-left,
+                                  or hide it in Blended mode.
+                                </div>
+                              </div>
+                              <div className="seg">
+                                <button
+                                  data-active={fullscreenBlendedMetaPos === 'top'}
+                                  onClick={() => setFullscreenBlendedMetaPos('top')}
+                                >
+                                  Top
+                                </button>
+                                <button
+                                  data-active={fullscreenBlendedMetaPos === 'bottom'}
+                                  onClick={() => setFullscreenBlendedMetaPos('bottom')}
+                                >
+                                  Bottom
+                                </button>
+                                <button
+                                  data-active={fullscreenBlendedMetaPos === 'off'}
+                                  onClick={() => setFullscreenBlendedMetaPos('off')}
+                                >
+                                  Off
+                                </button>
+                              </div>
+                            </div>
                           </div>
                         </div>
                         <div className="settings-row">
@@ -9312,6 +9424,27 @@ export default function App() {
                             </div>
                           </div>
                         )}
+                      </div>
+                      <div className="settings-section">
+                        <div className="settings-row">
+                          <div className="settings-row-text">
+                            <div className="settings-row-title">Cascade openings</div>
+                            <div className="settings-row-desc">
+                              Stagger views, sections, modals, and cards with a subtle entrance
+                              offset
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="switch-label"
+                            onClick={() => setCascadeOpenings((v) => !v)}
+                            aria-label="Toggle cascade openings"
+                          >
+                            <span className="switch-track" data-active={cascadeOpenings}>
+                              <span className="switch-knob" />
+                            </span>
+                          </button>
+                        </div>
                       </div>
                       <div className="settings-section">
                         <div
@@ -10795,13 +10928,20 @@ export default function App() {
       {/* FULLSCREEN VIEW */}
       {isFullscreenCover && currentTrack && (
         <div
-          className={`fullscreen-visualizer${fsUiVisible ? ' fs-ui-visible' : ''}${fullscreenMode === 'cover' ? ' fs-cover-only' : ''}${fullscreenAmbience && fluidBgEnabled ? ' fs-ambience' : ''}${isFullscreenClosing ? ' is-closing' : ''}`}
+          className={`fullscreen-visualizer${fsUiVisible ? ' fs-ui-visible' : ''}${fullscreenMode === 'cover' ? ' fs-cover-only' : ''}${fullscreenMode === 'blended' ? ' fs-blended' : ''}${fullscreenAmbience && fluidBgEnabled ? ' fs-ambience' : ''}${isFullscreenClosing ? ' is-closing' : ''}`}
           onMouseMove={wakeFsControls}
+          onClick={() => {
+            if (fsLayoutMenuOpen) setFsLayoutMenuOpen(false)
+          }}
         >
           {fullscreenAmbience && fluidBgEnabled && (
             <FluidBackgroundLayer
               cover={currentTrack.cover}
-              opacity={currentTrack.cover ? fluidBgOpacity * 0.4 : fluidBgOpacity}
+              opacity={
+                currentTrack.cover
+                  ? fluidBgOpacity * (fullscreenMode === 'blended' ? 0.56 : 0.4)
+                  : fluidBgOpacity
+              }
               blur={fluidBgBlur}
               saturation={fluidBgSaturation}
               duration={fluidAnimDuration}
@@ -10809,6 +10949,45 @@ export default function App() {
               paused={!isPlaying}
               softScrim
             />
+          )}
+          {fullscreenMode === 'blended' && (
+            <>
+              <div className="fs-blended-backdrop" aria-hidden="true">
+                {!isVideoTrack && (
+                  <div
+                    className="fs-blended-art-pane"
+                    data-nolyrics={parsedLyrics.length === 0 ? 'true' : undefined}
+                  >
+                    {currentTrack.cover ? (
+                      <CrossfadeArt
+                        trackKey={currentTrack.id}
+                        cover={currentTrack.cover}
+                        slideDir={trackSlideDir}
+                      />
+                    ) : (
+                      <div className="fs-cover-layer fs-cover-placeholder">
+                        <Music size={110} opacity={0.22} />
+                      </div>
+                    )}
+                  </div>
+                )}
+                <div className="fs-blended-scrim" />
+              </div>
+              {fullscreenBlendedMetaPos !== 'off' && (
+                <div className="fs-blended-badge" data-pos={fullscreenBlendedMetaPos}>
+                  <div className="fs-blended-badge-title">{currentTrack.title}</div>
+                  <div className="fs-blended-badge-sub">
+                    <span
+                      className={currentTrack.artist ? 'artist-link' : undefined}
+                      onClick={() => openArtistPage(currentTrack.artist)}
+                    >
+                      {currentTrack.artist || 'Unknown Artist'}
+                    </span>
+                    {currentTrack.album ? ` · ${currentTrack.album}` : ''}
+                  </div>
+                </div>
+              )}
+            </>
           )}
           <div
             className="fs-chrome fs-chrome-top"
@@ -10821,29 +11000,101 @@ export default function App() {
               marginBottom: 12
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <div className="seg" role="group" aria-label="Fullscreen layout">
-                <button
-                  type="button"
-                  data-active={fullscreenMode === 'normal'}
-                  onClick={() => setFullscreenMode('normal')}
-                  title="Show cover art and lyrics"
-                >
-                  Normal
-                </button>
-                <button
-                  type="button"
-                  data-active={fullscreenMode === 'cover'}
-                  onClick={() => setFullscreenMode('cover')}
-                  title="Show cover art only"
-                >
-                  Cover Only
-                </button>
-              </div>
+            <div className="fs-layout-menu-wrap" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                className="icon-btn fs-layout-toggle"
+                aria-expanded={fsLayoutMenuOpen}
+                aria-haspopup="menu"
+                aria-label="Fullscreen layout options"
+                title="Layout options"
+                onClick={() => {
+                  setFsLayoutMenuOpen((open) => {
+                    const next = !open
+                    if (next) holdFsControls()
+                    return next
+                  })
+                }}
+              >
+                <Settings2 size={16} />
+              </button>
+              {fsLayoutMenuOpen && (
+                <div className="fs-layout-popover" role="menu" aria-label="Fullscreen layout">
+                  <div className="fs-layout-popover-group">
+                    <div className="fs-layout-popover-label">Layout</div>
+                    <div className="seg" role="group" aria-label="Fullscreen layout">
+                      <button
+                        type="button"
+                        data-active={fullscreenMode === 'normal'}
+                        onClick={() => setFullscreenMode('normal')}
+                        title="Show cover art and lyrics side by side"
+                      >
+                        Standard
+                      </button>
+                      <button
+                        type="button"
+                        data-active={fullscreenMode === 'blended'}
+                        onClick={() => setFullscreenMode('blended')}
+                        title="Blend artwork into the ambient lyrics backdrop"
+                      >
+                        Blended
+                      </button>
+                      <button
+                        type="button"
+                        data-active={fullscreenMode === 'cover'}
+                        onClick={() => setFullscreenMode('cover')}
+                        title="Show cover art only"
+                      >
+                        Cover
+                      </button>
+                    </div>
+                  </div>
+                  <div
+                    className="omus-collapse"
+                    data-open={fullscreenMode === 'blended'}
+                    aria-hidden={fullscreenMode !== 'blended'}
+                  >
+                    <div className="omus-collapse-inner">
+                      <div className="fs-layout-popover-group" style={{ paddingTop: 2 }}>
+                        <div className="fs-layout-popover-label">Track badge</div>
+                        <div className="seg" role="group" aria-label="Track info position">
+                          <button
+                            type="button"
+                            data-active={fullscreenBlendedMetaPos === 'top'}
+                            onClick={() => setFullscreenBlendedMetaPos('top')}
+                            title="Pin track badge to top-left corner"
+                          >
+                            Top
+                          </button>
+                          <button
+                            type="button"
+                            data-active={fullscreenBlendedMetaPos === 'bottom'}
+                            onClick={() => setFullscreenBlendedMetaPos('bottom')}
+                            title="Pin track badge to bottom-left corner"
+                          >
+                            Bottom
+                          </button>
+                          <button
+                            type="button"
+                            data-active={fullscreenBlendedMetaPos === 'off'}
+                            onClick={() => setFullscreenBlendedMetaPos('off')}
+                            title="Hide track badge"
+                          >
+                            Off
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
             <button
               className="icon-btn"
-              onClick={closeFullscreen}
+              onClick={() => {
+                setFsLayoutMenuOpen(false)
+                closeFullscreen()
+              }}
               title="Exit Fullscreen (F / Esc)"
             >
               <Minimize2 size={19} />
@@ -10852,134 +11103,158 @@ export default function App() {
 
           <div
             className={
-              fullscreenMode === 'cover'
-                ? 'fullscreen-body fullscreen-body-nolyrics'
-                : parsedLyrics.length > 0
-                  ? 'fullscreen-body'
-                  : 'fullscreen-body fullscreen-body-nolyrics'
+              fullscreenMode === 'blended'
+                ? 'fullscreen-body fs-blended-body'
+                : fullscreenMode === 'cover'
+                  ? 'fullscreen-body fullscreen-body-nolyrics'
+                  : parsedLyrics.length > 0
+                    ? 'fullscreen-body'
+                    : 'fullscreen-body fullscreen-body-nolyrics'
             }
           >
-            <div className="fullscreen-cover-side">
-              {isVideoTrack ? (
-                <div
-                  key={currentTrack.id}
-                  className="fullscreen-video-wrap now-playing-enter"
-                  data-slide={trackSlideDir}
-                >
-                  <video
-                    ref={videoRef}
-                    src={videoSrc || undefined}
-                    muted
-                    playsInline
-                    preload="auto"
-                    onClick={togglePlay}
-                  />
-                </div>
-              ) : (
-                <div className="fullscreen-cover-wrap">
-                  <CrossfadeArt
-                    trackKey={currentTrack.id}
-                    cover={currentTrack.cover}
-                    slideDir={trackSlideDir}
-                  />
-                </div>
-              )}
-              {fullscreenMode === 'normal' && (
-                <>
+            {fullscreenMode === 'blended' ? (
+              <div className="fs-blended-spacer">
+                {isVideoTrack && (
                   <div
                     key={currentTrack.id}
-                    className="fullscreen-track-meta"
+                    className="fullscreen-video-wrap now-playing-enter"
                     data-slide={trackSlideDir}
                   >
-                    <h2
-                      style={{
-                        fontSize: 28,
-                        fontWeight: 900,
-                        textAlign: 'center',
-                        margin: '0 0 6px',
-                        letterSpacing: '-0.5px'
-                      }}
-                    >
-                      {currentTrack.title}
-                    </h2>
-                    <p
-                      style={{
-                        fontSize: 16,
-                        color: 'var(--text-secondary)',
-                        margin: 0,
-                        fontWeight: 600
-                      }}
-                    >
-                      <span
-                        className={currentTrack.artist ? 'artist-link' : undefined}
-                        onClick={() => openArtistPage(currentTrack.artist)}
-                      >
-                        {currentTrack.artist || 'Unknown Artist'}
-                      </span>
-                    </p>
+                    <video
+                      ref={videoRef}
+                      src={videoSrc || undefined}
+                      muted
+                      playsInline
+                      preload="auto"
+                      onClick={togglePlay}
+                    />
                   </div>
-                  {/* Fullscreen visualizer */}
-                  {visualizerMode !== 'off' && (
+                )}
+              </div>
+            ) : (
+              <div className="fullscreen-cover-side">
+                {isVideoTrack ? (
+                  <div
+                    key={currentTrack.id}
+                    className="fullscreen-video-wrap now-playing-enter"
+                    data-slide={trackSlideDir}
+                  >
+                    <video
+                      ref={videoRef}
+                      src={videoSrc || undefined}
+                      muted
+                      playsInline
+                      preload="auto"
+                      onClick={togglePlay}
+                    />
+                  </div>
+                ) : (
+                  <div className="fullscreen-cover-wrap">
+                    <CrossfadeArt
+                      trackKey={currentTrack.id}
+                      cover={currentTrack.cover}
+                      slideDir={trackSlideDir}
+                    />
+                  </div>
+                )}
+                {fullscreenMode === 'normal' && (
+                  <>
                     <div
-                      className="fs-chrome fs-chrome-fade"
-                      style={{ marginTop: 16, width: '100%', maxWidth: 420 }}
+                      key={currentTrack.id}
+                      className="fullscreen-track-meta"
+                      data-slide={trackSlideDir}
                     >
-                      <AudioVisualizer
-                        analyserNode={analyserNode}
-                        isPlaying={isPlaying}
-                        mode={visualizerMode}
-                        accentColor="var(--accent)"
-                        width={420}
-                        height={60}
-                        barCount={40}
-                      />
+                      <h2
+                        style={{
+                          fontSize: 28,
+                          fontWeight: 900,
+                          textAlign: 'center',
+                          margin: '0 0 6px',
+                          letterSpacing: '-0.5px'
+                        }}
+                      >
+                        {currentTrack.title}
+                      </h2>
+                      <p
+                        style={{
+                          fontSize: 16,
+                          color: 'var(--text-secondary)',
+                          margin: 0,
+                          fontWeight: 600
+                        }}
+                      >
+                        <span
+                          className={currentTrack.artist ? 'artist-link' : undefined}
+                          onClick={() => openArtistPage(currentTrack.artist)}
+                        >
+                          {currentTrack.artist || 'Unknown Artist'}
+                        </span>
+                      </p>
                     </div>
-                  )}
-                </>
-              )}
-            </div>
-
-            {/* Synced Lyrics side — only rendered in Normal fullscreen type (when the track has lyrics). */}
-            {fullscreenMode === 'normal' && parsedLyrics.length > 0 && (
-              <div
-                ref={fullscreenLyricsRef}
-                className="fullscreen-lyrics-scroll"
-                style={
-                  {
-                    textAlign: lyricAlignment,
-                    '--lyric-active-scale': lyricActiveScale
-                  } as React.CSSProperties
-                }
-              >
-                <div key={currentTrack.id} className="fs-lyrics-enter" data-slide={trackSlideDir}>
-                  <div ref={fullscreenLyricsTrackRef} className="lyrics-track">
-                    {parsedLyrics.map((line, i) => (
-                      <LyricLine
-                        key={i}
-                        line={line}
-                        isActive={isSyncedLyrics && i === activeLyricIndex}
-                        isPast={isSyncedLyrics && i < activeLyricIndex}
-                        lyricAnimation={lyricAnimation}
-                        lyricAlignment={lyricAlignment}
-                        lyricFontSize={lyricFontSize}
-                        lyricLineGap={lyricLineGap}
-                        lyricInactiveBlur={isSyncedLyrics ? lyricInactiveBlur : 0}
-                        lyricDimLevel={isSyncedLyrics ? lyricDimLevel : 0.9}
-                        lyricActiveScale={lyricActiveScale}
-                        lyricUppercase={lyricUppercase}
-                        lyricBracketsSmall={lyricBracketsSmall}
-                        wordSyncMode={lyricWordSync}
-                        wordState={
-                          isSyncedLyrics && i === activeLyricIndex ? activeWordState : null
-                        }
-                        variant="fullscreen"
-                        onSeek={seek}
-                      />
-                    ))}
-                  </div>
-                </div>
+                    {/* Fullscreen visualizer */}
+                    {visualizerMode !== 'off' && (
+                      <div
+                        className="fs-chrome fs-chrome-fade"
+                        style={{ marginTop: 16, width: '100%', maxWidth: 420 }}
+                      >
+                        <AudioVisualizer
+                          analyserNode={analyserNode}
+                          isPlaying={isPlaying}
+                          mode={visualizerMode}
+                          accentColor="var(--accent)"
+                          width={420}
+                          height={60}
+                          barCount={40}
+                        />
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
             )}
+
+            {/* Synced Lyrics side — rendered in Standard and Blended fullscreen styles (when the track has lyrics). */}
+            {(fullscreenMode === 'normal' || fullscreenMode === 'blended') &&
+              parsedLyrics.length > 0 && (
+                <div
+                  ref={fullscreenLyricsRef}
+                  className="fullscreen-lyrics-scroll"
+                  style={
+                    {
+                      textAlign: lyricAlignment,
+                      '--lyric-active-scale': lyricActiveScale
+                    } as React.CSSProperties
+                  }
+                >
+                  <div key={currentTrack.id} className="fs-lyrics-enter" data-slide={trackSlideDir}>
+                    <div ref={fullscreenLyricsTrackRef} className="lyrics-track">
+                      {parsedLyrics.map((line, i) => (
+                        <LyricLine
+                          key={i}
+                          line={line}
+                          isActive={isSyncedLyrics && i === activeLyricIndex}
+                          isPast={isSyncedLyrics && i < activeLyricIndex}
+                          lyricAnimation={lyricAnimation}
+                          lyricAlignment={lyricAlignment}
+                          lyricFontSize={lyricFontSize}
+                          lyricLineGap={lyricLineGap}
+                          lyricInactiveBlur={isSyncedLyrics ? lyricInactiveBlur : 0}
+                          lyricDimLevel={isSyncedLyrics ? lyricDimLevel : 0.9}
+                          lyricActiveScale={lyricActiveScale}
+                          lyricUppercase={lyricUppercase}
+                          lyricBracketsSmall={lyricBracketsSmall}
+                          wordSyncMode={lyricWordSync}
+                          wordState={
+                            isSyncedLyrics && i === activeLyricIndex ? activeWordState : null
+                          }
+                          variant="fullscreen"
+                          onSeek={seek}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
           </div>
 
           {/* Fullscreen Controls Bar — part of the auto-hiding chrome: it slides
