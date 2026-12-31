@@ -27,6 +27,7 @@ interface DiscoverViewProps {
   activeDownloads: Record<string, { item: DiscoverItem; progress: DiscoverProgress }>
   onStartDownload: (item: DiscoverItem, silent?: boolean) => Promise<boolean>
   onCancelDownload: (id: string) => void
+  isDownloadCancelled?: (id: string) => boolean
   onPlayTrack: (track: Track) => void
   onPreviewActiveChange?: (active: boolean) => void
   addToast: (title: string, message?: string, type?: 'success' | 'info' | 'error') => void
@@ -59,6 +60,7 @@ export const DiscoverView = memo(function DiscoverView({
   activeDownloads,
   onStartDownload,
   onCancelDownload,
+  isDownloadCancelled,
   onPlayTrack,
   onPreviewActiveChange,
   addToast,
@@ -107,6 +109,7 @@ export const DiscoverView = memo(function DiscoverView({
   const searchReqIdRef = useRef<number>(0)
   const playlistReqIdRef = useRef<number>(0)
   const batchCancelRef = useRef<boolean>(false)
+  const batchInFlightIdsRef = useRef<Set<string>>(new Set())
   const mountedRef = useRef<boolean>(true)
   const [previewId, setPreviewId] = useState<string | null>(null)
   const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null)
@@ -419,6 +422,10 @@ export const DiscoverView = memo(function DiscoverView({
   const handleDownloadAllPlaylist = async (): Promise<void> => {
     if (isDownloadingAll) {
       batchCancelRef.current = true
+      for (const id of batchInFlightIdsRef.current) {
+        onCancelDownload(id)
+      }
+      batchInFlightIdsRef.current.clear()
       return
     }
     if (playlistTracks.length === 0) return
@@ -428,14 +435,52 @@ export const DiscoverView = memo(function DiscoverView({
       return
     }
     batchCancelRef.current = false
+    batchInFlightIdsRef.current.clear()
     setIsDownloadingAll(true)
     let count = 0
-    try {
-      for (const item of pending) {
-        if (batchCancelRef.current || !mountedRef.current) break
-        const ok = await handleDownload(item, true)
+    let cursor = 0
+    const MAX_ATTEMPTS = 3
+    const CONCURRENCY = Math.min(5, pending.length)
+
+    const sleepRetry = (ms: number): Promise<void> =>
+      new Promise((resolve) => {
+        const start = Date.now()
+        const timer = window.setInterval(() => {
+          if (batchCancelRef.current || !mountedRef.current || Date.now() - start >= ms) {
+            window.clearInterval(timer)
+            resolve()
+          }
+        }, 100)
+      })
+
+    const runBatchWorker = async (): Promise<void> => {
+      while (!batchCancelRef.current && mountedRef.current) {
+        const idx = cursor++
+        if (idx >= pending.length) break
+        const item = pending[idx]
+        let ok = false
+
+        for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+          if (batchCancelRef.current || !mountedRef.current) break
+          if (attempt > 1) {
+            await sleepRetry(700 * (attempt - 1))
+            if (batchCancelRef.current || !mountedRef.current) break
+          }
+          batchInFlightIdsRef.current.add(item.id)
+          try {
+            ok = await handleDownload(item, true)
+          } finally {
+            batchInFlightIdsRef.current.delete(item.id)
+          }
+          if (ok || batchCancelRef.current || isDownloadCancelled?.(item.id)) break
+        }
+
         if (ok) count++
       }
+    }
+
+    try {
+      await Promise.all(Array.from({ length: CONCURRENCY }, () => runBatchWorker()))
       if (mountedRef.current) {
         addToast(
           batchCancelRef.current
@@ -447,6 +492,7 @@ export const DiscoverView = memo(function DiscoverView({
       }
     } finally {
       batchCancelRef.current = false
+      batchInFlightIdsRef.current.clear()
       if (mountedRef.current) setIsDownloadingAll(false)
     }
   }

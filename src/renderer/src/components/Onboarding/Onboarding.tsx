@@ -1,5 +1,15 @@
 import React, { useEffect, useState } from 'react'
-import { Check, ChevronRight, FolderPlus, Maximize2, Play, Search, X } from 'lucide-react'
+import {
+  Check,
+  ChevronRight,
+  Download,
+  FolderPlus,
+  ListMusic,
+  Maximize2,
+  Play,
+  Search,
+  X
+} from 'lucide-react'
 import { PRESET_THEMES } from '../../constants/presets'
 import { Theme } from '../../types'
 import logoSvg from '../../assets/logo.svg'
@@ -10,6 +20,9 @@ interface OnboardingProps {
   uiScale: number
   onScaleChange: (value: number) => void
   onComplete: () => void
+  onStartImportLocal?: () => void
+  onStartDiscover?: () => void
+  onStartImportPlaylist?: () => void
 }
 
 const SCALE_OPTIONS = [0.8, 1, 1.25, 1.5]
@@ -19,51 +32,101 @@ const CSS = `
   .onb-root {
     position: fixed; inset: 0; z-index: 10050;
     display: flex; align-items: center; justify-content: center; padding: 24px;
-    background: rgba(4, 4, 8, 0.72);
-    backdrop-filter: blur(22px) saturate(1.2);
+    background: rgba(0, 0, 0, 0.62);
+    backdrop-filter: blur(14px) saturate(120%);
+    -webkit-backdrop-filter: blur(14px) saturate(120%);
     -webkit-app-region: no-drag;
-    animation: onbFade .2s ease;
+    animation: onbFade 0.18s ease;
   }
   @keyframes onbFade { from { opacity: 0; } to { opacity: 1; } }
 
   .onb-card {
-    width: min(520px, 100%);
+    width: min(560px, 100%);
     display: flex; flex-direction: column; overflow: hidden;
-    background: color-mix(in srgb, var(--bg) 88%, var(--card-bg));
-    border: 1px solid color-mix(in srgb, var(--text-primary) 12%, transparent);
-    border-radius: 20px;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 28px 80px rgba(0, 0, 0, 0.6);
-    backdrop-filter: blur(var(--glass-blur)) saturate(1.25);
-    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.25);
-    animation: onbCardIn .28s cubic-bezier(.16, 1, .3, 1);
+    background: var(--glass-panel);
+    border: 1px solid var(--glass-edge);
+    border-radius: 16px;
+    box-shadow: var(--glass-rim), 0 24px 64px rgba(0, 0, 0, 0.56);
+    backdrop-filter: blur(var(--glass-blur)) saturate(180%);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(180%);
+    animation: onbCardIn 0.24s cubic-bezier(0.22, 1, 0.36, 1);
   }
   @keyframes onbCardIn {
-    from { opacity: 0; transform: translateY(14px) scale(0.98); }
+    from { opacity: 0; transform: translateY(12px) scale(0.98); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes onbStepIn {
+    from { opacity: 0; transform: translateY(6px); }
     to { opacity: 1; transform: none; }
   }
 
   .onb-top {
-    display: flex; align-items: center; justify-content: space-between;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
     padding: 16px 22px 0;
   }
   .onb-dots { display: flex; gap: 6px; align-items: center; }
   .onb-dot {
     width: 7px; height: 7px; border-radius: 999px; border: none; padding: 0; cursor: pointer;
-    background: rgba(128, 128, 128, 0.3);
-    transition: width 0.2s ease, background 0.2s ease;
+    background: rgba(128, 128, 128, 0.28);
+    transition: width 0.2s cubic-bezier(0.22, 1, 0.36, 1), background 0.18s ease;
   }
   .onb-dot[data-active="true"] { width: 20px; background: var(--accent); }
+  .onb-step-label {
+    font-size: 11.5px; font-weight: 700; color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
 
   .onb-body {
-    padding: 24px 26px 22px; min-height: 280px;
-    display: flex; flex-direction: column; justify-content: center;
+    padding: 20px 22px 22px; min-height: 290px;
+    display: flex; flex-direction: column; justify-content: flex-start; text-align: left;
+  }
+  .onb-pane {
+    display: flex; flex-direction: column;
+    animation: onbStepIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .onb-brand {
+    display: inline-flex; align-items: center; gap: 10px; margin-bottom: 12px;
   }
   .onb-title {
-    margin: 0 0 8px; font-size: 24px; font-weight: 900;
+    margin: 0 0 6px; font-size: 22px; font-weight: 900;
     letter-spacing: -0.025em; line-height: 1.2; color: var(--text-primary);
   }
   .onb-sub {
-    margin: 5px; font-size: 14px; line-height: 1.6; color: var(--text-secondary);
+    margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--text-secondary);
+  }
+
+  .onb-action-list {
+    display: flex; flex-direction: column; gap: 8px; margin-top: 16px;
+  }
+  .onb-action-card {
+    display: flex; align-items: center; gap: 12px; width: 100%;
+    padding: 12px 14px; border-radius: 12px; cursor: pointer;
+    background: rgba(128, 128, 128, 0.05);
+    border: 1px solid var(--hairline);
+    color: var(--text-primary); font-family: var(--font); text-align: left;
+    transition: background 0.16s ease, border-color 0.16s ease, transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .onb-action-card:hover {
+    background: rgba(128, 128, 128, 0.1);
+    border-color: color-mix(in srgb, var(--text-primary) 22%, var(--hairline));
+    transform: translateY(-1px);
+  }
+  .onb-action-card:active { transform: scale(0.99); }
+  .onb-action-ico {
+    width: 36px; height: 36px; border-radius: 9px; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(128, 128, 128, 0.1);
+    border: 1px solid var(--hairline);
+    color: var(--text-primary);
+  }
+  .onb-action-title { font-size: 13.5px; font-weight: 800; color: var(--text-primary); }
+  .onb-action-desc { font-size: 12px; color: var(--text-secondary); margin-top: 2px; line-height: 1.35; }
+  .onb-action-chev {
+    color: var(--text-secondary); opacity: 0.55; flex-shrink: 0;
+    transition: transform 0.16s ease, opacity 0.16s ease;
+  }
+  .onb-action-card:hover .onb-action-chev {
+    transform: translateX(2px); opacity: 1; color: var(--text-primary);
   }
 
   .onb-themes {
@@ -72,14 +135,19 @@ const CSS = `
   }
   .onb-theme-card {
     padding: 6px; border-radius: 10px; cursor: pointer;
-    background: color-mix(in srgb, var(--card-bg) 72%, transparent);
-    border: 1px solid color-mix(in srgb, var(--text-primary) 10%, transparent);
+    background: rgba(128, 128, 128, 0.05);
+    border: 1px solid var(--hairline);
     display: flex; flex-direction: column; gap: 5px;
-    font-family: var(--font); text-align: left; transition: var(--transition);
+    font-family: var(--font); text-align: left;
+    transition: background 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+  }
+  .onb-theme-card:hover {
+    border-color: color-mix(in srgb, var(--text-primary) 22%, var(--hairline));
+    background: rgba(128, 128, 128, 0.1);
   }
   .onb-theme-card[data-active="true"] {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 1px var(--accent);
+    border-color: color-mix(in srgb, var(--text-primary) 38%, var(--hairline));
+    background: rgba(128, 128, 128, 0.12);
   }
   .onb-mini-win {
     height: 28px; border-radius: 6px; overflow: hidden; display: flex; position: relative;
@@ -96,14 +164,14 @@ const CSS = `
   .onb-scale-row {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
     padding-top: 12px;
-    border-top: 1px solid color-mix(in srgb, var(--text-primary) 8%, transparent);
+    border-top: 1px solid var(--hairline);
   }
 
   .onb-list { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
   .onb-row {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    padding: 11px 14px; border-radius: 12px;
-    background: var(--glass-bg); border: 1px solid var(--glass-edge);
+    padding: 10px 14px; border-radius: 10px;
+    background: rgba(128, 128, 128, 0.05); border: 1px solid var(--hairline);
   }
   .onb-row-left { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 700; color: var(--text-primary); }
   .onb-kbd-row { display: inline-flex; align-items: center; gap: 4px; }
@@ -111,14 +179,14 @@ const CSS = `
     display: inline-flex; align-items: center; justify-content: center;
     min-width: 24px; height: 22px; padding: 0 7px; border-radius: 6px;
     font-family: var(--font); font-size: 11px; font-weight: 800; color: var(--text-primary);
-    background: color-mix(in srgb, var(--card-bg) 85%, var(--text-primary) 8%);
-    border: 1px solid color-mix(in srgb, var(--text-primary) 16%, transparent);
+    background: rgba(128, 128, 128, 0.14);
+    border: 1px solid var(--hairline);
   }
 
   .onb-foot {
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 14px 26px 20px;
-    border-top: 1px solid color-mix(in srgb, var(--text-primary) 8%, transparent);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 14px 22px 18px;
+    border-top: 1px solid var(--hairline);
   }
 `
 
@@ -127,7 +195,10 @@ export function Onboarding({
   onThemeChange,
   uiScale,
   onScaleChange,
-  onComplete
+  onComplete,
+  onStartImportLocal,
+  onStartDiscover,
+  onStartImportPlaylist
 }: OnboardingProps): React.ReactElement {
   const [step, setStep] = useState(0)
 
@@ -155,6 +226,11 @@ export function Onboarding({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [step, onComplete])
 
+  const launchOption = (cb?: () => void): void => {
+    onComplete()
+    cb?.()
+  }
+
   return (
     <div className="onb-root">
       <style>{CSS}</style>
@@ -173,42 +249,104 @@ export function Onboarding({
                 />
               ))}
             </div>
-            <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-secondary)' }}>
+            <span className="onb-step-label">
               {step + 1} / {TOTAL_STEPS}
             </span>
           </div>
-          <button type="button" className="btn-plain" onClick={onComplete} style={{ fontSize: 12 }}>
-            Skip <X size={13} />
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onComplete}
+            aria-label="Skip setup"
+            title="Skip setup"
+          >
+            <X size={15} />
           </button>
         </div>
 
         <div className="onb-body">
           {step === 0 && (
-            <div style={{ textAlign: 'center', maxWidth: 380, margin: '0 auto' }}>
-              <img
-                src={logoSvg}
-                alt="omus"
-                draggable={false}
-                style={{
-                  height: 24,
-                  width: 'auto',
-                  margin: '0 auto 18px',
-                  display: 'block',
-                  filter: currentThemeId === 'paper' ? 'invert(1)' : 'none'
-                }}
-              />
-              <h2 className="onb-title">Your offline music player.</h2>
+            <div key="step-0" className="onb-pane">
+              <div className="onb-brand">
+                <img
+                  src={logoSvg}
+                  alt="omus"
+                  draggable={false}
+                  style={{
+                    height: 18,
+                    width: 'auto',
+                    display: 'block',
+                    filter: currentThemeId === 'paper' ? 'invert(1)' : 'none'
+                  }}
+                />
+              </div>
+              <h2 className="onb-title">Welcome to omus</h2>
               <p className="onb-sub">
-                Play local files with synced lyrics, playlists, online discovery and much more!{' '}
-                <br></br> No account needed.
+                Start with your own files, discover music online, or bring in playlists from another
+                app.
               </p>
+
+              <div className="onb-action-list">
+                <button
+                  type="button"
+                  className="onb-action-card"
+                  onClick={() => launchOption(onStartImportLocal)}
+                >
+                  <span className="onb-action-ico">
+                    <FolderPlus size={17} />
+                  </span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="onb-action-title">Import local music</div>
+                    <div className="onb-action-desc">
+                      Add audio or video files, or scan a music folder on your PC
+                    </div>
+                  </div>
+                  <ChevronRight size={16} className="onb-action-chev" />
+                </button>
+
+                <button
+                  type="button"
+                  className="onb-action-card"
+                  onClick={() => launchOption(onStartDiscover)}
+                >
+                  <span className="onb-action-ico">
+                    <Download size={17} />
+                  </span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="onb-action-title">Discover online</div>
+                    <div className="onb-action-desc">
+                      Search, preview, and download songs straight into your library
+                    </div>
+                  </div>
+                  <ChevronRight size={16} className="onb-action-chev" />
+                </button>
+
+                <button
+                  type="button"
+                  className="onb-action-card"
+                  onClick={() => launchOption(onStartImportPlaylist)}
+                >
+                  <span className="onb-action-ico">
+                    <ListMusic size={17} />
+                  </span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="onb-action-title">Import your playlist or library</div>
+                    <div className="onb-action-desc">
+                      Migrate Spotify CSVs, pasted track lists, YouTube links, or .m3u files
+                    </div>
+                  </div>
+                  <ChevronRight size={16} className="onb-action-chev" />
+                </button>
+              </div>
             </div>
           )}
 
           {step === 1 && (
-            <div>
+            <div key="step-1" className="onb-pane">
               <h2 className="onb-title">Pick your look</h2>
-              <p className="onb-sub">You can change this, and much more anytime in Settings.</p>
+              <p className="onb-sub">
+                Choose a theme and scale now — customize everything anytime in Settings.
+              </p>
 
               <div className="onb-themes">
                 {PRESET_THEMES.map((t) => {
@@ -240,7 +378,7 @@ export function Onboarding({
                         style={{
                           fontSize: 11,
                           fontWeight: 700,
-                          color: isActive ? 'var(--accent)' : 'var(--text-primary)',
+                          color: 'var(--text-primary)',
                           whiteSpace: 'nowrap',
                           overflow: 'hidden',
                           textOverflow: 'ellipsis'
@@ -274,14 +412,14 @@ export function Onboarding({
           )}
 
           {step === 2 && (
-            <div>
+            <div key="step-2" className="onb-pane">
               <h2 className="onb-title">Quick shortcuts</h2>
-              <p className="onb-sub">Everything is one click or key away.</p>
+              <p className="onb-sub">Everything is a click or keystroke away.</p>
 
               <div className="onb-list">
                 <div className="onb-row">
                   <span className="onb-row-left">
-                    <Play size={15} color="var(--accent)" /> Play / pause
+                    <Play size={15} /> Play / pause
                   </span>
                   <span className="onb-kbd-row">
                     <kbd className="onb-kbd">Space</kbd>
@@ -289,7 +427,7 @@ export function Onboarding({
                 </div>
                 <div className="onb-row">
                   <span className="onb-row-left">
-                    <FolderPlus size={15} color="var(--accent)" /> Add music (sidebar button)
+                    <FolderPlus size={15} /> Add music
                   </span>
                   <span className="onb-kbd-row">
                     <kbd className="onb-kbd">+</kbd>
@@ -297,7 +435,7 @@ export function Onboarding({
                 </div>
                 <div className="onb-row">
                   <span className="onb-row-left">
-                    <Search size={15} color="var(--accent)" /> Quick search
+                    <Search size={15} /> Quick search
                   </span>
                   <span className="onb-kbd-row">
                     <kbd className="onb-kbd">Ctrl</kbd>
@@ -306,7 +444,7 @@ export function Onboarding({
                 </div>
                 <div className="onb-row">
                   <span className="onb-row-left">
-                    <Maximize2 size={15} color="var(--accent)" /> Fullscreen player
+                    <Maximize2 size={15} /> Fullscreen player
                   </span>
                   <span className="onb-kbd-row">
                     <kbd className="onb-kbd">F</kbd>
@@ -319,37 +457,21 @@ export function Onboarding({
 
         <div className="onb-foot">
           {step > 0 ? (
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm btn-pill"
-              onClick={() => setStep((s) => s - 1)}
-            >
+            <button type="button" className="btn btn-ghost" onClick={() => setStep((s) => s - 1)}>
               Back
             </button>
           ) : (
-            <span
-              style={{
-                fontSize: 11.5,
-                color: 'var(--text-secondary)',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6
-              }}
-            >
+            <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
               ← / → to navigate · Esc to skip
             </span>
           )}
 
           {step < TOTAL_STEPS - 1 ? (
-            <button
-              type="button"
-              className="btn btn-primary btn-pill"
-              onClick={() => setStep((s) => s + 1)}
-            >
+            <button type="button" className="btn btn-primary" onClick={() => setStep((s) => s + 1)}>
               Continue <ChevronRight size={15} />
             </button>
           ) : (
-            <button type="button" className="btn btn-primary btn-pill" onClick={onComplete}>
+            <button type="button" className="btn btn-primary" onClick={onComplete}>
               <Check size={15} /> Open omus
             </button>
           )}

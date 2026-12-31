@@ -113,6 +113,11 @@ const LibraryRefreshModal = React.lazy(() =>
     default: m.LibraryRefreshModal
   }))
 )
+const PlaylistMigrateModal = React.lazy(() =>
+  import('./components/Modals/PlaylistMigrateModal').then((m) => ({
+    default: m.PlaylistMigrateModal
+  }))
+)
 const AboutModal = React.lazy(() =>
   import('./components/Modals/AboutModal').then((m) => ({ default: m.AboutModal }))
 )
@@ -782,7 +787,16 @@ export default function App() {
   const [activeDownloads, setActiveDownloads] = useState<
     Record<string, { item: DiscoverItem; progress: DiscoverProgress }>
   >({})
-  const [dlQueueCollapsed, setDlQueueCollapsed] = useState(false)
+  const [dlQueueOpen, setDlQueueOpen] = useState(true)
+  const [playlistImportJob, setPlaylistImportJob] = useState<{
+    playlistName: string
+    done: number
+    total: number
+    running: boolean
+  } | null>(null)
+  const playlistImportCancelRef = useRef<(() => void) | null>(null)
+  const activeDownloadCount = Object.keys(activeDownloads).length
+  const hasDownloadActivity = activeDownloadCount > 0 || Boolean(playlistImportJob?.running)
 
   // ---- Playback Controls ----
   const [shuffleOn, setShuffleOn] = useState(false)
@@ -921,6 +935,7 @@ export default function App() {
   const [isManualLyricsOpen, setIsManualLyricsOpen] = useState(false)
   const [isLyricsSyncOpen, setIsLyricsSyncOpen] = useState(false)
   const [isLibraryRefreshOpen, setIsLibraryRefreshOpen] = useState(false)
+  const [isPlaylistMigrateOpen, setIsPlaylistMigrateOpen] = useState(false)
   const [videoDownloadPrompt, setVideoDownloadPrompt] = useState<{
     track: Track
     converting?: boolean
@@ -2690,6 +2705,7 @@ export default function App() {
         isAboutOpen ||
         isUploadModalOpen ||
         isLibraryRefreshOpen ||
+        isPlaylistMigrateOpen ||
         isSleepTimerOpen ||
         isAddTracksOpen ||
         tagEditorTrack ||
@@ -2882,6 +2898,7 @@ export default function App() {
     isUploadModalOpen,
     isParsing,
     isLibraryRefreshOpen,
+    isPlaylistMigrateOpen,
     tagEditorTrack,
     isManualLyricsOpen,
     isLyricsShareOpen,
@@ -3644,9 +3661,12 @@ export default function App() {
     })
   }, [])
 
-  const startDownload = useCallback(
-    async (item: DiscoverItem, silent = false): Promise<boolean> => {
-      if (!window.api?.discoverDownload || activeDownloads[item.id]) return false
+  const activeDownloadIdsRef = useRef<Set<string>>(new Set())
+
+  const downloadDiscoverTrack = useCallback(
+    async (item: DiscoverItem, silent = false): Promise<Track | null> => {
+      if (!window.api?.discoverDownload || activeDownloadIdsRef.current.has(item.id)) return null
+      activeDownloadIdsRef.current.add(item.id)
       cancelledDownloadIdsRef.current.delete(item.id)
       setActiveDownloads((prev) => ({
         ...prev,
@@ -3666,12 +3686,12 @@ export default function App() {
               'success'
             )
           }
-          return true
+          return saved
         }
         if (!silent && !cancelledDownloadIdsRef.current.has(item.id)) {
           addToast('Download failed', `No downloadable audio found for "${item.title}"`, 'error')
         }
-        return false
+        return null
       } catch (err) {
         if (!silent && !cancelledDownloadIdsRef.current.has(item.id)) {
           const rawMsg = err instanceof Error ? err.message : ''
@@ -3680,9 +3700,9 @@ export default function App() {
             .trim()
           addToast('Download failed', cleanMsg || `Could not download "${item.title}"`, 'error')
         }
-        return false
+        return null
       } finally {
-        cancelledDownloadIdsRef.current.delete(item.id)
+        activeDownloadIdsRef.current.delete(item.id)
         setActiveDownloads((prev) => {
           const copy = { ...prev }
           delete copy[item.id]
@@ -3690,11 +3710,25 @@ export default function App() {
         })
       }
     },
-    [activeDownloads, addToast]
+    [addToast]
+  )
+
+  const startDownload = useCallback(
+    async (item: DiscoverItem, silent = false): Promise<boolean> => {
+      const saved = await downloadDiscoverTrack(item, silent)
+      return Boolean(saved)
+    },
+    [downloadDiscoverTrack]
+  )
+
+  const isDownloadCancelled = useCallback(
+    (id: string): boolean => cancelledDownloadIdsRef.current.has(id),
+    []
   )
 
   const cancelDownload = useCallback(
     (id: string) => {
+      activeDownloadIdsRef.current.delete(id)
       cancelledDownloadIdsRef.current.add(id)
       void window.api?.discoverCancel?.(id)
       setActiveDownloads((prev) => {
@@ -3706,6 +3740,20 @@ export default function App() {
     },
     [addToast]
   )
+
+  const handleCancelAllDownloads = useCallback(() => {
+    playlistImportCancelRef.current?.()
+    const ids = Array.from(activeDownloadIdsRef.current)
+    for (const id of ids) {
+      activeDownloadIdsRef.current.delete(id)
+      cancelledDownloadIdsRef.current.add(id)
+      void window.api?.discoverCancel?.(id)
+    }
+    if (ids.length > 0) {
+      setActiveDownloads({})
+      addToast('Downloads cancelled', undefined, 'info')
+    }
+  }, [addToast])
 
   // ---- Track deletion ----
   const handleDeleteTrack = useCallback(
@@ -4104,13 +4152,16 @@ export default function App() {
     else addToast('Playlist exported', undefined, 'success')
   }
 
-  const handleImportPlaylist = async () => {
-    if (!window.api?.importPlaylist) return
+  const handleImportPlaylist = async (): Promise<boolean> => {
+    if (!window.api?.importPlaylist) return false
     const pl = await window.api.importPlaylist()
     if (pl) {
       setPlaylists((prev) => [pl, ...prev])
+      refreshPlaylistCovers()
       addToast(`Playlist "${pl.name}" imported`, undefined, 'success')
+      return true
     }
+    return false
   }
 
   const SORT_LABELS: Record<string, string> = {
@@ -5392,7 +5443,24 @@ export default function App() {
                           <div className="home-empty-card-body">
                             <div className="home-empty-card-title">Discover Online</div>
                             <div className="home-empty-card-desc">
-                              Search and import songs online
+                              Search, preview, and import songs online
+                            </div>
+                          </div>
+                          <ChevronRight size={18} className="home-empty-chevron" />
+                        </button>
+
+                        <button
+                          type="button"
+                          className="home-empty-card"
+                          onClick={() => setIsPlaylistMigrateOpen(true)}
+                        >
+                          <div className="home-empty-ico">
+                            <ListMusic size={18} />
+                          </div>
+                          <div className="home-empty-card-body">
+                            <div className="home-empty-card-title">Import Playlist or Library</div>
+                            <div className="home-empty-card-desc">
+                              Migrate Spotify CSVs, YouTube links, or .m3u files
                             </div>
                           </div>
                           <ChevronRight size={18} className="home-empty-chevron" />
@@ -6749,10 +6817,10 @@ export default function App() {
                         </div>
                         <button
                           className="btn btn-ghost"
-                          onClick={handleImportPlaylist}
-                          title="Import a saved .m3u playlist file"
+                          onClick={() => setIsPlaylistMigrateOpen(true)}
+                          title="Import from Spotify CSV, track list, YouTube URL, or .m3u"
                         >
-                          <Upload size={14} /> Import .m3u
+                          <Upload size={14} /> Import Playlist
                         </button>
                       </div>
 
@@ -7274,6 +7342,7 @@ export default function App() {
                       externalQuery={discoverSearchRequest}
                       onStartDownload={startDownload}
                       onCancelDownload={cancelDownload}
+                      isDownloadCancelled={isDownloadCancelled}
                       onPlayTrack={(track) => {
                         pausedForPreviewRef.current = false
                         void loadAndPlayIndex(0, [track])
@@ -10093,8 +10162,9 @@ export default function App() {
                           <div className="settings-row-text">
                             <div className="settings-row-title">Anonymous usage analytics</div>
                             <div className="settings-row-desc">
-                              Helps improve omus with completely anonymous, basic app usage data. No
-                              IP address, music library, or personal data is ever shared.
+                              Helps improve omus with completely anonymous, only basic app usage
+                              data. No IP address, no music library, and no personal data is ever
+                              shared.
                             </div>
                           </div>
                           <button
@@ -10296,26 +10366,85 @@ export default function App() {
         </div>
       </div>
 
-      {/* GLOBAL DOWNLOAD QUEUE (visible across any view) */}
-      {Object.keys(activeDownloads).length > 0 && !isFullscreenCover && (
+      {/* GLOBAL DOWNLOAD QUEUE (toggled from bottom-bar Downloads icon) */}
+      {hasDownloadActivity && dlQueueOpen && !isFullscreenCover && (
         <div className="dl-queue-widget">
           <div className="dl-queue-head">
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               <Download size={13} style={{ color: 'var(--accent)' }} />
-              Downloading ({Object.keys(activeDownloads).length})
+              Downloads
+              <span className="dl-queue-count">
+                {activeDownloadCount > 0
+                  ? activeDownloadCount
+                  : Math.max(1, (playlistImportJob?.total ?? 0) - (playlistImportJob?.done ?? 0))}
+              </span>
             </span>
-            <button
-              type="button"
-              className="icon-btn xs"
-              onClick={() => setDlQueueCollapsed((v) => !v)}
-              title={dlQueueCollapsed ? 'Expand queue' : 'Minimize queue'}
-            >
-              {dlQueueCollapsed ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-            </button>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              <button
+                type="button"
+                className="btn-plain btn-xs"
+                onClick={handleCancelAllDownloads}
+                title="Cancel all active downloads"
+              >
+                Cancel all
+              </button>
+              <button
+                type="button"
+                className="icon-btn xs"
+                onClick={() => setDlQueueOpen(false)}
+                title="Hide downloads queue"
+                aria-label="Hide downloads queue"
+              >
+                <X size={13} />
+              </button>
+            </div>
           </div>
-          {!dlQueueCollapsed && (
-            <div className="dl-queue-list">
-              {Object.values(activeDownloads).map(({ item, progress }) => (
+          <div className="dl-queue-list">
+            {playlistImportJob?.running && (
+              <div className="dl-queue-batch">
+                <div className="dl-queue-batch-top">
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div className="dock-track-title" title={playlistImportJob.playlistName}>
+                      {playlistImportJob.playlistName}
+                    </div>
+                    <div className="dl-queue-meta">
+                      Importing · {playlistImportJob.done}/{playlistImportJob.total} tracks
+                    </div>
+                  </div>
+                  <div className="dl-queue-batch-actions">
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-ghost"
+                      onClick={() => setIsPlaylistMigrateOpen(true)}
+                    >
+                      View
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-plain btn-xs"
+                      onClick={() => playlistImportCancelRef.current?.()}
+                    >
+                      Stop
+                    </button>
+                  </div>
+                </div>
+                <div className="dl-queue-progress">
+                  <div
+                    className="dl-queue-progress-fill"
+                    style={{
+                      transform: `scaleX(${
+                        playlistImportJob.total > 0
+                          ? Math.min(1, playlistImportJob.done / playlistImportJob.total)
+                          : 0
+                      })`
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+            {Object.values(activeDownloads).map(({ item, progress }) => {
+              const pct = progress.stage === 'resolving' ? 12 : Math.max(4, progress.percent)
+              return (
                 <div key={item.id} className="dl-queue-item">
                   <div className="dl-queue-thumb">
                     {item.artworkUrl ? <img src={item.artworkUrl} alt="" /> : <Music size={13} />}
@@ -10324,24 +10453,14 @@ export default function App() {
                     <div className="dock-track-title" title={item.title}>
                       {item.title}
                     </div>
-                    <div className="discover-progress-track" style={{ marginTop: 4 }}>
+                    <div className="dl-queue-progress" style={{ marginTop: 5 }}>
                       <div
-                        className="discover-progress-fill"
-                        style={{
-                          width: `${progress.stage === 'resolving' ? 12 : progress.percent}%`
-                        }}
+                        className="dl-queue-progress-fill"
+                        style={{ transform: `scaleX(${pct / 100})` }}
                       />
                     </div>
                   </div>
-                  <span
-                    style={{
-                      fontSize: 11,
-                      color: 'var(--text-secondary)',
-                      fontVariantNumeric: 'tabular-nums',
-                      minWidth: 34,
-                      textAlign: 'right'
-                    }}
-                  >
+                  <span className="dl-queue-meta" style={{ minWidth: 34, textAlign: 'right' }}>
                     {progress.stage === 'downloading'
                       ? `${progress.percent}%`
                       : progress.stage === 'importing'
@@ -10358,9 +10477,9 @@ export default function App() {
                     <X size={12} />
                   </button>
                 </div>
-              ))}
-            </div>
-          )}
+              )
+            })}
+          </div>
         </div>
       )}
 
@@ -10593,6 +10712,23 @@ export default function App() {
           >
             <ListOrdered size={18} />
           </button>
+          {hasDownloadActivity && (
+            <button
+              type="button"
+              className="sp-btn-icon sp-dl-btn"
+              data-active={dlQueueOpen}
+              onClick={() => setDlQueueOpen((v) => !v)}
+              title={dlQueueOpen ? 'Hide downloads queue' : 'Show downloads queue'}
+              aria-label="Downloads queue"
+            >
+              <Download size={17} />
+              <span className="sp-dl-badge">
+                {activeDownloadCount > 0
+                  ? activeDownloadCount
+                  : Math.max(1, (playlistImportJob?.total ?? 0) - (playlistImportJob?.done ?? 0))}
+              </span>
+            </button>
+          )}
           <button
             className="sp-btn-icon"
             data-active={fluidBgEnabled}
@@ -11456,6 +11592,38 @@ export default function App() {
         </Suspense>
       )}
 
+      {/* PLAYLIST MIGRATION & IMPORTER MODAL (stays mounted while running in background) */}
+      {(isPlaylistMigrateOpen || playlistImportJob?.running) && (
+        <Suspense fallback={null}>
+          <PlaylistMigrateModal
+            isOpen={isPlaylistMigrateOpen}
+            onClose={() => setIsPlaylistMigrateOpen(false)}
+            library={library}
+            activeDownloads={activeDownloads}
+            onDownloadTrack={(item) => downloadDiscoverTrack(item, true)}
+            onCancelDownload={cancelDownload}
+            isDownloadCancelled={isDownloadCancelled}
+            onImportM3u={async () => {
+              const ok = await handleImportPlaylist()
+              if (ok) setIsPlaylistMigrateOpen(false)
+            }}
+            onPlaylistCreated={(pl, openIt) => {
+              setPlaylists((prev) => (prev.some((p) => p.id === pl.id) ? prev : [pl, ...prev]))
+              refreshPlaylistCovers()
+              if (openIt) {
+                setSelectedPlaylistId(pl.id)
+                void window.api.getPlaylistTracks(pl.id).then(setPlaylistTracks)
+              }
+            }}
+            onToast={addToast}
+            onImportJobChange={setPlaylistImportJob}
+            registerCancelHandler={(fn) => {
+              playlistImportCancelRef.current = fn
+            }}
+          />
+        </Suspense>
+      )}
+
       {/* ALBUM CONTEXT MENU */}
       {albumContextMenu && (
         <ContextMenu
@@ -11570,7 +11738,12 @@ export default function App() {
                 Edit Album ({albumEditTarget.tracks.length}{' '}
                 {albumEditTarget.tracks.length === 1 ? 'track' : 'tracks'})
               </h3>
-              <button className="btn-plain" onClick={() => setAlbumEditTarget(null)}>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setAlbumEditTarget(null)}
+                aria-label="Close"
+              >
                 <X size={16} />
               </button>
             </div>
@@ -11644,7 +11817,11 @@ export default function App() {
               />
             </div>
             <div className="modal-foot">
-              <button className="btn-plain" onClick={() => setAlbumEditTarget(null)}>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => setAlbumEditTarget(null)}
+              >
                 Cancel
               </button>
               <button
@@ -11697,23 +11874,30 @@ export default function App() {
       {/* IN-APP CONFIRMATION MODAL (avoids native window.confirm focus bugs on Windows) */}
       {confirmDialog && (
         <div className="modal-overlay" onClick={() => setConfirmDialog(null)}>
-          <div className="modal" style={{ maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
+          <div className="modal modal-compact" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
               <h3 style={{ margin: 0, fontSize: 16, fontWeight: 900 }}>{confirmDialog.title}</h3>
-              <button className="btn-plain" onClick={() => setConfirmDialog(null)}>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setConfirmDialog(null)}
+                aria-label="Close"
+              >
                 <X size={16} />
               </button>
             </div>
-            <div style={{ padding: '20px 24px', fontSize: 13.5, color: 'var(--text-secondary)' }}>
-              {confirmDialog.message}
-            </div>
+            <div className="modal-compact-body">{confirmDialog.message}</div>
             <div className="modal-foot">
-              <button className="btn-plain" onClick={() => setConfirmDialog(null)}>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => setConfirmDialog(null)}
+              >
                 Cancel
               </button>
               <button
-                className="btn btn-primary"
-                style={{ background: '#ef4444', borderColor: '#ef4444' }}
+                type="button"
+                className="btn btn-danger"
                 onClick={async () => {
                   const fn = confirmDialog.onConfirm
                   setConfirmDialog(null)
@@ -11830,11 +12014,16 @@ export default function App() {
           className="modal-overlay"
           onClick={() => !videoDownloadPrompt.converting && setVideoDownloadPrompt(null)}
         >
-          <div className="modal" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
+          <div
+            className="modal modal-compact"
+            style={{ maxWidth: 450 }}
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="modal-head">
               <h3 style={{ margin: 0, fontSize: 16, fontWeight: 900 }}>Video track downloaded</h3>
               <button
-                className="btn-plain"
+                type="button"
+                className="icon-btn"
                 disabled={videoDownloadPrompt.converting}
                 onClick={() => setVideoDownloadPrompt(null)}
                 title="Close"
@@ -11842,8 +12031,11 @@ export default function App() {
                 <X size={16} />
               </button>
             </div>
-            <div style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div style={{ fontSize: 13.5, lineHeight: 1.55, color: 'var(--text-secondary)' }}>
+            <div
+              className="modal-compact-body"
+              style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+            >
+              <div>
                 <strong style={{ color: 'var(--text-primary)' }}>
                   {videoDownloadPrompt.track.title}
                 </strong>{' '}
@@ -11855,64 +12047,60 @@ export default function App() {
                   {videoDownloadPrompt.error}
                 </div>
               )}
-              <div
-                style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', flexWrap: 'wrap' }}
+            </div>
+            <div className="modal-foot">
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={videoDownloadPrompt.converting}
+                onClick={() => {
+                  const target = videoDownloadPrompt.track
+                  setVideoDownloadPrompt(null)
+                  void loadAndPlayIndex(0, [target])
+                }}
               >
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  disabled={videoDownloadPrompt.converting}
-                  onClick={() => {
-                    const target = videoDownloadPrompt.track
-                    setVideoDownloadPrompt(null)
-                    void loadAndPlayIndex(0, [target])
-                  }}
-                >
-                  Keep video & play
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={videoDownloadPrompt.converting}
-                  onClick={async () => {
-                    const target = videoDownloadPrompt.track
-                    setVideoDownloadPrompt((prev) =>
-                      prev ? { ...prev, converting: true, error: undefined } : null
-                    )
-                    try {
-                      const res = await window.api?.discoverConvertToAudio?.(target.filepath)
-                      if (res?.ok && res.filepath) {
-                        const updatedPath = res.filepath
-                        setLibrary((prev) =>
-                          prev.map((t) =>
-                            t.id === target.id ? { ...t, filepath: updatedPath } : t
-                          )
-                        )
-                        setVideoDownloadPrompt(null)
-                        addToast('Converted to audio', `${target.title} saved as .m4a`, 'success')
-                      } else {
-                        setVideoDownloadPrompt((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                converting: false,
-                                error: res?.error || 'Could not convert this file.'
-                              }
-                            : null
-                        )
-                      }
-                    } catch {
+                Keep video & play
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={videoDownloadPrompt.converting}
+                onClick={async () => {
+                  const target = videoDownloadPrompt.track
+                  setVideoDownloadPrompt((prev) =>
+                    prev ? { ...prev, converting: true, error: undefined } : null
+                  )
+                  try {
+                    const res = await window.api?.discoverConvertToAudio?.(target.filepath)
+                    if (res?.ok && res.filepath) {
+                      const updatedPath = res.filepath
+                      setLibrary((prev) =>
+                        prev.map((t) => (t.id === target.id ? { ...t, filepath: updatedPath } : t))
+                      )
+                      setVideoDownloadPrompt(null)
+                      addToast('Converted to audio', `${target.title} saved as .m4a`, 'success')
+                    } else {
                       setVideoDownloadPrompt((prev) =>
                         prev
-                          ? { ...prev, converting: false, error: 'Could not convert this file.' }
+                          ? {
+                              ...prev,
+                              converting: false,
+                              error: res?.error || 'Could not convert this file.'
+                            }
                           : null
                       )
                     }
-                  }}
-                >
-                  {videoDownloadPrompt.converting ? 'Converting...' : 'Convert to audio only'}
-                </button>
-              </div>
+                  } catch {
+                    setVideoDownloadPrompt((prev) =>
+                      prev
+                        ? { ...prev, converting: false, error: 'Could not convert this file.' }
+                        : null
+                    )
+                  }
+                }}
+              >
+                {videoDownloadPrompt.converting ? 'Converting...' : 'Convert to audio only'}
+              </button>
             </div>
           </div>
         </div>
@@ -11930,6 +12118,9 @@ export default function App() {
             uiScale={uiScale}
             onScaleChange={(v) => setUiScale(clampUiScale(v))}
             onComplete={completeOnboarding}
+            onStartImportLocal={() => setIsUploadModalOpen(true)}
+            onStartDiscover={() => navigateView('discover')}
+            onStartImportPlaylist={() => setIsPlaylistMigrateOpen(true)}
           />
         </Suspense>
       )}
